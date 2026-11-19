@@ -951,3 +951,125 @@ TEST(MachinePrepare, AWeightedRowSettingANonMemberIsRefused)
 	EXPECT_TRUE(Mentions(error, "sets state column 'mode' from column 'next' to " + H("sleep")
 		+ ", which is not one of its members")) << error;
 }
+
+// ---- Exit tables ---------------------------------------------------------------------
+
+namespace
+{
+
+// A machine with no inputs whose exit table is keyed like its entry table. go moves mode;
+// say's rows give each mode its words, and the exit list is keyed on the mode being left.
+constexpr std::string_view kExitTables = R"(
+[table go
+  (order mode)]
+>mode, next
+[table say
+  (order mode)]
+>mode, command
+[table leave
+  (order mode)]
+>mode, command
+[table tick
+  (order mode)]
+>mode, command
+)";
+
+constexpr std::string_view kExitMachine = R"(
+[machine door (state mode hash (members a b c) (initial a))]
+list,from,where,given,set,emit,overrides
+entry,say,mode=state.mode,,,command,
+step,go,mode=state.mode,,mode=next,,
+step,tick,mode=state.mode,,,command,
+exit,leave,mode=state.mode,,,command,
+)";
+
+constexpr std::string_view kExitGo    = "mode,next\na,b\nb,c\nc,c\n";
+constexpr std::string_view kExitSay   = "mode,command\na,(in a)\nb,(in b)\nc,(in c)\n";
+constexpr std::string_view kExitLeave = "mode,command\na,(left a)\nb,(left b)\nc,(left c)\n";
+constexpr std::string_view kExitTick  = "mode,command\na,(tick a)\nb,(tick b)\nc,(tick c)\n";
+
+struct exit_fixture
+{
+	schema_document            document;
+	relation_store             store;
+	counted_ptr<Machine const> machine;
+	counted_ptr<Binding const> binding;
+
+	exit_fixture() : document(Parsed(kExitTables, kExitMachine)), store(std::move(document.tables))
+	{
+		std::string_view const rows[] = {kExitGo, kExitSay, kExitLeave, kExitTick};
+		for (uint32_t t = 0; t < 4; ++t)
+		{
+			EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{t, 1, rows[t], "rows.csv"})), "(accepted)") << "table " << t;
+		}
+		auto prepared = Prepare(Definition(), store);
+		EXPECT_TRUE(prepared.has_value()) << RefusalOf(prepared);
+		if (!prepared)
+		{
+			return;
+		}
+		machine = *prepared;
+		host_binding host;
+		host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+		{
+			return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+		};
+		host.report = [](uint64_t, uint32_t, size_t, ErrorContext const&) {};
+		auto bound = Bind(machine, std::move(host));
+		EXPECT_TRUE(bound.has_value()) << RefusalOf(bound);
+		if (bound)
+		{
+			binding = *bound;
+		}
+	}
+
+	create_machine const& Definition() const
+	{
+		static create_machine const none;
+		if (document.machines().empty())
+		{
+			ADD_FAILURE() << "the document has no machine";
+			return none;
+		}
+		return document.machines()[0];
+	}
+};
+
+std::vector<std::string> Texts(std::span<emitted const> results)
+{
+	std::vector<std::string> out;
+	for (emitted const& e : results)
+	{
+		out.emplace_back(e.command);
+	}
+	return out;
+}
+
+}
+
+TEST(Machine, AnExitListEmitsOnLeavingAMode)
+{
+	exit_fixture f;
+	ASSERT_TRUE(f.binding);
+	int const host = 0;
+	instance door  = CreateInstance(*f.binding, 1, 1, &host);
+	EXPECT_EQ(Texts(door.Emitted()), (std::vector<std::string>{"((in a))"})) << "creation leaves nothing, so no exit";
+
+	std::vector<std::string> const first = Texts(Step(door, &host, 1));   // a -> b
+	EXPECT_NE(std::find(first.begin(), first.end(), "((left a))"), first.end())
+		<< "the exit list, keyed on the mode being left";
+
+	Step(door, &host, 2);   // b -> c
+	std::vector<std::string> const same = Texts(Step(door, &host, 3));   // c -> c
+	EXPECT_EQ(same, (std::vector<std::string>{"((tick c))"})) << "a self-transition is no change of mode: no exit, no entry";
+}
+
+TEST(Machine, ExitThenStepThenEntryOrder)
+{
+	exit_fixture f;
+	ASSERT_TRUE(f.binding);
+	int const host = 0;
+	instance door  = CreateInstance(*f.binding, 1, 1, &host);
+	EXPECT_EQ(Texts(Step(door, &host, 1)), (std::vector<std::string>{"((left a))", "((tick b))", "((in b))"}))
+		<< "exit (the mode left), the step list (read after the move), then entry";
+}

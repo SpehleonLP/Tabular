@@ -1232,9 +1232,10 @@ std::span<emitted const> Step(instance& subject, void const* self, uint64_t seed
 	AdvancePrevious(subject);
 	// Swapping two handles trades their buffers, so nothing is allocated.
 	current.swap(next);
-	// In the order the lists ran.
-	Emit(subject, trigger::Step);
+	// Leaving, then the step, then entering: a host runs the commands in this order, so the
+	// exit's aborts land before the step's commands and the entry's starts.
 	Emit(subject, trigger::Exit);
+	Emit(subject, trigger::Step);
 	Emit(subject, trigger::Entry);
 	instance_access::Settled(subject) = binding_access::Of(subject.binding()).repeatable && !Changed(subject);
 	return subject.Emitted();

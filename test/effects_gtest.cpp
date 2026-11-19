@@ -1180,8 +1180,8 @@ TEST(MachineResults, CommandsComeBackInTheOrderTheListsRan)
 	instance talker = f.Create(host);
 	EXPECT_EQ(f.log.Take(), (std::vector<std::string>{"1:((start))", "1:((in a))"})) << "create, then entry";
 	f.Step(talker, &host, 1);
-	EXPECT_EQ(f.log.Take(), (std::vector<std::string>{"1:((in b))", "1:((leave))", "1:((in b))"}))
-		<< "the step list (reading the b it moved to), then exit, then entry";
+	EXPECT_EQ(f.log.Take(), (std::vector<std::string>{"1:((leave))", "1:((in b))", "1:((in b))"}))
+		<< "exit, then the step list (reading the b it moved to), then entry";
 }
 
 // The span a step returns is the instance's Emitted(), which is how creation's
