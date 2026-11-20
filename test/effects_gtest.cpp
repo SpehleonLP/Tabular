@@ -707,32 +707,43 @@ namespace
 
 // A handler machine: the host dispatches each collision to it and steps it
 // once, and its inputs are the collision's payload, read by getters from the
-// message. Tabular sees an ordinary machine being stepped.
+// message. Tabular sees an ordinary machine being stepped. A step clause's
+// command is for staying (decision 11), so the sound is a clause of its own that
+// sets nothing: it sounds whatever contact the kind moves to.
 constexpr std::string_view kCollision = R"(
 [table contact_kind
+  (input ny double -1..1)]
+ny: band, kind
+[table contact_sound
   (input ny double -1..1)
   (input speed double 0..50)]
-ny: band, speed: band, kind, command
+ny: band, speed: band, command
 [machine on_collision
   (state contact hash (members none floor wall ceiling) (initial none))
   (input ny double -1..1)
   (input speed double 0..50)]
 list,from,where,given,set,emit,overrides
-step,contact_kind,,ny=input.ny speed=input.speed,contact=kind,command,
+step,contact_kind,,ny=input.ny,contact=kind,,
+step,contact_sound,,ny=input.ny speed=input.speed,,command,
 )";
 
-constexpr std::string_view kContactRows = R"(ny,        speed,  kind,    command
-0.7..1,    20..50, floor,   sound thud
-0.7..1,    0..50,  floor,   ()
--0.7..0.7, 0..50,  wall,    ()
--1..-0.7,  0..50,  ceiling, ()
+constexpr std::string_view kContactRows = R"(ny,        kind
+0.7..1,    floor
+-0.7..0.7, wall
+-1..-0.7,  ceiling
+)";
+
+constexpr std::string_view kContactSoundRows = R"(ny,       speed,  command
+0.7..1,   20..50, sound thud
+0.7..1,   0..50,  ()
+-1..0.7,  0..50,  ()
 )";
 
 }
 
 TEST(MessageHandler, ACollisionHandlerClassifiesTheContactFromItsPayload)
 {
-	effects_fixture f(kCollision, {kContactRows});
+	effects_fixture f(kCollision, {kContactRows, kContactSoundRows});
 	ASSERT_TRUE(f.binding);
 	host_object host;
 	instance handler = f.Create(host);
@@ -744,13 +755,13 @@ TEST(MessageHandler, ACollisionHandlerClassifiesTheContactFromItsPayload)
 		f.Step(handler, &host, 1);
 		return f.log.Take();
 	};
-	EXPECT_EQ(collide(0.9, 5), (std::vector<std::string>{"0:()"}));
+	EXPECT_EQ(collide(0.9, 5), (std::vector<std::string>{"1:()"}));
 	EXPECT_EQ(handler.State(0).i, Hash("floor"));
-	EXPECT_EQ(collide(0.0, 30), (std::vector<std::string>{"0:()"}));
+	EXPECT_EQ(collide(0.0, 30), (std::vector<std::string>{"1:()"}));
 	EXPECT_EQ(handler.State(0).i, Hash("wall")) << "a wall is not a floor, however hard the hit";
-	EXPECT_EQ(collide(-0.9, 5), (std::vector<std::string>{"0:()"}));
+	EXPECT_EQ(collide(-0.9, 5), (std::vector<std::string>{"1:()"}));
 	EXPECT_EQ(handler.State(0).i, Hash("ceiling"));
-	EXPECT_EQ(collide(0.9, 30), (std::vector<std::string>{"0:((sound thud))"})) << "a hard landing sounds";
+	EXPECT_EQ(collide(0.9, 30), (std::vector<std::string>{"1:((sound thud))"})) << "a hard landing sounds";
 	EXPECT_EQ(handler.State(0).i, Hash("floor"));
 }
 
@@ -761,30 +772,38 @@ namespace
 // "first match wins"): the host fills kind for the step an argument-free
 // event arrives, a value with no run of its own falls through to the blank
 // run, and Back's rows are tried in row order through script conditions.
+// Closing moves the page, so its command is the exit's (a step row's command is for
+// staying, decision 11).
 constexpr std::string_view kBench = R"(
 [table bench_page
   (order page kind)]
 >page, >kind?, when, next_page, command
+[table bench_leave
+  (order page)]
+>page, command
 [machine craft_bench
   (state page hash (members experiment closed) (initial experiment))
   (input event hash)]
 list,from,where,given,set,emit,overrides
 step,bench_page,page=state.page kind=input.event,,page=next_page,command,
+exit,bench_leave,page=state.page,,,command,
 )";
 
 constexpr std::string_view kBenchRows = R"(page,       kind, when,      next_page,  command
 experiment, ,     ,          experiment, ()
 experiment, back, sort_open, experiment, toggle-sort
 experiment, back, can_back,  experiment, basket-back
-experiment, back, ,          closed,     close
+experiment, back, ,          closed,     ()
 closed,     ,     ,          closed,     ()
 )";
+
+constexpr std::string_view kBenchLeaveRows = "page, command\nexperiment, close\nclosed, ()\n";
 
 }
 
 TEST(MessageHandler, TheCraftBenchsBackIsAGambitOverAFallThroughKey)
 {
-	effects_fixture f(kBench, {kBenchRows});
+	effects_fixture f(kBench, {kBenchRows, kBenchLeaveRows});
 	ASSERT_TRUE(f.binding);
 	host_object host;
 	instance bench = f.Create(host);
@@ -801,7 +820,7 @@ TEST(MessageHandler, TheCraftBenchsBackIsAGambitOverAFallThroughKey)
 	EXPECT_TRUE(bench.Answer(trigger::Step, 0).fellThrough);
 	host.can_back = false;
 	f.Step(bench, &host, 4, Message("back"));
-	EXPECT_EQ(f.log.Take(), (std::vector<std::string>{"0:(close)"}));
+	EXPECT_EQ(f.log.Take(), (std::vector<std::string>{"1:(close)"})) << "the exit's, on leaving experiment";
 	EXPECT_EQ(bench.State(0).i, Hash("closed"));
 }
 
@@ -925,7 +944,7 @@ TEST(HandlerRules, AnEventInputTheHostLeavesSetFiresItsRunAgain)
 {
 	// "Held for one step" is the host's: Tabular reads what the getter
 	// answers, so an event left set is a second event.
-	effects_fixture f(kBench, {kBenchRows});
+	effects_fixture f(kBench, {kBenchRows, kBenchLeaveRows});
 	ASSERT_TRUE(f.binding);
 	host_object host;
 	instance bench = f.Create(host);
@@ -1172,7 +1191,8 @@ constexpr std::string_view kTalkWords = "mode,say\na,(in a)\nb,(in b)\nstart,(st
 
 }
 
-TEST(MachineResults, CommandsComeBackInTheOrderTheListsRan)
+// One run emits one list (decision 11), and these are its pieces in the order a host joins them.
+TEST(MachineResults, CommandsComeBackAsOneListsPiecesInOrder)
 {
 	effects_fixture f(kTalker, {kTalkGo, kTalkWords});
 	ASSERT_TRUE(f.binding);
@@ -1181,7 +1201,7 @@ TEST(MachineResults, CommandsComeBackInTheOrderTheListsRan)
 	EXPECT_EQ(f.log.Take(), (std::vector<std::string>{"1:((start))", "1:((in a))"})) << "create, then entry";
 	f.Step(talker, &host, 1);
 	EXPECT_EQ(f.log.Take(), (std::vector<std::string>{"1:((leave))", "1:((in b))", "1:((in b))"}))
-		<< "exit, then the step list (reading the b it moved to), then entry";
+		<< "exit, then the step's own piece (a clause that sets nothing, reading the b it moved to), then entry";
 }
 
 // The span a step returns is the instance's Emitted(), which is how creation's

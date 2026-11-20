@@ -462,8 +462,10 @@ step,brain_mod,mode=state.mode,,mode=next,command,0
 step,label,mode=clause.0.next,,code=code,,
 )";
 
-constexpr std::string_view kBaseRows  = "mode,next,steps,command\nidle,walk,1,anim walk\nwalk,idle,2,anim stand\nsleep,idle,3,anim wake\n";
-constexpr std::string_view kModRows   = "mode,next,command\nidle,sleep,anim yawn\n";
+// A step row's command is for staying (decision 11), so a row that moves mode carries (): idle's
+// base row moves to walk and the mod's keeps idle, so a hit shows both the mod's set and its emit.
+constexpr std::string_view kBaseRows  = "mode,next,steps,command\nidle,walk,1,()\nwalk,idle,2,()\nsleep,sleep,3,anim wake\n";
+constexpr std::string_view kModRows   = "mode,next,command\nidle,idle,anim yawn\n";
 constexpr std::string_view kLabelRows = "mode,code\nidle,10\nwalk,20\nsleep,30\n";
 
 }
@@ -476,30 +478,42 @@ TEST(OverrideClause, AHitReplacesTheSetsAndEmitAndADependentReadsTheCoalescedAns
 	instance grazer = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Texts(Step(grazer, &host, 2)), (std::vector<std::string>{"((anim yawn))"}))
 		<< "the mod's emit replaces the base's, not as well as";
-	EXPECT_EQ(grazer.State(0).i, Hash("sleep")) << "the mod's set is written over the base's";
+	EXPECT_EQ(grazer.State(0).i, Hash("idle")) << "the mod's set is written over the base's walk";
 	EXPECT_EQ(grazer.State(1).i, 1) << "a column the mod does not set keeps the base's write";
-	EXPECT_EQ(grazer.State(2).i, 30) << "the reader of clause 0 read the coalesced next";
+	EXPECT_EQ(grazer.State(2).i, 10) << "the reader of clause 0 read the coalesced next";
 	EXPECT_EQ(grazer.Answer(trigger::Step, 1).outcome, clause_outcome::Answered);
+}
+
+namespace
+{
+
+// kModded starting in mode, which the mod may have no row for.
+std::string ModdedFrom(std::string_view mode)
+{
+	return Replace(kModded, "(members idle walk sleep) (initial idle))",
+		"(members idle walk sleep) (initial " + std::string(mode) + "))");
+}
+
 }
 
 TEST(OverrideClause, AMissLeavesTheBaseClausesSetsAndEmit)
 {
-	machine_fixture f(kModded, {kBaseRows, kModRows, kLabelRows});
+	machine_fixture f(ModdedFrom("sleep"), {kBaseRows, kModRows, kLabelRows});
 	ASSERT_TRUE(f.binding) << f.refusal;
 	host_object host;
 	instance grazer = CreateInstance(*f.binding, 1, 1, &host);
-	Step(grazer, &host, 2);   // idle -> sleep, by the mod
 	EXPECT_EQ(Texts(Step(grazer, &host, 3)), (std::vector<std::string>{"((anim wake))"}));
-	EXPECT_EQ(grazer.State(0).i, Hash("idle"));
+	EXPECT_EQ(grazer.State(0).i, Hash("sleep"));
 	EXPECT_EQ(grazer.State(1).i, 3);
-	EXPECT_EQ(grazer.State(2).i, 10);
+	EXPECT_EQ(grazer.State(2).i, 30);
 	EXPECT_EQ(grazer.Answer(trigger::Step, 1).outcome, clause_outcome::Missed) << "no mod row for sleep: NULL";
 	EXPECT_EQ(grazer.Answer(trigger::Step, 0).outcome, clause_outcome::Answered);
 }
 
 TEST(OverrideClause, AMissIsNeitherAHoldNorReported)
 {
-	machine_fixture f(kModded, {kBaseRows, kModRows, kLabelRows});
+	// From walk: the mod misses, then the base's idle is a hit.
+	machine_fixture f(ModdedFrom("walk"), {kBaseRows, kModRows, kLabelRows});
 	ASSERT_TRUE(f.binding) << f.refusal;
 	int reports = 0;
 	host_binding host = KindHost();
@@ -520,8 +534,8 @@ TEST(OverrideClause, TheDependentsDomainHoldsTheOverridesValuesToo)
 	// The mod can answer sleep from idle, which the base never does from
 	// idle; the label of clause 0's next must have a run for every value the
 	// coalesced answer can take, sleep included.
-	machine_fixture f(kModded, {"mode,next,steps,command\nidle,walk,1,()\nwalk,idle,2,()\nsleep,walk,3,()\n", kModRows,
-		"mode,code\nidle,10\nwalk,20\n"});
+	machine_fixture f(kModded, {"mode,next,steps,command\nidle,walk,1,()\nwalk,idle,2,()\nsleep,walk,3,()\n",
+		"mode,next,command\nidle,sleep,()\n", "mode,code\nidle,10\nwalk,20\n"});
 	EXPECT_FALSE(f.machine);
 	EXPECT_TRUE(Mentions(f.refusal, "machine 'grazer' step clause 2 (table 'label')")) << f.refusal;
 }
@@ -602,12 +616,12 @@ step,rules,super=state.super kind=input.kind sub=state.sub,,super=next_super sub
 
 constexpr std::string_view kOneTableRows = R"(super, kind, sub,   next_super, next_sub, command
 move,  ,     ,      move,       walk,     ()
-move,  hit,  ,      rest,       sit,      ouch
+move,  hit,  ,      rest,       sit,      ()
 move,  fast, ,      move,       run,      (speed up)
 move,  ,     run,   move,       run,      ()
-move,  hit,  run,   move,       walk,     stumble
+move,  hit,  run,   move,       walk,     ()
 rest,  ,     ,      rest,       sit,      ()
-rest,  wake, ,      move,       walk,     (get up)
+rest,  wake, ,      move,       walk,     ()
 rest,  nap,  ,      rest,       sleep,    yawn
 rest,  ,     sleep, rest,       sleep,    (snore)
 )";
@@ -630,25 +644,45 @@ step,sub_rules,super=state.super kind=input.kind sub=state.sub,,super=next_super
 
 constexpr std::string_view kSuperRows = R"(super, kind, next_super, next_sub, command
 move,  ,     move,       walk,     ()
-move,  hit,  rest,       sit,      ouch
+move,  hit,  rest,       sit,      ()
 move,  fast, move,       run,      (speed up)
 rest,  ,     rest,       sit,      ()
-rest,  wake, move,       walk,     (get up)
+rest,  wake, move,       walk,     ()
 rest,  nap,  rest,       sleep,    yawn
 )";
 
 constexpr std::string_view kSubRows = R"(super, kind, sub,   next_super, next_sub, command
 move,  ,     run,   move,       run,      ()
-move,  hit,  run,   move,       walk,     stumble
+move,  hit,  run,   move,       walk,     ()
 rest,  ,     sleep, rest,       sleep,    (snore)
+)";
+
+// A step row's command is for staying (decision 11), so the substate's transitions carry their
+// commands in a bridge on sub, the same in both forms; the forms still differ in which transition
+// the hierarchy picks, so comparing their commands compares the hierarchies (review m3).
+std::string WithMoves(std::string_view source)
+{
+	// Both forms end with their last clause's line, so the bridge clause is appended after it.
+	return Replace(std::string(source), "[machine creature", "[table moves\n  (order from to)]\n>from, >to, command\n"
+		"[machine creature") + "bridge,moves,from=left.sub to=state.sub,,,command,\n";
+}
+
+constexpr std::string_view kMovesRows = R"(from, to,    command
+walk,  run,   (speed on)
+walk,  sit,   ouch
+run,   walk,  stumble
+run,   sit,   ouch
+sit,   walk,  (get up)
+sleep, walk,  (get up)
+sit,   sleep, (lie down)
 )";
 
 }
 
 TEST(ManySurfaces, OneTableAndTwoTablesWithAnOverrideRunTheSame)
 {
-	machine_fixture one(kOneTable, {kOneTableRows});
-	machine_fixture two(kTwoTables, {kSuperRows, kSubRows});
+	machine_fixture one(WithMoves(kOneTable), {kOneTableRows, kMovesRows});
+	machine_fixture two(WithMoves(kTwoTables), {kSuperRows, kSubRows, kMovesRows});
 	ASSERT_TRUE(one.binding) << one.refusal;
 	ASSERT_TRUE(two.binding) << two.refusal;
 	host_object host;
@@ -657,17 +691,23 @@ TEST(ManySurfaces, OneTableAndTwoTablesWithAnOverrideRunTheSame)
 	std::string_view const events[] = {"", "fast", "", "dance", "hit", "hit", "", "nap", "", "wake", "fast", "hit", "nap",
 		"wake", ""};
 	uint64_t seed = 2;
+	size_t   commands = 0;
 	for (std::string_view kind : events)
 	{
 		std::vector<std::string> const fromOne = Dispatch(a, host, kind, seed);
 		std::vector<std::string> const fromTwo = Dispatch(b, host, kind, seed);
 		EXPECT_EQ(fromOne, fromTwo) << "step " << seed << " on '" << kind << "'";
+		for (std::string const& piece : fromOne)
+		{
+			commands += piece != "()" ? 1 : 0;
+		}
 		EXPECT_EQ(a.State(0).i, b.State(0).i) << "step " << seed << " on '" << kind << "'";
 		EXPECT_EQ(a.State(1).i, b.State(1).i) << "step " << seed << " on '" << kind << "'";
 		++seed;
 	}
 	EXPECT_EQ(a.State(0).i, Hash("move"));
 	EXPECT_EQ(a.State(1).i, Hash("walk")) << "wake got the sleeper up, and nap and wake move nothing while walking";
+	EXPECT_GE(commands, 8u) << "the comparison compares too few commands to show the hierarchies agree";
 }
 
 // The owner's case (2026-10-20): asleep, `wake` finds the superstate's
@@ -676,8 +716,8 @@ TEST(ManySurfaces, OneTableAndTwoTablesWithAnOverrideRunTheSame)
 // snores on. In both forms.
 TEST(ManySurfaces, ASuperstatesRowForTheEventBeatsASubstatesRowForNone)
 {
-	machine_fixture one(kOneTable, {kOneTableRows});
-	machine_fixture two(kTwoTables, {kSuperRows, kSubRows});
+	machine_fixture one(WithMoves(kOneTable), {kOneTableRows, kMovesRows});
+	machine_fixture two(WithMoves(kTwoTables), {kSuperRows, kSubRows, kMovesRows});
 	ASSERT_TRUE(one.binding) << one.refusal;
 	ASSERT_TRUE(two.binding) << two.refusal;
 	for (machine_fixture const* form : {&one, &two})
@@ -689,7 +729,8 @@ TEST(ManySurfaces, ASuperstatesRowForTheEventBeatsASubstatesRowForNone)
 		ASSERT_EQ(creature.State(1).i, Hash("sleep"));
 		EXPECT_EQ(Dispatch(creature, host, "dance", 4), std::vector<std::string>{"((snore))"});
 		EXPECT_EQ(creature.State(1).i, Hash("sleep")) << "no row for dance: the substate's own row for none";
-		EXPECT_EQ(Dispatch(creature, host, "wake", 5), std::vector<std::string>{"((get up))"});
+		EXPECT_EQ(Dispatch(creature, host, "wake", 5), std::vector<std::string>{"((get up))"})
+			<< "getting up is sub's sleep -> walk bridge";
 		EXPECT_EQ(creature.State(0).i, Hash("move"));
 		EXPECT_EQ(creature.State(1).i, Hash("walk")) << "the superstate's row for wake, not the substate's for none";
 	}
@@ -897,10 +938,11 @@ TEST(OverrideClause, CloseRunsAnExitListsOverride)
 TEST(OverrideClause, AnOverrideThatFailsIsReportedAndItsBasesAnswerStands)
 {
 	// The mod's first row is a script condition, the second its fallback: the
-	// override answers either way, unless the script raises.
-	std::string const source = Replace(kModded, ">mode, next, command\n[table label",
+	// override answers either way, unless the script raises. Asleep, where every
+	// row stays, so each row's command is returned.
+	std::string const source = Replace(ModdedFrom("sleep"), ">mode, next, command\n[table label",
 		">mode, when, next, command\n[table label");
-	machine_fixture f(source, {kBaseRows, "mode,when,next,command\nidle,mod_on,sleep,anim yawn\nidle,,walk,anim stroll\n",
+	machine_fixture f(source, {kBaseRows, "mode,when,next,command\nsleep,mod_on,sleep,anim yawn\nsleep,,sleep,anim stroll\n",
 		kLabelRows});
 	ASSERT_TRUE(f.binding) << f.refusal;
 	int reports = 0;
@@ -921,30 +963,33 @@ TEST(OverrideClause, AnOverrideThatFailsIsReportedAndItsBasesAnswerStands)
 
 	object.broken = true;
 	instance broken = CreateInstance(**binding, 3, 1, &object);
-	EXPECT_EQ(Texts(Step(broken, &object, 2)), (std::vector<std::string>{"((anim walk))"}))
+	EXPECT_EQ(Texts(Step(broken, &object, 2)), (std::vector<std::string>{"((anim wake))"}))
 		<< "the base's command, since the override did not answer";
 	EXPECT_EQ(broken.Answer(trigger::Step, 1).outcome, clause_outcome::Failed);
 	EXPECT_EQ(broken.Answer(trigger::Step, 0).outcome, clause_outcome::Answered);
-	EXPECT_EQ(broken.State(0).i, Hash("walk")) << "the base's sets are written whole";
-	EXPECT_EQ(broken.State(1).i, 1);
-	EXPECT_EQ(broken.State(2).i, 20) << "the dependent read the base's next";
+	EXPECT_EQ(broken.State(0).i, Hash("sleep")) << "the base's sets are written whole";
+	EXPECT_EQ(broken.State(1).i, 3);
+	EXPECT_EQ(broken.State(2).i, 30) << "the dependent read the base's next";
 	EXPECT_EQ(reports, 1) << "a failed override is reported as any clause is";
 }
 
 TEST(OverrideClause, AHitWithNoEmitKeepsTheBasesCommand)
 {
-	// The column-subset rule: an override that sets mode but declares no emit
-	// replaces mode only, so the base's command goes out with the mod's state.
-	std::string const source = Replace(Replace(kModded, ">mode, next, command\n[table label",
-		">mode, next\n[table label"),
-		"mode=next,command,0", "mode=next,,0");
-	machine_fixture f(source, {kBaseRows, "mode,next\nidle,sleep\n", kLabelRows});
+	// The column-subset rule: an override that sets steps but declares no emit
+	// replaces steps only, so the base's command goes out with the mod's write.
+	// Asleep, where mode stays, so the command is returned; steps is an int
+	// column, which the staying rule does not watch (review m3).
+	std::string const source = Replace(Replace(ModdedFrom("sleep"), ">mode, next, command\n[table label",
+		">mode, steps: int\n[table label"),
+		"mode=next,command,0", "steps=steps,,0");
+	machine_fixture f(source, {kBaseRows, "mode,steps\nsleep,9\n", kLabelRows});
 	ASSERT_TRUE(f.binding) << f.refusal;
 	host_object host;
 	instance grazer = CreateInstance(*f.binding, 1, 1, &host);
-	EXPECT_EQ(Texts(Step(grazer, &host, 2)), (std::vector<std::string>{"((anim walk))"}));
+	EXPECT_EQ(Texts(Step(grazer, &host, 2)), (std::vector<std::string>{"((anim wake))"}))
+		<< "the base's command, though the override hit";
 	EXPECT_EQ(grazer.State(0).i, Hash("sleep"));
-	EXPECT_EQ(grazer.State(1).i, 1);
+	EXPECT_EQ(grazer.State(1).i, 9) << "the override's set replaced the base's 3";
 	EXPECT_EQ(grazer.State(2).i, 30);
 	EXPECT_EQ(grazer.Answer(trigger::Step, 1).outcome, clause_outcome::Answered);
 }

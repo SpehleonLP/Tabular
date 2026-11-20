@@ -290,6 +290,7 @@ struct list_run
 	machine_access::Data const&        machine;
 	shared_array<cell>&                 next;
 	shared_array<cell> const&           state;     // what a State source reads: next, or current for exit
+	shared_array<cell> const&           left;      // what a Left source reads (a bridge): the state the step began from
 	shared_array<cell>&                 inputs;
 	shared_array<uint8_t>&              inputRead;
 	shared_array<cell> const&           previous;   // per machine input, for edges
@@ -367,6 +368,9 @@ bool ReadSources(list_run const& run, std::span<resolved_source const> sources, 
 		{
 		case source_kind::State:
 			out[s] = run.state[from.index];
+			break;
+		case source_kind::Left:
+			out[s] = run.left[from.index];
 			break;
 		case source_kind::Input:
 			// An eager input is already read; a lazy one is read the first time a clause
@@ -663,8 +667,9 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 	}
 	answer.fellThrough = blanked != 0;
 	// An override's table need not be total: no run is NULL, and the clause it
-	// overrides answers alone.
-	if (tuple == SIZE_MAX && rc.overrides != UINT32_MAX)
+	// overrides answers alone. Nor need a bridge's: no run is no bridge, and the
+	// column's exit and entry give its transition.
+	if (tuple == SIZE_MAX && (rc.overrides != UINT32_MAX || rc.bridges != UINT32_MAX))
 	{
 		answer.outcome = clause_outcome::Missed;
 		return answer;
@@ -780,13 +785,14 @@ void WriteOverridden(list_run const& run, size_t base, size_t over)
 	}
 }
 
-list_run RunOver(instance& subject, size_t list, shared_array<cell> const& state, void const* self, uint64_t seed)
+list_run RunOver(instance& subject, size_t list, shared_array<cell> const& state, shared_array<cell> const& left,
+	void const* self, uint64_t seed)
 {
 	binding_access::Data const& binding = binding_access::Of(*instance_access::BindingOf(subject));
 	shared_array<clause_answer>& answers = instance_access::Answers(subject);
 	std::span<clause_answer> const own(answers.data() + binding.answerStart[list],
 		binding.answerStart[list + 1] - binding.answerStart[list]);
-	return list_run{binding, machine_access::Of(*binding.machine), instance_access::Next(subject), state,
+	return list_run{binding, machine_access::Of(*binding.machine), instance_access::Next(subject), state, left,
 		instance_access::Inputs(subject), instance_access::InputRead(subject), instance_access::Previous(subject), own,
 		instance_access::Reported(subject), instance_access::Keys(subject), instance_access::Given(subject),
 		instance_access::GivenBefore(subject), instance_access::Axes(subject),
@@ -851,27 +857,49 @@ void Record(instance& subject, list_run const& run, size_t index, clause_answer 
 }
 #endif
 
+// Whether a bridge clause hit on column this step: the column's transition is the
+// bridge's, so its exit and entry clauses do not run.
+bool Bridged(instance& subject, uint32_t column)
+{
+	binding_access::Data const&        binding = binding_access::Of(*instance_access::BindingOf(subject));
+	shared_array<resolved_clause> const& bridges = machine_access::Of(*binding.machine).def.lists[size_t(trigger::Bridge)];
+	clause_answer const* const answers = instance_access::Answers(subject).data() + binding.answerStart[size_t(trigger::Bridge)];
+	for (size_t i = 0; i < bridges.size(); ++i)
+	{
+		if (bridges[i].bridges == column && answers[i].outcome == clause_outcome::Answered)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 // Runs a list in order; each clause sees what the ones before it wrote. state
-// is the vector its State sources read. With left (a step's entry and exit:
-// the state being left), an entry or exit clause runs only when one of the
-// hash columns it is entered on differs between left and next, and answers
-// NotRun otherwise (Part 4: entry and exit run per column).
+// is the vector its State sources read. With left (a step's bridge, exit and
+// entry: the state being left), a bridge clause runs only when its column
+// differs between left and next, and an entry or exit clause only when one of
+// the hash columns it is entered on differs and no bridge hit on it; each
+// answers NotRun otherwise (Part 4: transitions run per column).
 void RunList(instance& subject, trigger list, shared_array<cell> const& state, void const* self, uint64_t seed,
 	shared_array<cell> const* left = nullptr)
 {
-	list_run const run = RunOver(subject, size_t(list), state, self, seed);
+	list_run const run = RunOver(subject, size_t(list), state, left ? *left : state, self, seed);
 	// The level the clause before answered at, which its override is bounded by.
 	uint32_t baseLevel = 0;
 	for (size_t i = 0; i < run.answers.size(); ++i)
 	{
 		resolved_clause const& rc = run.machine.def.lists[run.list][i];
 		bool runs = true;
-		if (left)
+		if (left && list == trigger::Bridge)
+		{
+			runs = (*left)[rc.bridges].i != run.next[rc.bridges].i;
+		}
+		else if (left)
 		{
 			bool changed = false;
 			for (uint32_t column : rc.enteredOn)
 			{
-				changed = changed || (*left)[column].i != run.next[column].i;
+				changed = changed || ((*left)[column].i != run.next[column].i && !Bridged(subject, column));
 			}
 			runs = changed;
 		}
@@ -969,10 +997,33 @@ bool Entered(machine_access::Data const& machine, shared_array<cell> const& curr
 	return false;
 }
 
+// Whether a step clause's command stays unreturned: a hash column the clause
+// sets changed this step (a step clause's command is for staying, owner
+// 2026-11-20), so the column's transition tables give the step's list. An
+// override's emit stands in for its base's, so the pair's columns are the base's,
+// which include the override's. Called after the swap: current is the state
+// entered, next the state the step began from.
+bool MovedAColumnItSets(instance& subject, shared_array<resolved_clause> const& clauses, size_t i)
+{
+	machine_access::Data const& machine = machine_access::Of(*binding_access::Of(subject.binding()).machine);
+	shared_array<cell> const&   now     = instance_access::Current(subject);
+	shared_array<cell> const&   before  = instance_access::Next(subject);
+	resolved_clause const&      owner   = clauses[clauses[i].overrides != UINT32_MAX ? clauses[i].overrides : i];
+	for (auto const& [column, state] : owner.sets)
+	{
+		if (machine.def.state[state].type == column_type::Hash && now[state].i != before[state].i)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 // Adds to the run's results the command of each clause of list that answered
 // and emits, in clause order: a view into the version the binding holds, so
-// nothing is copied, into room SizeFor made.
-void Emit(instance& subject, trigger list)
+// nothing is copied, into room SizeFor made. A step's own list (staying) leaves
+// out a clause whose set column moved.
+void Emit(instance& subject, trigger list, bool staying = false)
 {
 	binding_access::Data const& binding = binding_access::Of(*instance_access::BindingOf(subject));
 	shared_array<emitted>&       results = instance_access::Emitted(subject);
@@ -991,6 +1042,10 @@ void Emit(instance& subject, trigger list)
 		uint32_t const by = clauses[i].overriddenBy;
 		if (by != UINT32_MAX && clauses[by].emit != UINT32_MAX
 			&& answers[binding.answerStart[size_t(list)] + by].outcome == clause_outcome::Answered)
+		{
+			continue;
+		}
+		if (staying && MovedAColumnItSets(subject, clauses, i))
 		{
 			continue;
 		}
@@ -1216,15 +1271,20 @@ std::span<emitted const> Step(instance& subject, void const* self, uint64_t seed
 	// Unwritten columns hold because next starts as current.
 	std::copy(current.begin(), current.end(), next.begin());
 	RunList(subject, trigger::Step, next, self, seed);
-	// Exit and entry run on one test; exit reads the state being left (current),
-	// entry the state entered (next), and entry's writes land last.
+	// Bridge, exit and entry run on one test. A bridge reads both the state left
+	// (left.<col>, current) and the state entered (state.<col>, next), and runs
+	// first, so a column it hit is left out of exit and entry. Exit reads the
+	// state being left (current), entry the state entered (next), and entry's
+	// writes land last.
 	if (Entered(machine, current, next))
 	{
+		RunList(subject, trigger::Bridge, next, self, seed, &current);
 		RunList(subject, trigger::Exit, current, self, seed, &current);
 		RunList(subject, trigger::Entry, next, self, seed, &current);
 	}
 	else
 	{
+		MarkNotRun(subject, trigger::Bridge);
 		MarkNotRun(subject, trigger::Exit);
 		MarkNotRun(subject, trigger::Entry);
 	}
@@ -1232,10 +1292,13 @@ std::span<emitted const> Step(instance& subject, void const* self, uint64_t seed
 	AdvancePrevious(subject);
 	// Swapping two handles trades their buffers, so nothing is allocated.
 	current.swap(next);
-	// Leaving, then the step, then entering: a host runs the commands in this order, so the
-	// exit's aborts land before the step's commands and the entry's starts.
+	// Leaving, then the step, then entering (decision 11, ruling FW-1): one step emits one
+	// list, these its pieces in order, so the exit's aborts come before the step's own
+	// commands and the entry's starts. A bridge is its column's exit and entry at once,
+	// and comes in the exits' place, after the exits of columns it did not bridge.
 	Emit(subject, trigger::Exit);
-	Emit(subject, trigger::Step);
+	Emit(subject, trigger::Bridge);
+	Emit(subject, trigger::Step, true);
 	Emit(subject, trigger::Entry);
 	instance_access::Settled(subject) = binding_access::Of(subject.binding()).repeatable && !Changed(subject);
 	return subject.Emitted();

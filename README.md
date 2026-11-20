@@ -195,7 +195,7 @@ Shorthand is only an interface: the reader compiles it into the rows the explici
   (look)                                             walk,0..1,(look)
   ```
 
-Machine sources are written as `state.<col>`, `input.<name>`, `clause.<n>.<col>` (an earlier clause in the same list) or `(literal <text>)`.
+Machine sources are written as `state.<col>`, `left.<col>` (a bridge clause only: the value the column is leaving), `input.<name>`, `clause.<n>.<col>` (an earlier clause in the same list) or `(literal <text>)`.
 
 ### CSV (`rows_csv.h`)
 
@@ -239,9 +239,13 @@ A `create_machine` declares the following:
 
 - **State columns** (`Hash` with members, `Int` or `Double`), each with an initial value.
 - **Inputs**, which the host supplies through getters.
-- Four **clause lists**: `create`, `entry`, `step` and `exit`. A clause reads one `best`, `or` or `weighted` table. It binds every key (`where`) and every table input (`given`) to a source. It writes value columns into state (`set`), and it can emit a Command column.
+- Five **clause lists**: `create`, `entry`, `step`, `exit` and `bridge`. A clause reads one `best`, `or` or `weighted` table. It binds every key (`where`) and every table input (`given`) to a source. It writes value columns into state (`set`), and it can emit a Command column.
 
-Clauses can only read *earlier* clauses in the same list, so each list is a DAG by construction. Entry and exit clauses may not write a hash state column, so entering a state never re-triggers itself. No ordinary key may read an earlier clause's fall-through key, since that can answer blank.
+Clauses can only read *earlier* clauses in the same list, so each list is a DAG by construction. Entry, exit and bridge clauses may not write a hash state column, so entering a state never re-triggers itself. No ordinary key may read an earlier clause's fall-through key, since that can answer blank.
+
+**A step row's command is for staying.** A step clause's command runs only on a step where no hash state column it sets changed; a transition's commands belong to the exit, entry or bridge tables. So the load refuses a step row that always changes a column it sets (its `state.<col>` key cell and its set cell are both written and differ) and carries a command other than `()`, naming the row and telling the author to move the command. A row whose key is blank or fall-through, or whose set is blank, can stay, so its command stands and is dropped on the steps that move it. An override is judged by its base's sets. A `state.<col>` key reads the state as written so far, so where an earlier step clause (other than an override's base) sets the column the row may be a net stay; the load does not refuse it, and the run-time rule alone applies.
+
+**A bridge** is a transition's own clause. It keys on exactly one hash state column `c`, through a `left.c` key (the value being left) and a `state.c` key (the value entered), and may bind other keys and inputs as any clause does. It runs only on a step that changed `c`. A **hit** is the column's whole transition: `c`'s exit and entry clauses do not run, and the bridge's command stands in their place. A **miss** is no bridge (outcome `Missed`, no report), and the exit and entry run as usual, so a bridge table need not be total; it is the only table excused, besides an override's. Its from and to keys may not be fall-through keys, a row from a value to itself is refused (it could never answer), it may not override or be overridden, and an exit or entry clause keyed on several columns still runs when another of them changed unbridged.
 
 ### Messages are the host's
 
@@ -261,7 +265,7 @@ A hierarchical state machine is an outer join, and can be written two ways that 
 - **One table**, with fall-through on the substate key: a substate with no row of its own falls through to the superstate's blank row.
 - **Two tables**, with the `overrides` cell of the second clause set to `<n>`. The override directly follows the clause it overrides (position `n` in the same list), sets only columns that clause sets, and emits only if it emits; neither reads an `or` table. It runs only when its base answered, keyed on the state the base read. On a **hit** its sets and its emit replace the base's; with no emit column, the base's command stands. On a **miss** it writes, emits and reports nothing (outcome `Missed`), and the base answers alone. So the override table need not be total, as long as its keys keep their rows domain (a `(domain key ..)` member list is checked for totality when the table loads). Later clauses read the coalesced answer through the base; reading an override directly is refused. The two **give way level by level**: at each blanking of the base's fall-through keys the override is tried first, then the base, so the more specific row wins and the override wins a tie. Asleep, `wake` finds the superstate's `(rest, wake)` before the substate's `(rest, sleep, _)`; that is the one-table order with keys `(super, sub, kind)`. So the override falls through on each of the base's fall-through keys, from the same source, and its own fall-through keys give way first. Overrides are hierarchy within a package: a package can't see another's tables.
 
-**Entry and exit run per column.** An entry or exit clause runs only when a state column its `where:` reads changed. Clauses that read one another, and an override with its base, run as one group. Creation, `Rebind` and `Close` run their lists whole.
+**Entry and exit run per column.** An entry or exit clause runs only when a state column its `where:` reads changed and no bridge hit on it. Clauses that read one another, and an override with its base, run as one group. Creation, `Rebind` and `Close` run their lists whole; none of them runs the bridge list.
 
 ### `Prepare(definition, store)`
 
@@ -300,7 +304,7 @@ An `instance` is composited into the host object (it is never `new`ed) and is mo
 
 1. Sets the initial state and reads every eager input once; a lazy input is read only when a running clause reaches it.
 2. Runs `create` and then `entry`.
-3. Leaves the commands from `create` and then from `entry` in `instance.Emitted()`.
+3. Leaves the commands from `create` and then from `entry` in `instance.Emitted()`, one evaluation's pieces in that order.
 
 Creation crosses no edges.
 
@@ -311,19 +315,19 @@ Creation crosses no edges.
 1. Reads every eager input once, from its getter. A lazy getter (`input_getter::lazy`) is skipped here; it is read at most once per step, the first time a running clause uses its input, and a step whose clauses all hold before reaching it never calls it. A lazy failure holds and reports as any getter's does.
 2. Copies `current` into `next`, so a column no clause writes keeps its value.
 3. Runs `step` in order. Clauses read state from `next`, so they see earlier writes, and a later write wins.
-4. If any hash state column changed (A → B → A counts as no change), runs `exit` and then `entry`, only the clauses entered on a changed column. `exit` reads the state being left and `entry` reads the new state. Entry's writes land last.
-5. Swaps `next` into `current`, then returns the commands from `exit`, then `step`, then `entry`, so the host sees the new state already current and runs the leaving's aborts before the step's own commands and the entry's starts. The three lists are one run's result and come back in that one span, so a host can treat them as a unit; Tabular itself attaches no meaning to the grouping. The `exit` table is keyed like the `entry` table, and both run only when a hash state column really changed: a step that leaves the mode where it was (including a transition back to the same member) runs neither. A host that closes an instance runs `Close`'s exit instead; a host that drops one without `Close` (a kill) runs no exit list.
+4. If any hash state column changed (A → B → A counts as no change), runs `bridge` on each changed column, then `exit` and then `entry`, only the clauses entered on a changed column no bridge hit on. A bridge reads `left.` as the state being left and `state.` as the new one; `exit` reads the state being left and `entry` the new state. Writes land in that evaluation order, bridge, then exit, then entry, which is not the emission order of step 5: a bridge may set an int or double column (never a hash one), so an exit that sets the same column overwrites the bridge's write, and an entry reads the bridge's write as it reads every earlier one. Entry's writes land last.
+5. Swaps `next` into `current`, then returns the commands from `exit`, then `bridge`, then `step` (only the clauses whose set columns stayed), then `entry`, so the host sees the new state already current and runs the leaving's aborts, the transition's own commands and the step's before the entry's starts. These are one evaluation's result and come back in that one span: a host joins them into one command list (decision 11), so a state an exit starts runs before one the entry starts, and a `:lock` holds from where it stands in that list onward. The `exit` table is keyed like the `entry` table, and both run only when a hash state column really changed: a step that leaves the mode where it was (including a transition back to the same member) runs neither. A host that closes an instance runs `Close`'s exit instead; a host that drops one without `Close` (a kill) runs no exit list.
 
 A clause that cannot answer **holds**: it writes nothing and emits nothing. `Answer(list, clause)` returns a `clause_answer` whose outcome is one of:
 
 | Outcome | Meaning |
 |---|---|
-| `NotRun` | The clause's list did not run, none of an entry/exit clause's columns changed, or an override's base didn't answer |
+| `NotRun` | The clause's list did not run, none of an entry/exit clause's columns changed (or a bridge hit on each that did), a bridge's column did not change, or an override's base didn't answer |
 | `Answered` | The clause picked a row and wrote its sets |
 | `NoRun` | The key tuple has no run in the proved domain, even after falling through |
 | `Failed` | A script condition could not answer, or an input was refused |
 | `SourceHeld` | An upstream clause or input had no value |
-| `Missed` | An override had no run for its key tuple, or only a less specific one than its base's, so its base answered alone. Not a hold, never reported. |
+| `Missed` | An override had no run for its key tuple, or only a less specific one than its base's, so its base answered alone; or a bridge had no run for its transition, so the exit and entry ran. Not a hold, never reported. |
 
 `clause_answer::fellThrough` says whether the clause's own keys had no run and a retry with fall-through keys blanked answered.
 

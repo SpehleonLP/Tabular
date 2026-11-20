@@ -24,7 +24,7 @@ using detail::resolved_clause;
 using detail::resolved_source;
 using detail::state_column;
 
-char const* const kListNames[kTriggerCount] = {"create", "entry", "step", "exit"};
+char const* const kListNames[kTriggerCount] = {"create", "entry", "step", "exit", "bridge"};
 
 std::span<add_clause const> ListOf(create_machine const& m, size_t list)
 {
@@ -34,6 +34,7 @@ std::span<add_clause const> ListOf(create_machine const& m, size_t list)
 	case trigger::Entry:  return m.entry;
 	case trigger::Step:   return m.step;
 	case trigger::Exit:   return m.exit;
+	case trigger::Bridge: return m.bridge;
 	}
 	return {};
 }
@@ -168,6 +169,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 	switch (from.kind)
 	{
 	case source_kind::State:
+	case source_kind::Left:
 	{
 		for (uint32_t s = 0; s < def.state.size() && out.index == UINT32_MAX; ++s)
 		{
@@ -182,7 +184,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 				"', which the machine does not declare"));
 		}
 		fromType = def.state[out.index].type;
-		fromText = cc(std::string("state column '"), from.name, "'");
+		fromText = cc(std::string(from.kind == source_kind::Left ? "left state column '" : "state column '"), from.name, "'");
 		break;
 	}
 	case source_kind::Input:
@@ -301,7 +303,8 @@ bool ClosesItsKey(resolved_source const& from, machine_def const& def, std::span
 {
 	switch (from.kind)
 	{
-	case source_kind::State:   return def.state[from.index].type == column_type::Hash;
+	case source_kind::State:
+	case source_kind::Left:    return def.state[from.index].type == column_type::Hash;
 	case source_kind::Literal: return true;
 	case source_kind::Input:   return false;
 	case source_kind::Clause:  return tables.tables()[earlier[from.index].table].pick != pick_policy::Or;
@@ -397,6 +400,7 @@ bool SameSource(resolved_source const& a, resolved_source const& b)
 	switch (a.kind)
 	{
 	case source_kind::State:
+	case source_kind::Left:
 	case source_kind::Input:   return a.index == b.index;
 	case source_kind::Clause:  return a.index == b.index && a.column == b.column;
 	case source_kind::Literal: return a.literal.i == b.literal.i;
@@ -613,6 +617,7 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		switch (from.kind)
 		{
 		case source_kind::State:   here = cc(std::string("state column '"), def.state[from.index].name, "'"); break;
+		case source_kind::Left:    here = cc(std::string("left state column '"), def.state[from.index].name, "'"); break;
 		case source_kind::Clause:
 			here = cc(std::string("column '"), tables.tables()[earlier[from.index].table].columns[from.column].name,
 				"' of clause ", from.index);
@@ -718,6 +723,92 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		out.overrides = c.overrides;
 	}
 	return out;
+}
+
+// Whether the clause reads left.<col> anywhere: legal in a bridge clause only.
+bool ReadsLeft(resolved_clause const& clause)
+{
+	for (auto const* sources : {&clause.keys, &clause.inputs})
+	{
+		for (resolved_source const& from : *sources)
+		{
+			if (from.kind == source_kind::Left)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// A bridge clause names its column by its keys (owner, 2026-11-20): it binds one
+// key to left.<c> and one to state.<c>, c a hash state column, and that exact
+// pair is what it answers. Neither key falls through, since a blank from or to
+// would be an exit or an entry, which have tables of their own. It bridges one
+// column, so every left source names c. It overrides nothing: a bridge may miss,
+// and an override's base always answers.
+tl::expected<void, ErrorContext> ResolveBridge(resolved_clause& clause, add_clause const& c, machine_def const& def,
+	schema const& tables)
+{
+	if (c.overrides != UINT32_MAX)
+	{
+		return tl::make_unexpected(ErrorContext("a bridge clause overrides clause ", c.overrides,
+			"; a bridge may miss, so it is no base, and it overrides nothing"));
+	}
+	table_def const& t = tables.tables()[clause.table];
+	uint32_t left = UINT32_MAX;
+	for (size_t k = 0; k < clause.keys.size(); ++k)
+	{
+		resolved_source const& from = clause.keys[k];
+		if (from.kind != source_kind::Left)
+		{
+			continue;
+		}
+		if (left != UINT32_MAX && left != from.index)
+		{
+			return tl::make_unexpected(ErrorContext("a bridge clause keys on left state columns '", def.state[left].name,
+				"' and '", def.state[from.index].name, "'; a bridge bridges one column"));
+		}
+		left = from.index;
+	}
+	if (left == UINT32_MAX || def.state[left].type != column_type::Hash)
+	{
+		return tl::make_unexpected(ErrorContext("a bridge clause binds no key to left.<col> of a hash state column; a "
+			"bridge keys on the state left (left.<col>) and the state entered (state.<col>)"));
+	}
+	for (resolved_source const& from : clause.inputs)
+	{
+		if (from.kind == source_kind::Left && from.index != left)
+		{
+			return tl::make_unexpected(ErrorContext("a bridge clause on column '", def.state[left].name,
+				"' reads left state column '", def.state[from.index].name, "'; a bridge reads only its own column's left"));
+		}
+	}
+	bool entered = false;
+	for (size_t k = 0; k < clause.keys.size(); ++k)
+	{
+		resolved_source const& from = clause.keys[k];
+		bool const pair = (from.kind == source_kind::Left || from.kind == source_kind::State) && from.index == left;
+		if (!pair)
+		{
+			continue;
+		}
+		entered = entered || from.kind == source_kind::State;
+		uint32_t const column = KeyColumn(t, k);
+		if (IsFallThroughKey(t, column))
+		{
+			return tl::make_unexpected(ErrorContext("a bridge clause binds fall-through key '", t.columns[column].name,
+				"' of table '", t.name, "' to ", from.kind == source_kind::Left ? "left." : "state.", def.state[left].name,
+				"; a bridge's from and to keys never fall through (a blank one is an exit or an entry)"));
+		}
+	}
+	if (!entered)
+	{
+		return tl::make_unexpected(ErrorContext("a bridge clause keys on left.", def.state[left].name, " and binds no key to state.",
+			def.state[left].name, "; a bridge keys on the state left and the state entered"));
+	}
+	clause.bridges = left;
+	return {};
 }
 
 // Which hash state columns' change runs each entry or exit clause on a step
@@ -842,6 +933,19 @@ tl::expected<machine_def, ErrorContext> ResolveMachine(create_machine const& def
 			// would overrule the step list's transition with a choice made from
 			// the old state. Int and double columns are data, and both may write
 			// them.
+			if (list == size_t(trigger::Bridge))
+			{
+				auto bridged = ResolveBridge(*clause, clauses[i], def, tables);
+				if (!bridged)
+				{
+					return tl::make_unexpected(std::move(bridged.error()).with(ClausePlace(def.name, list, i, clauses[i].table)));
+				}
+			}
+			else if (ReadsLeft(*clause))
+			{
+				return tl::make_unexpected(ErrorContext("the clause reads a left.<col> source, the state a bridge leaves; only "
+					"a bridge clause reads one").with(ClausePlace(def.name, list, i, clauses[i].table)));
+			}
 			for (auto const& [column, state] : clause->sets)
 			{
 				if (def.state[state].type != column_type::Hash)
@@ -860,6 +964,13 @@ tl::expected<machine_def, ErrorContext> ResolveMachine(create_machine const& def
 					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "an exit clause sets hash state column '", def.state[state].name,
 						"': exit runs when the step list has chosen a state, keyed on the one being left, so its write "
 						"would overrule that choice; a transition belongs in the step list")
+						.with(ClausePlace(def.name, list, i, clauses[i].table)));
+				}
+				if (list == size_t(trigger::Bridge))
+				{
+					return tl::make_unexpected(ErrorContext("a bridge clause sets hash state column '", def.state[state].name,
+						"': a bridge runs when the step list has chosen a state, so its write would overrule that choice; "
+						"a transition belongs in the step list")
 						.with(ClausePlace(def.name, list, i, clauses[i].table)));
 				}
 			}
@@ -956,6 +1067,7 @@ tl::expected<void, ErrorContext> ClauseDomain(machine_def const& def, resolved_c
 		switch (from.kind)
 		{
 		case source_kind::State:
+		case source_kind::Left:
 			closed = def.state[from.index].type == column_type::Hash;
 			if (closed)
 			{
@@ -1077,9 +1189,10 @@ tl::expected<detail::prepared_clause, ErrorContext> ProveClause(machine_def cons
 		return tl::make_unexpected(std::move(domain.error()));
 	}
 	detail::ResolveDomain(rows, domains);
-	// An override's table need not be total (Part 4): a tuple its rows have no
-	// run for is a miss at run time, so only the runs present are proved.
-	if (clause.overrides != UINT32_MAX)
+	// An override's or a bridge's table need not be total (Part 4, and owner
+	// 2026-11-20 for a bridge): a tuple its rows have no run for is a miss at run
+	// time, so only the runs present are proved.
+	if (clause.overrides != UINT32_MAX || clause.bridges != UINT32_MAX)
 	{
 		KeepTuplesWithRuns(*out.version, domains);
 	}
@@ -1153,6 +1266,156 @@ tl::expected<detail::prepared_clause, ErrorContext> ProveClause(machine_def cons
 	}
 
 	return out;
+}
+
+// Whether a command cell is the empty list `()`, which is nothing to run.
+bool IsEmptyCommand(std::string_view command)
+{
+	size_t opens = 0;
+	size_t closes = 0;
+	for (char c : command)
+	{
+		if (c == '(')
+		{
+			++opens;
+		}
+		else if (c == ')')
+		{
+			++closes;
+		}
+		else if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+		{
+			return false;
+		}
+	}
+	return opens == 1 && closes == 1;
+}
+
+// A step clause's command is for staying (owner, 2026-11-20): a step that changes a
+// hash column the clause sets returns none of its command, since the column's
+// transition tables give that step's list. A row that changes the column every time it
+// answers (its key for the column, bound to state.<col>, and its set cell both
+// non-blank and different) would carry a command that can never run, so it is
+// refused. A blank key changes the column only sometimes, and its command runs on
+// the steps where the column stays. A state.<col> key reads next as written so far, so
+// where an earlier step clause (not the base an override is keyed with) sets the column,
+// the key is not where the step began and a differing row may be a net stay: such a
+// column is not checked here, and the run-time rule alone applies (review m11).
+tl::expected<void, ErrorContext> CheckStayingCommands(machine_def const& def, std::span<resolved_clause const> earlier,
+	resolved_clause const& clause, detail::prepared_clause const& proved)
+{
+	if (clause.emit == UINT32_MAX)
+	{
+		return {};
+	}
+	TableVersion const& version = *proved.version;
+	table_def const&    t       = version_access::Def(version);
+	table_rows const&   rows    = version_access::Rows(version);
+	for (auto const& [column, state] : clause.sets)
+	{
+		if (def.state[state].type != column_type::Hash)
+		{
+			continue;
+		}
+		bool movedBefore = false;
+		for (uint32_t e = 0; e < earlier.size(); ++e)
+		{
+			if (e == clause.overrides)
+			{
+				continue;
+			}
+			for (auto const& [earlierColumn, earlierState] : earlier[e].sets)
+			{
+				movedBefore = movedBefore || earlierState == state;
+			}
+		}
+		if (movedBefore)
+		{
+			continue;
+		}
+		for (size_t k = 0; k < clause.keys.size(); ++k)
+		{
+			if (clause.keys[k].kind != source_kind::State || clause.keys[k].index != state)
+			{
+				continue;
+			}
+			uint32_t const key = KeyColumn(t, k);
+			uint32_t       bad = UINT32_MAX;
+			EachAnswerRow(proved, [&](uint32_t row)
+			{
+				int64_t const from = ValueAt(rows, row, key);
+				int64_t const to   = ValueAt(rows, row, column);
+				std::string const& command = rows.commands[size_t(row) * rows.commandCount + rows.slot[clause.emit]];
+				if (from != 0 && to != 0 && from != to && !IsEmptyCommand(command))
+				{
+					bad = row;
+					return false;
+				}
+				return true;
+			});
+			if (bad != UINT32_MAX)
+			{
+				return tl::make_unexpected(ErrorContext("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+					") always changes state column '", def.state[state].name, "' (its key '", t.columns[key].name,
+					"' and its set from '", t.columns[column].name, "' differ) and carries the command '",
+					rows.commands[size_t(bad) * rows.commandCount + rows.slot[clause.emit]],
+					"'; a step row's command runs only while its columns stay, so move the command to an entry, exit or "
+					"bridge table"));
+			}
+		}
+	}
+	return {};
+}
+
+// A bridge runs only on a step that changed its column, so a row keyed from a value to
+// that same value can never answer: the load refuses it as a dead row (review m9).
+tl::expected<void, ErrorContext> CheckBridgeRows(machine_def const& def, resolved_clause const& clause,
+	detail::prepared_clause const& proved)
+{
+	uint32_t from = UINT32_MAX;
+	uint32_t to   = UINT32_MAX;
+	for (size_t k = 0; k < clause.keys.size(); ++k)
+	{
+		if (clause.keys[k].index != clause.bridges)
+		{
+			continue;
+		}
+		if (clause.keys[k].kind == source_kind::Left)
+		{
+			from = uint32_t(k);
+		}
+		else if (clause.keys[k].kind == source_kind::State)
+		{
+			to = uint32_t(k);
+		}
+	}
+	if (from == UINT32_MAX || to == UINT32_MAX)
+	{
+		return {};
+	}
+	TableVersion const& version = *proved.version;
+	table_def const&    t       = version_access::Def(version);
+	table_rows const&   rows    = version_access::Rows(version);
+	uint32_t const      fromKey = KeyColumn(t, from);
+	uint32_t const      toKey   = KeyColumn(t, to);
+	uint32_t            bad     = UINT32_MAX;
+	EachAnswerRow(proved, [&](uint32_t row)
+	{
+		if (ValueAt(rows, row, fromKey) == ValueAt(rows, row, toKey))
+		{
+			bad = row;
+			return false;
+		}
+		return true;
+	});
+	if (bad != UINT32_MAX)
+	{
+		return tl::make_unexpected(ErrorContext("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+			") bridges state column '", def.state[clause.bridges].name, "' from a value to itself (keys '",
+			t.columns[fromKey].name, "' and '", t.columns[toKey].name, "' are equal); a bridge runs only when its "
+			"column changes, so the row can never answer"));
+	}
+	return {};
 }
 
 // What a step depends on beyond state, inputs and proved rows, or a value that
@@ -1341,6 +1604,25 @@ tl::expected<counted_ptr<Machine const>, ErrorContext> Prepare(create_machine co
 			{
 				return refuse(std::move(proved.error()).with(
 					detail::ClausePlace(data->def.name, list, i, tables.tables()[clauses[i].table].name)));
+			}
+			if (list == size_t(trigger::Step))
+			{
+				auto staying = CheckStayingCommands(data->def,
+					std::span<resolved_clause const>(clauses.begin(), i), clauses[i], *proved);
+				if (!staying)
+				{
+					return refuse(std::move(staying.error()).with(
+						detail::ClausePlace(data->def.name, list, i, tables.tables()[clauses[i].table].name)));
+				}
+			}
+			if (list == size_t(trigger::Bridge))
+			{
+				auto dead = CheckBridgeRows(data->def, clauses[i], *proved);
+				if (!dead)
+				{
+					return refuse(std::move(dead.error()).with(
+						detail::ClausePlace(data->def.name, list, i, tables.tables()[clauses[i].table].name)));
+				}
 			}
 			data->lists[list][i] = std::move(*proved);
 		}

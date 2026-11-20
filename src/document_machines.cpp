@@ -12,7 +12,7 @@ namespace
 
 constexpr size_t           kClauseWidth = 7;
 constexpr std::string_view kClauseHeader[kClauseWidth] = {"list", "from", "where", "given", "set", "emit", "overrides"};
-constexpr std::string_view kListNames[kTriggerCount]   = {"create", "entry", "step", "exit"};
+constexpr std::string_view kListNames[kTriggerCount]   = {"create", "entry", "step", "exit", "bridge"};
 
 // A clause's where or given target, as a cell type, for reading a literal: a
 // key column's or a table input's. Unknown names read as an int; CheckMachine
@@ -118,7 +118,8 @@ tl::expected<std::vector<name_value>, ErrorContext> SplitPairs(std::string_view 
 	return pairs;
 }
 
-constexpr char kSourceShapes[] = "; a source is state.<column>, input.<name>, clause.<n>.<column> or (literal <text>)";
+constexpr char kSourceShapes[] =
+	"; a source is state.<column>, left.<column> (a bridge clause), input.<name>, clause.<n>.<column> or (literal <text>)";
 
 tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::string_view target, column_type type,
 	hash_names& names, std::string_view label, uint32_t line)
@@ -153,6 +154,11 @@ tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::strin
 	{
 		out.kind = source_kind::State;
 		out.name = value.substr(6);
+	}
+	else if (value.starts_with("left."))
+	{
+		out.kind = source_kind::Left;
+		out.name = value.substr(5);
 	}
 	else if (value.starts_with("input."))
 	{
@@ -439,7 +445,7 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			if (list == kTriggerCount)
 			{
 				return Refuse(label, line, whose, " has the clause list '", csv.cell(0, r),
-					"'; a list is create, entry, step or exit");
+					"'; a list is create, entry, step, exit or bridge");
 			}
 			++counts[list];
 		}
@@ -498,7 +504,7 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 		}
 
 		out = create_machine{*machineName, store.state, store.inputs, store.clauses[0], store.clauses[1],
-			store.clauses[2], store.clauses[3]};
+			store.clauses[2], store.clauses[3], store.clauses[4]};
 		auto checked = CheckMachine(out, tables);
 		if (!checked)
 		{
@@ -509,7 +515,7 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			{
 				where = header.line;
 			}
-			std::span<add_clause const> const lists[kTriggerCount] = {out.create, out.entry, out.step, out.exit};
+			std::span<add_clause const> const lists[kTriggerCount] = {out.create, out.entry, out.step, out.exit, out.bridge};
 			for (size_t l = 0; l < kTriggerCount; ++l)
 			{
 				for (size_t c = 0; c < lists[l].size(); ++c)

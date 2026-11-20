@@ -52,11 +52,15 @@ struct resolved_clause
 	uint32_t                                    overriddenBy   = UINT32_MAX;
 	// Entry and exit only: the hash state columns whose change runs this
 	// clause on a step (Part 4: entry and exit run per column). A clause runs
-	// when a column it keys on as state.<col> changed; clauses of the list
+	// when a column it keys on as state.<col> changed and no bridge clause hit
+	// on that column (a hit is the column's whole transition); clauses of the list
 	// that read one another run as one, on the union of their columns; and a
 	// group that keys on no state column runs on any change, as every hash
 	// column is listed. Sorted, distinct.
 	immutable_array<uint32_t>                   enteredOn;
+	// Bridge only: the hash state column it bridges, the one it keys on as both
+	// left.<col> and state.<col>. UINT32_MAX for every other clause.
+	uint32_t                                    bridges        = UINT32_MAX;
 	// The table's fall-through keys, the slots a step's run lookup retries with
 	// 0 (blank) when the keys as read have no run, in the order they give way.
 	// An override's are its own keys first, then its base's fall-through keys

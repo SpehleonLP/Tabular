@@ -28,6 +28,7 @@ enum class source_kind : uint8_t
 	Input,     // one of the machine's inputs
 	Clause,    // a value column of the row an earlier clause of the same list picked
 	Literal,   // a constant
+	Left,      // a bridge clause only: a state column as the step found it, the state being left
 };
 
 struct source
@@ -99,15 +100,18 @@ struct add_state
 };
 
 // When a clause list runs: on creating an instance, on entering a state, every
-// step, on leaving a state.
+// step, on leaving a state, and on one hash state column's change from one exact
+// member to another (a bridge, which replaces that column's exit and entry).
+// Bridge is last, so the other lists keep their draw sites.
 enum class trigger : uint8_t
 {
 	Create,
 	Entry,
 	Step,
 	Exit,
+	Bridge,
 };
-inline constexpr size_t kTriggerCount = 4;
+inline constexpr size_t kTriggerCount = 5;
 
 struct create_machine
 {
@@ -123,6 +127,11 @@ struct create_machine
 	std::span<add_clause const> entry;
 	std::span<add_clause const> step;
 	std::span<add_clause const> exit;
+	// Each bridges one hash state column c: it binds a key to left.<c> (the state
+	// left) and a key to state.<c> (the state entered), and runs on a step that
+	// changed c. A hit is c's whole transition, so c's exit and entry clauses do
+	// not run; a key tuple with no run is a miss ("no bridge"), not a hold.
+	std::span<add_clause const> bridge;
 };
 
 // Whether definition is well formed against the schema: every name it uses
@@ -131,7 +140,10 @@ struct create_machine
 // name only earlier clauses, a literal for a ranged input is finite and in its
 // range, sets read value columns of the state column's type, emit names a
 // command column, an or clause is read only through its output and emits
-// nothing, an entry or exit clause sets no hash state column, each hash
+// nothing, an entry, exit or bridge clause sets no hash state column, a left.<c>
+// source is read only by a bridge clause, a bridge clause keys on left.<c> and
+// state.<c> of exactly one hash column c, neither of them a fall-through key,
+// overrides nothing and reads left only of c, each hash
 // state's initial value is a member, and no ordinary key reads a clause's
 // fall-through key, which may answer blank. An override directly follows the
 // clause it overrides, sets only state columns that clause sets, emits only
@@ -189,9 +201,13 @@ private:
 // inputs, with no dead row and no two owners' rows overlapping, which is the
 // check a load makes, over this domain instead of the table's; on a weighted
 // table every tuple must have a run; an or table answers 0 for a tuple with no
-// run. An override clause's table need not be total: its domain is cut to
-// the tuples its rows have a run for, and each of those runs is proved as a
-// best or weighted clause's is; a tuple with none is a miss at run time. A
+// run. An override or a bridge clause's table need not be total: its domain is
+// cut to the tuples its rows have a run for, and each of those runs is proved as a
+// best or weighted clause's is; a tuple with none is a miss at run time. A step
+// clause's command is for staying (it is not returned on a step that changed a
+// hash column the clause sets), so a step row that always changes one is refused
+// when it carries a command other than `()`: its key for the column (bound to
+// state.<c>) and its set cell both non-blank and different. A
 // key closed by an overridden clause also takes the values its override's
 // same-named column can answer. Every hash a set can write must be a member of its state column. A
 // refusal names the machine, the clause list and the clause. report, if

@@ -590,11 +590,11 @@ step,every,mode=state.mode,,,,
 		"answers with every row that holds")) << error;
 }
 
-TEST(MachineDefinition, ASourceIsOneOfTheFourShapes)
+TEST(MachineDefinition, ASourceIsOneOfTheFiveShapes)
 {
 	std::string const shape = BuildRefusal("message=input.message,", "message=message,");
-	EXPECT_TRUE(Mentions(shape,
-		"'message' reads 'message'; a source is state.<column>, input.<name>, clause.<n>.<column> or (literal <text>)"))
+	EXPECT_TRUE(Mentions(shape, "'message' reads 'message'; a source is state.<column>, left.<column> (a bridge clause), "
+		"input.<name>, clause.<n>.<column> or (literal <text>)"))
 		<< shape;
 	EXPECT_TRUE(Mentions(shape, "machine 'grazer' step clause 0 (table 'grazer_brain')"))
 		<< "the file reader and CheckMachine name a clause alike: " << shape;
@@ -1072,4 +1072,275 @@ TEST(Machine, ExitThenStepThenEntryOrder)
 	instance door  = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Texts(Step(door, &host, 1)), (std::vector<std::string>{"((left a))", "((tick b))", "((in b))"}))
 		<< "exit (the mode left), the step list (read after the move), then entry";
+}
+
+// ---- Bridge tables and staying commands (decision 11) ---------------------------------
+
+namespace
+{
+
+// The door of kExitTables with a bridge table on mode, keyed on the exact pair. Only a -> b
+// has a bridge row; b -> c has none, so it is exit then entry.
+constexpr std::string_view kBridgeTables = R"(
+[table go
+  (order mode)]
+>mode, next
+[table say
+  (order mode)]
+>mode, command
+[table leave
+  (order mode)]
+>mode, command
+[table tick
+  (order mode)]
+>mode, command
+[table cross
+  (order from to)]
+>from, >to, command
+)";
+
+constexpr std::string_view kBridgeMachine = R"(
+[machine door (state mode hash (members a b c) (initial a))]
+list,from,where,given,set,emit,overrides
+entry,say,mode=state.mode,,,command,
+step,go,mode=state.mode,,mode=next,,
+step,tick,mode=state.mode,,,command,
+exit,leave,mode=state.mode,,,command,
+bridge,cross,from=left.mode to=state.mode,,,command,
+)";
+
+constexpr std::string_view kBridgeCross = "from,to,command\na,b,(cross a b)\n";
+
+// A document's first machine, with rows per table in table order, prepared and bound with no
+// inputs; refusal says why not. reports counts what the binding was told.
+struct table_machine
+{
+	schema_document            document;
+	relation_store             store;
+	counted_ptr<Machine const> machine;
+	counted_ptr<Binding const> binding;
+	std::string                refusal;
+	int                        reports = 0;
+
+	table_machine(std::string_view tables, std::string_view machines, std::vector<std::string_view> const& rows)
+		: document(Parsed(tables, machines)), store(std::move(document.tables))
+	{
+		for (uint32_t t = 0; t < rows.size(); ++t)
+		{
+			EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{t, 1, rows[t], "rows.csv"})), "(accepted)") << "table " << t;
+		}
+		if (document.machines().empty())
+		{
+			refusal = "no machine";
+			return;
+		}
+		auto prepared = Prepare(document.machines()[0], store);
+		refusal = RefusalOf(prepared);
+		if (!prepared)
+		{
+			return;
+		}
+		machine = *prepared;
+		host_binding host;
+		host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+		{
+			return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+		};
+		host.report = [this](uint64_t, uint32_t, size_t, ErrorContext const&) { ++reports; };
+		auto bound = Bind(machine, std::move(host));
+		EXPECT_TRUE(bound.has_value()) << RefusalOf(bound);
+		if (bound)
+		{
+			binding = *bound;
+		}
+	}
+};
+
+std::vector<std::string_view> BridgeRows(std::string_view cross = kBridgeCross)
+{
+	return {kExitGo, kExitSay, kExitLeave, kExitTick, cross};
+}
+
+}
+
+TEST(BridgeTable, AHitIsTheColumnsWholeTransition)
+{
+	table_machine f(kBridgeTables, kBridgeMachine, BridgeRows());
+	ASSERT_TRUE(f.binding) << f.refusal;
+	int const host = 0;
+	instance door  = CreateInstance(*f.binding, 1, 1, &host);
+	EXPECT_EQ(Texts(Step(door, &host, 1)), (std::vector<std::string>{"((cross a b))", "((tick b))"}))   // a -> b
+		<< "the bridge in the exit's place, then the step's own piece; no exit, no entry";
+	EXPECT_EQ(door.Answer(trigger::Bridge, 0).outcome, clause_outcome::Answered);
+	EXPECT_EQ(door.Answer(trigger::Exit, 0).outcome, clause_outcome::NotRun) << "a hit skips the column's exit";
+	EXPECT_EQ(door.Answer(trigger::Entry, 0).outcome, clause_outcome::NotRun) << "a hit skips the column's entry";
+}
+
+TEST(BridgeTable, AMissIsExitThenEntryAndNoError)
+{
+	table_machine f(kBridgeTables, kBridgeMachine, BridgeRows());
+	ASSERT_TRUE(f.binding) << f.refusal;
+	int const host = 0;
+	instance door  = CreateInstance(*f.binding, 1, 1, &host);
+	Step(door, &host, 1);   // a -> b, bridged
+	EXPECT_EQ(Texts(Step(door, &host, 2)), (std::vector<std::string>{"((left b))", "((tick c))", "((in c))"}))   // b -> c
+		<< "no (b, c) bridge: exit, the step's own piece, then entry";
+	EXPECT_EQ(door.Answer(trigger::Bridge, 0).outcome, clause_outcome::Missed);
+	EXPECT_EQ(f.reports, 0) << "a bridge's miss is no hold and is never reported";
+	EXPECT_EQ(Texts(Step(door, &host, 3)), (std::vector<std::string>{"((tick c))"})) << "c -> c changes nothing";
+	EXPECT_EQ(door.Answer(trigger::Bridge, 0).outcome, clause_outcome::NotRun);
+}
+
+// A bridge keys on its own column: a step that moves another hash column (lamp) and leaves mode where
+// it was runs no mode bridge (NotRun, where running it would be a Missed (c, c) lookup), and lamp's own
+// entry still runs.
+TEST(BridgeTable, ItRunsOnlyWhenItsOwnColumnChanged)
+{
+	constexpr std::string_view tables = R"(
+[table flip
+  (order lamp)]
+>lamp, next
+[table lit
+  (order lamp)]
+>lamp, command
+[table cross
+  (order from to)]
+>from, >to, command
+)";
+	constexpr std::string_view machines = R"(
+[machine door (state mode hash (members a b c) (initial c)) (state lamp hash (members off on) (initial off))]
+list,from,where,given,set,emit,overrides
+step,flip,lamp=state.lamp,,lamp=next,,
+entry,lit,lamp=state.lamp,,,command,
+bridge,cross,from=left.mode to=state.mode,,,command,
+)";
+	table_machine f(tables, machines, {"lamp,next\noff,on\non,off\n", "lamp,command\noff,(dark)\non,(light)\n",
+		"from,to,command\na,b,(cross a b)\n"});
+	ASSERT_TRUE(f.binding) << f.refusal;
+	int const host = 0;
+	instance door  = CreateInstance(*f.binding, 1, 1, &host);
+	EXPECT_EQ(Texts(Step(door, &host, 1)), (std::vector<std::string>{"((light))"}))   // lamp off -> on, mode c -> c
+		<< "lamp's entry alone: mode stayed, so its bridge does not run";
+	EXPECT_EQ(door.Answer(trigger::Bridge, 0).outcome, clause_outcome::NotRun);
+}
+
+// Review m9: a bridge runs only when its column changed, so a row from a value to itself is dead.
+TEST(BridgeTable, ARowFromAValueToItselfIsRefused)
+{
+	table_machine dead(kBridgeTables, kBridgeMachine, BridgeRows("from,to,command\na,b,(cross a b)\nb,b,(stay b)\n"));
+	EXPECT_FALSE(dead.machine);
+	EXPECT_TRUE(Mentions(dead.refusal, "machine 'door' bridge clause 0 (table 'cross')")) << dead.refusal;
+	EXPECT_TRUE(Mentions(dead.refusal, "table 'cross' row 1")) << dead.refusal;
+	EXPECT_TRUE(Mentions(dead.refusal, "bridges state column 'mode' from a value to itself")) << dead.refusal;
+
+	table_machine live(kBridgeTables, kBridgeMachine, BridgeRows("from,to,command\na,b,(cross a b)\nb,a,(back)\n"));
+	EXPECT_TRUE(live.machine) << "the control: a row that changes the column. " << live.refusal;
+}
+
+TEST(BridgeTable, OnlyABridgeTableIsExcusedFromTotality)
+{
+	// The same partial table read as an exit clause is proved total over mode's members.
+	std::string const asExit = Replace(kBridgeMachine, "bridge,cross,from=left.mode", "exit,cross,from=state.mode");
+	table_machine partial(kBridgeTables, asExit, BridgeRows());
+	EXPECT_FALSE(partial.machine);
+	EXPECT_TRUE(Mentions(partial.refusal, "machine 'door' exit clause 1 (table 'cross')")) << partial.refusal;
+
+	table_machine bridged(kBridgeTables, kBridgeMachine, BridgeRows());
+	EXPECT_TRUE(bridged.machine) << "the control: as a bridge it may miss. " << bridged.refusal;
+}
+
+TEST(BridgeTable, ItsShapeIsChecked)
+{
+	auto refusal = [](std::string_view tables, std::string const& machines)
+	{
+		return RefusalOf(Document(tables, machines));
+	};
+	std::string const machine(kBridgeMachine);
+	auto with = [&machine](std::string_view from, std::string_view to) { return Replace(machine, from, to); };
+	std::string const leftOutside = refusal(kBridgeTables, with("step,tick,mode=state.mode", "step,tick,mode=left.mode"));
+	EXPECT_TRUE(Mentions(leftOutside, "only a bridge clause reads one")) << leftOutside;
+	EXPECT_TRUE(Mentions(leftOutside, "machine 'door' step clause 1 (table 'tick')")) << leftOutside;
+
+	std::string const noTo = refusal(kBridgeTables, with("to=state.mode", "to=left.mode"));
+	EXPECT_TRUE(Mentions(noTo, "binds no key to state.mode")) << noTo;
+
+	std::string const noFrom = refusal(kBridgeTables, with("from=left.mode", "from=state.mode"));
+	EXPECT_TRUE(Mentions(noFrom, "binds no key to left.<col>")) << noFrom;
+
+	std::string const falls = refusal(Replace(kBridgeTables, ">from, >to, command", ">from, >to?, command"), machine);
+	EXPECT_TRUE(Mentions(falls, "a bridge's from and to keys never fall through")) << falls;
+
+	std::string const sets = refusal(Replace(kBridgeTables, ">from, >to, command", ">from, >to, next, command"),
+		with("from=left.mode to=state.mode,,,", "from=left.mode to=state.mode,,mode=next,"));
+	EXPECT_TRUE(Mentions(sets, "a bridge clause sets hash state column 'mode'")) << sets;
+}
+
+namespace
+{
+
+// A blank mode key falls through, so drift's row changes mode only from a (a -> b) and stays in b.
+constexpr std::string_view kDriftTables = R"(
+[table drift
+  (order mode)]
+>mode?, next, command
+)";
+
+constexpr std::string_view kDriftMachine = R"(
+[machine drifter (state mode hash (members a b c) (initial a))]
+list,from,where,given,set,emit,overrides
+step,drift,mode=state.mode,,mode=next,command,
+)";
+
+}
+
+TEST(StayingCommand, AStepClausesCommandRunsOnlyWhereItsColumnStays)
+{
+	table_machine f(kDriftTables, kDriftMachine, {"mode,next,command\n,b,(poked)\nc,c,(still c)\n"});
+	ASSERT_TRUE(f.binding) << f.refusal;
+	int const host = 0;
+	instance drifter = CreateInstance(*f.binding, 1, 1, &host);
+	EXPECT_EQ(Texts(Step(drifter, &host, 1)), (std::vector<std::string>{})) << "a -> b: the row moved mode, so no command";
+	EXPECT_EQ(drifter.State(0).i, Hash("b"));
+	EXPECT_EQ(drifter.Answer(trigger::Step, 0).outcome, clause_outcome::Answered);
+	EXPECT_EQ(Texts(Step(drifter, &host, 2)), (std::vector<std::string>{"((poked))"})) << "b -> b: the same row stays";
+}
+
+TEST(StayingCommand, ARowThatAlwaysChangesItsColumnMayNotCarryACommand)
+{
+	table_machine refused(kDriftTables, kDriftMachine, {"mode,next,command\n,b,()\nc,a,(leave c)\n"});
+	EXPECT_FALSE(refused.machine);
+	EXPECT_TRUE(Mentions(refused.refusal, "machine 'drifter' step clause 0 (table 'drift')")) << refused.refusal;
+	EXPECT_TRUE(Mentions(refused.refusal, "table 'drift' row 1")) << refused.refusal;
+	EXPECT_TRUE(Mentions(refused.refusal, "always changes state column 'mode'")) << refused.refusal;
+	EXPECT_TRUE(Mentions(refused.refusal, "move the command to an entry, exit or bridge table")) << refused.refusal;
+
+	table_machine empty(kDriftTables, kDriftMachine, {"mode,next,command\n,b,()\nc,a,()\n"});
+	EXPECT_TRUE(empty.machine) << "the control: () is no command. " << empty.refusal;
+}
+
+// Review m11: a state.<col> key reads next as written so far, so after an earlier clause moved mode a
+// row whose key and set differ can be a net stay (a -> b by push, b -> a by drift). The load does not
+// refuse it, and its command runs, since mode stayed.
+TEST(StayingCommand, AColumnAnEarlierClauseMovedIsNotRefused)
+{
+	constexpr std::string_view tables = R"(
+[table push
+  (order mode)]
+>mode, next
+[table drift
+  (order mode)]
+>mode?, next, command
+)";
+	constexpr std::string_view machines = R"(
+[machine drifter (state mode hash (members a b c) (initial a))]
+list,from,where,given,set,emit,overrides
+step,push,mode=state.mode,,mode=next,,
+step,drift,mode=state.mode,,mode=next,command,
+)";
+	table_machine f(tables, machines, {"mode,next\na,b\nb,b\nc,c\n", "mode,next,command\n,a,()\nb,a,(back)\n"});
+	ASSERT_TRUE(f.binding) << f.refusal;
+	int const host = 0;
+	instance drifter = CreateInstance(*f.binding, 1, 1, &host);
+	EXPECT_EQ(Texts(Step(drifter, &host, 1)), (std::vector<std::string>{"((back))"})) << "a -> b -> a stays: the command runs";
+	EXPECT_EQ(drifter.State(0).i, Hash("a"));
 }

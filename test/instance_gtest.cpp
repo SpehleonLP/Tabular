@@ -1813,7 +1813,7 @@ TEST(WouldRepeat, LastStepThatEmittedDoesNot)
 {
 	std::string const source = Replace(Replace(kCalm, ">mode, energy: band, next", ">mode, energy: band, next, command"),
 		"mode=next,,", "mode=next,command,");
-	machine_fixture f(source, {"mode, energy, next, command\nidle, 0..0.5, idle, (Say)\nidle, 0.5..1, walk, (Say)\nwalk, 0..1, walk, (Say)\n"});
+	machine_fixture f(source, {"mode, energy, next, command\nidle, 0..0.5, idle, (Say)\nidle, 0.5..1, walk, ()\nwalk, 0..1, walk, (Say)\n"});
 	ASSERT_TRUE(f.binding);
 	host_object host;
 	host.energy      = 0.2;
