@@ -71,7 +71,7 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 				{
 					if (pos >= text.size())
 					{
-						return tl::make_unexpected(ErrorContext("a quoted cell is never closed").with(at(opened)));
+						return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a quoted cell is never closed").with(at(opened)));
 					}
 					char const c = text[pos++];
 					if (c == '"')
@@ -96,7 +96,7 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 				}
 				if (pos < text.size() && text[pos] != ',' && text[pos] != '\n')
 				{
-					return tl::make_unexpected(ErrorContext("text follows the closing quote of a cell; a quote inside a quoted cell is written twice")
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "text follows the closing quote of a cell; a quote inside a quoted cell is written twice")
 						.with(at(line)));
 				}
 			}
@@ -111,7 +111,7 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 				pos = end;
 				if (!comment && raw.find('"') != std::string_view::npos)
 				{
-					return tl::make_unexpected(ErrorContext("a cell that is not quoted holds '\"'; a cell holding quotes is quoted whole, each quote inside written twice")
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a cell that is not quoted holds '\"'; a cell holding quotes is quoted whole, each quote inside written twice")
 						.with(at(line)));
 				}
 				out._text.append(raw);
@@ -156,7 +156,7 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 	}
 	if (read->_rows.size() != record_lines.size())
 	{
-		return tl::make_unexpected(ErrorContext("the text has ", read->_rows.size(), " records and ", record_lines.size(),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the text has ", read->_rows.size(), " records and ", record_lines.size(),
 			" source lines for them").with(std::string(label)));
 	}
 	for (size_t r = 0; r < record_lines.size(); ++r)

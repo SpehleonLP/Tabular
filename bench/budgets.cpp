@@ -150,7 +150,7 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&Panicky, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext("no condition '", text, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
 }
 
 host_binding BenchHost()
@@ -170,7 +170,7 @@ host_binding BenchHost()
 		{
 			return input_getter{&ReadEvent, nullptr, nullptr};
 		}
-		return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 	};
 	return host;
 }
@@ -341,7 +341,7 @@ tl::expected<std::unique_ptr<Workload>, ErrorContext> Build(std::string_view sou
 	}
 	if (built->document.machines().empty())
 	{
-		return tl::make_unexpected(ErrorContext("the budget document has no machine"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "the budget document has no machine"));
 	}
 	auto prepared = Prepare(built->document.machines()[0], built->store);
 	if (!prepared)
@@ -366,7 +366,7 @@ struct results
 				return {};
 			}
 		}
-		return tl::make_unexpected(ErrorContext("no budget named '", name, "'"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no budget named '", name, "'"));
 	}
 };
 
@@ -392,7 +392,7 @@ tl::expected<double, ErrorContext> BytesEach(size_t count, Make const& make)
 	std::optional<size_t> const after = HeapInUse();
 	if (!before || !after)
 	{
-		return tl::make_unexpected(ErrorContext("this platform has no heap counter, so memory is not measured"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "this platform has no heap counter, so memory is not measured"));
 	}
 	return double(*after > *before ? *after - *before : 0) / double(count);
 }
@@ -516,7 +516,7 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 		{
 			if (subject.Answer(trigger::Step, c).outcome != clause_outcome::Answered)
 			{
-				return tl::make_unexpected(ErrorContext("a ", label, " step clause did not answer, so the step timing is not a pick's"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "a ", label, " step clause did not answer, so the step timing is not a pick's"));
 			}
 		}
 	}
@@ -706,7 +706,7 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 	});
 	if (found == 0)
 	{
-		return tl::make_unexpected(ErrorContext("the spawn point queries found nothing"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "the spawn point queries found nothing"));
 	}
 	TABULAR_TRY(r.Add("relation query: mutable", queryNs / double(queries),
 		cc("one FindOrdered of a key's rows in that table; ", queries, " queries, the fastest of ", sizes.repeats)));
@@ -773,7 +773,7 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 	}
 	if (picked != queries)
 	{
-		return tl::make_unexpected(ErrorContext("a display owner pick found no row: ", picked, " of ", queries));
+		return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "a display owner pick found no row: ", picked, " of ", queries));
 	}
 	// Hashing the key's name is part of the loop; it is the caller's cost, and
 	// small beside the pick, so the number stays an upper bound.
@@ -810,7 +810,7 @@ tl::expected<std::vector<measurement>, ErrorContext> RunBudgets(budget_sizes con
 	TABULAR_TRY(MeasureRelations(r, sizes));
 	if (r.out.size() != std::size(kBudgets))
 	{
-		return tl::make_unexpected(ErrorContext("measured ", r.out.size(), " of ", std::size(kBudgets), " budgets"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "measured ", r.out.size(), " of ", std::size(kBudgets), " budgets"));
 	}
 	return std::move(r.out);
 }

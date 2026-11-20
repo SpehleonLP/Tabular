@@ -187,7 +187,7 @@ tl::expected<counted_ptr<Binding const>, ErrorContext> Bind(counted_ptr<Machine 
 {
 	if (!machine)
 	{
-		return tl::make_unexpected(ErrorContext("Bind was given no machine"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "Bind was given no machine"));
 	}
 	machine_access::Data const& prepared = machine_access::Of(*machine);
 	detail::machine_def const&  def      = prepared.def;
@@ -195,7 +195,7 @@ tl::expected<counted_ptr<Binding const>, ErrorContext> Bind(counted_ptr<Machine 
 	data->machine = machine;
 	if (!def.inputs.empty() && !host.resolve)
 	{
-		return tl::make_unexpected(ErrorContext("machine '", def.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "machine '", def.name,
 			"' has inputs, and the host binding has no resolve to supply them"));
 	}
 	// Every getter resolve returns is staged at once, so a refusal below
@@ -213,7 +213,7 @@ tl::expected<counted_ptr<Binding const>, ErrorContext> Bind(counted_ptr<Machine 
 		staged.getters.push_back(*getter);
 		if (getter->read == nullptr)
 		{
-			return tl::make_unexpected(ErrorContext("machine '", def.name, "' input '", in.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "machine '", def.name, "' input '", in.name,
 				"': the host returned a getter with no read function"));
 		}
 	}
@@ -668,7 +668,7 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 		answer.outcome = clause_outcome::NoRun;
 		ReportHold(run, index, bits, kNoRow, [&]()
 		{
-			return ErrorContext("table '", def.name, "' key (", KeyText(keys),
+			return ErrorContext(ErrorCode::Internal, "table '", def.name, "' key (", KeyText(keys),
 				") has no run; the value is outside the domain Prepare proved the clause over");
 		});
 		return answer;
@@ -694,7 +694,7 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 			answer.outcome = picked.outcome;
 			ReportHold(run, index, bits, kNoRow, [&]()
 			{
-				return ErrorContext("table '", def.name, "' key (", KeyText(keys),
+				return ErrorContext(ErrorCode::Internal, "table '", def.name, "' key (", KeyText(keys),
 					") picked no row, which its proof should have ruled out");
 			});
 			return answer;

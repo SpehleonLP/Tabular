@@ -24,7 +24,7 @@ inline bool AtLeast(void* data, void const* this_in, ErrorContext* error_out)
 	int64_t     value = *static_cast<int64_t const*>(this_in);
 	if (value < 0)
 	{
-		*error_out = ErrorContext("negative input ", value);
+		*error_out = ErrorContext(ErrorCode::InvalidArgument, "negative input ", value);
 		return false;
 	}
 	return value >= p->threshold;

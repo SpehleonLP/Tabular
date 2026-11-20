@@ -61,13 +61,13 @@ tl::expected<std::vector<flag_header>, ErrorContext> ReadHeaders(std::vector<std
 		std::string_view const name = headers[h];
 		if (name.empty())
 		{
-			return tl::make_unexpected(ErrorContext("flag header ", h + 1, " is empty"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "flag header ", h + 1, " is empty"));
 		}
 		if (h == 0 && firstIsNone)
 		{
 			if (!IsNone(name))
 			{
-				return tl::make_unexpected(ErrorContext("the first flag header is None, the 0 value; got '", name, "'"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the first flag header is None, the 0 value; got '", name, "'"));
 			}
 			out.push_back({std::string(name), 0, false});
 			continue;
@@ -76,21 +76,21 @@ tl::expected<std::vector<flag_header>, ErrorContext> ReadHeaders(std::vector<std
 		// else it would silently become a flag bit that no one meant.
 		if (IsNone(name))
 		{
-			return tl::make_unexpected(ErrorContext("flag header ", h + 1, " is '", name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "flag header ", h + 1, " is '", name,
 				"'; None names the 0 value, which only a best table's first header is"));
 		}
 		for (flag_header const& earlier : out)
 		{
 			if (earlier.name == name)
 			{
-				return tl::make_unexpected(ErrorContext("flag header '", name, "' twice"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "flag header '", name, "' twice"));
 			}
 		}
 		if (name.find('|') == std::string_view::npos)
 		{
 			if (nextBit == 32)
 			{
-				return tl::make_unexpected(ErrorContext("flag header '", name, "' would be a 33rd bit; a flag set has 32 bits"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "flag header '", name, "' would be a 33rd bit; a flag set has 32 bits"));
 			}
 			out.push_back({std::string(name), uint32_t(1) << nextBit++, true});
 			continue;
@@ -111,7 +111,7 @@ tl::expected<std::vector<flag_header>, ErrorContext> ReadHeaders(std::vector<std
 			}
 			if (found == 0)
 			{
-				return tl::make_unexpected(ErrorContext("combo header '", name, "' names '", part,
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "combo header '", name, "' names '", part,
 					"', which is not a simple header to its left"));
 			}
 			flags |= found;
@@ -127,7 +127,7 @@ tl::expected<std::vector<flag_header>, ErrorContext> ReadHeaders(std::vector<std
 		{
 			if (earlier.flags == flags)
 			{
-				return tl::make_unexpected(ErrorContext("flag headers '", earlier.name, "' and '", name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "flag headers '", earlier.name, "' and '", name,
 					"' are the same flag set; headers are distinct flag sets"));
 			}
 		}
@@ -144,7 +144,7 @@ tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows 
 	table_def const& def   = store.definition().tables()[command.table];
 	if (def.pivot_headers == UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' has no pivot").with(std::string(command.label)));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' has no pivot").with(std::string(command.label)));
 	}
 
 	// Slots as the store numbers them: keys and headers are values; the cells
@@ -163,7 +163,7 @@ tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows 
 	csv_text const& file = *read;
 	if (file.rows() == 0)
 	{
-		return tl::make_unexpected(ErrorContext("no header row for pivoted table '", def.name, "'")
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "no header row for pivoted table '", def.name, "'")
 			.with(std::string(command.label)));
 	}
 	// Trailing empty header cells are a spreadsheet's padding.
@@ -173,7 +173,7 @@ tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows 
 	// The keys, in key order (a picked table's keys are its leading order columns).
 	if (width < def.key_count)
 	{
-		return tl::make_unexpected(ErrorContext("the header names ", width, " columns; table '", def.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the header names ", width, " columns; table '", def.name,
 			"' has ", def.key_count, " keys").with(label(headerLine)));
 	}
 	for (uint32_t k = 0; k < def.key_count; ++k)
@@ -181,14 +181,14 @@ tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows 
 		column_def const& key = def.columns[def.order[k]];
 		if (file.cell(k, 0) != key.name)
 		{
-			return tl::make_unexpected(ErrorContext("header cell ", k + 1, " is key column '", key.name, "'; got '",
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "header cell ", k + 1, " is key column '", key.name, "'; got '",
 				file.cell(k, 0), "'").with(label(headerLine)));
 		}
 	}
 	// No flag headers would load no rows: a silent retract of the owner.
 	if (width == def.key_count)
 	{
-		return tl::make_unexpected(ErrorContext("the header names no flag headers after the keys of '", def.name, "'")
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the header names no flag headers after the keys of '", def.name, "'")
 			.with(label(headerLine)));
 	}
 	std::vector<std::string_view> names;
@@ -213,7 +213,7 @@ tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows 
 		// trailing empties past the header say nothing.
 		if (file.width(r) < width || file.used_width(r) > width)
 		{
-			return tl::make_unexpected(ErrorContext("row has ", file.used_width(r), " cells, but the header has ", width)
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "row has ", file.used_width(r), " cells, but the header has ", width)
 				.with(label(line)));
 		}
 		std::vector<cell> keys;

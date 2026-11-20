@@ -37,17 +37,17 @@ tl::expected<row_range, ErrorContext> RunOf(TableVersion const& version, pick_qu
 	table_def const& def = version_access::Def(version);
 	if (def.pick != wanted)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' is a ", PolicyName(def.pick),
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is a ", PolicyName(def.pick),
 			" table, not picked with ", PolicyName(wanted)));
 	}
 	if (query.keys.size() != def.key_count)
 	{
-		return tl::make_unexpected(ErrorContext("a pick of '", def.name, "' with ", query.keys.size(),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a pick of '", def.name, "' with ", query.keys.size(),
 			" keys; the table has ", def.key_count));
 	}
 	if (query.inputs.size() != def.inputs.size())
 	{
-		return tl::make_unexpected(ErrorContext("a pick of '", def.name, "' with ", query.inputs.size(),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a pick of '", def.name, "' with ", query.inputs.size(),
 			" inputs; the table declares ", def.inputs.size()));
 	}
 	detail::bad_input const bad = detail::FirstBadInput(def, query.inputs);
@@ -62,7 +62,7 @@ tl::expected<row_range, ErrorContext> RunOf(TableVersion const& version, pick_qu
 	{
 		if (query.previous.size() != def.inputs.size())
 		{
-			return tl::make_unexpected(ErrorContext("a pick of '", def.name, "' reads an edge and was given ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a pick of '", def.name, "' reads an edge and was given ",
 				query.previous.size(), " previous inputs; the table declares ", def.inputs.size()));
 		}
 		// Only an input an edge reads is crossed from its previous value; the
@@ -251,15 +251,15 @@ ErrorContext BadInputError(table_def const& def, bad_input bad, std::span<cell c
 {
 	if (bad.nan && def.inputs[bad.index].cyclic)
 	{
-		return ErrorContext("input '", def.inputs[bad.index].name, "' of '", def.name, "' is ",
+		return ErrorContext(ErrorCode::InvalidArgument, "input '", def.inputs[bad.index].name, "' of '", def.name, "' is ",
 			FloatText(inputs[bad.index].d), "; a cyclic input is wrapped into its period, which has no place for it");
 	}
 	if (bad.nan)
 	{
-		return ErrorContext("input '", def.inputs[bad.index].name, "' of '", def.name,
+		return ErrorContext(ErrorCode::InvalidArgument, "input '", def.inputs[bad.index].name, "' of '", def.name,
 			"' is NaN; a ranged input is clamped into its range, which has no place for it");
 	}
-	return ErrorContext("input '", def.inputs[bad.index].name, "' of '", def.name,
+	return ErrorContext(ErrorCode::InvalidArgument, "input '", def.inputs[bad.index].name, "' of '", def.name,
 		"' is a flag set, a 32-bit value widened without sign; got ", inputs[bad.index].i);
 }
 

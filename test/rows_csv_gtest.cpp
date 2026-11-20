@@ -327,7 +327,7 @@ TEST(RowsCsv, AFailingConditionNamesTheLineAndReleasesEarlierCells)
 	{
 		if (text == "broken")
 		{
-			return tl::make_unexpected(ErrorContext("does not compile"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "does not compile"));
 		}
 		return MakeProbe(1, &released);
 	};

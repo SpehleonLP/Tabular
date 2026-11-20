@@ -110,7 +110,7 @@ public:
 
 	tl::unexpected<ErrorContext> Fail(std::string_view what, uint32_t line) const
 	{
-		return tl::make_unexpected(ErrorContext(what).with(cc(std::string(), _label, ":", line)));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, what).with(cc(std::string(), _label, ":", line)));
 	}
 
 	bool AtEnd() const { return _at == _text.size(); }

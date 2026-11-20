@@ -156,12 +156,12 @@ tl::expected<schema, ErrorContext> ReadSchema(std::string_view text, std::string
 	}
 	if (!document->machines().empty())
 	{
-		return tl::make_unexpected(ErrorContext("the file declares machines, which a schema alone would drop; ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the file declares machines, which a schema alone would drop; ",
 			"read it with ReadDocument").with(std::string(label)));
 	}
 	if (!document->rows().empty())
 	{
-		return tl::make_unexpected(ErrorContext("the file has rows, which a schema alone would drop; ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the file has rows, which a schema alone would drop; ",
 			"read it with ReadDocument").with(std::string(label)));
 	}
 	return std::move(document->tables);
@@ -183,7 +183,7 @@ tl::expected<void, ErrorContext> LoadDocumentRows(relation_store& store, schema_
 		std::string const& declared = document.storage->table_names[body.table];
 		if (body.table >= tables.size() || tables[body.table].name != declared)
 		{
-			return tl::make_unexpected(ErrorContext("the document's table '", declared, "' (number ", body.table,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the document's table '", declared, "' (number ", body.table,
 				") is not table ", body.table, " of the store; the rows were read for another schema")
 				.with(document.storage->label));
 		}

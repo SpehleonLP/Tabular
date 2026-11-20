@@ -253,11 +253,11 @@ struct relation_store::Storage
 	{
 		if (table >= tables.size())
 		{
-			return tl::make_unexpected(ErrorContext("no table ", table));
+			return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
 		}
 		if (GridOf(table))
 		{
-			return tl::make_unexpected(ErrorContext("table '", definition.tables()[table].name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", definition.tables()[table].name,
 				"' is a grid; read it with Grid"));
 		}
 		return &RowsOf(table);

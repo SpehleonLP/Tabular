@@ -14,12 +14,12 @@ tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid con
 	auto defs  = store.definition().tables();
 	if (command.table >= defs.size())
 	{
-		return tl::make_unexpected(ErrorContext("no table ", command.table).with(std::string(command.label)));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "no table ", command.table).with(std::string(command.label)));
 	}
 	table_def const& def = defs[command.table];
 	if (!def.is_grid)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' is not a grid").with(std::string(command.label)));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", def.name, "' is not a grid").with(std::string(command.label)));
 	}
 
 	auto read = detail::csv_text::Read(command.text, command.label, command.first_line);
@@ -30,7 +30,7 @@ tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid con
 	detail::csv_text const& file = *read;
 	if (file.rows() == 0 || file.used_width(0) < 2)
 	{
-		return tl::make_unexpected(ErrorContext("grid '", def.name, "' needs a header row naming its ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "grid '", def.name, "' needs a header row naming its ",
 			def.grid_columns.name, " keys").with(std::string(command.label)));
 	}
 	// Trailing empty header cells are a spreadsheet's padding.
@@ -64,7 +64,7 @@ tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid con
 		// trailing empties past the header say nothing.
 		if (file.width(r) < width || file.used_width(r) > width)
 		{
-			return tl::make_unexpected(ErrorContext("row has ", file.used_width(r), " cells, but the header has ", width)
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "row has ", file.used_width(r), " cells, but the header has ", width)
 				.with(label(line)));
 		}
 		auto key = detail::ReadCell(def.grid_rows, file.cell(0, r), names, line);

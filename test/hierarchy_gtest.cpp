@@ -54,7 +54,7 @@ bool ModOn(void*, void const* self, ErrorContext* error_out)
 	host_object const& host = *static_cast<host_object const*>(self);
 	if (host.broken)
 	{
-		*error_out = ErrorContext("the mod's script raised");
+		*error_out = ErrorContext(ErrorCode::Internal, "the mod's script raised");
 		return false;
 	}
 	return host.mod_on;
@@ -66,7 +66,7 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&ModOn, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext("no condition '", text, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
 }
 
 cell ReadKind(void*, void const* self, ErrorContext*)
@@ -83,7 +83,7 @@ host_binding KindHost()
 		{
 			return input_getter{&ReadKind};
 		}
-		return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 	};
 	return host;
 }

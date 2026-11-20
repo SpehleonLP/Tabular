@@ -120,21 +120,21 @@ tl::expected<void, ErrorContext> CheckCommandList(std::string_view command)
 	lex.Feed(command);
 	if (lex.overClosed)
 	{
-		return tl::make_unexpected(ErrorContext("the command '", command, "' has a ')' that closes nothing"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command, "' has a ')' that closes nothing"));
 	}
 	if (lex.inString)
 	{
-		return tl::make_unexpected(ErrorContext("the command '", command, "' has a string that is never closed"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command, "' has a string that is never closed"));
 	}
 	if (lex.depth != 0)
 	{
-		return tl::make_unexpected(ErrorContext("the command '", command, "' has a '(' that is never closed"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command, "' has a '(' that is never closed"));
 	}
 	// Balanced and one item: that item is a list only when it opens with '('.
 	std::string_view const text = Trim(command);
 	if (lex.items != 1 || text.front() != '(')
 	{
-		return tl::make_unexpected(ErrorContext("the command '", command,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command,
 			"' is not one list; a row's commands are one list, like ((anim chew) idle), and () for none"));
 	}
 	return {};
@@ -162,7 +162,7 @@ tl::expected<std::string, ErrorContext> CommandList(std::span<std::string_view c
 			own.Feed(text);
 			if (own.items > 1 && !own.Balanced())
 			{
-				return tl::make_unexpected(ErrorContext("the cell '", text, "' holds several items and is not whole by "
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the cell '", text, "' holds several items and is not whole by "
 					"itself; a command that runs across cells starts with '('"));
 			}
 			if (own.items > 1)
@@ -182,7 +182,7 @@ tl::expected<std::string, ErrorContext> CommandList(std::span<std::string_view c
 		// around it.
 		if (across.inString)
 		{
-			return tl::make_unexpected(ErrorContext("the cell '", text, "' has a string that is never closed within "
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the cell '", text, "' has a string that is never closed within "
 				"it; a string holding a comma is written whole in one quoted cell, as a spreadsheet saves it"));
 		}
 	}

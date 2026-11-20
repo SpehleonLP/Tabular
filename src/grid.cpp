@@ -52,7 +52,7 @@ tl::expected<uint32_t, ErrorContext> Find(immutable_array<std::pair<int64_t, uin
 	auto found = std::lower_bound(keys.begin(), keys.end(), std::pair<int64_t, uint32_t>{key.i, 0});
 	if (found == keys.end() || found->first != key.i)
 	{
-		return tl::make_unexpected(ErrorContext("grid '", def.name, "' has no ", axis.name, " ", key.i));
+		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "grid '", def.name, "' has no ", axis.name, " ", key.i));
 	}
 	return found->second;
 }
@@ -90,7 +90,7 @@ tl::expected<cell, ErrorContext> GridVersion::At(cell row_key, cell column_key) 
 {
 	if (IsTextGrid(_data->def.grid_cells))
 	{
-		return tl::make_unexpected(ErrorContext("grid '", _data->def.name, "' holds text; read it with StringAt"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "grid '", _data->def.name, "' holds text; read it with StringAt"));
 	}
 	auto r = RowOf(row_key);
 	if (!r)
@@ -109,7 +109,7 @@ tl::expected<counted_string, ErrorContext> GridVersion::StringAt(cell row_key, c
 {
 	if (!IsTextGrid(_data->def.grid_cells))
 	{
-		return tl::make_unexpected(ErrorContext("grid '", _data->def.name, "' holds values; read it with At"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "grid '", _data->def.name, "' holds values; read it with At"));
 	}
 	auto r = RowOf(row_key);
 	if (!r)
@@ -141,12 +141,12 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 	auto defs = _storage->definition.tables();
 	if (command.table >= defs.size())
 	{
-		return tl::make_unexpected(ErrorContext("load into table ", command.table, ", but the schema has ", defs.size(), " tables"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "load into table ", command.table, ", but the schema has ", defs.size(), " tables"));
 	}
 	table_def const& def = defs[command.table];
 	if (!def.is_grid)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' is not a grid; its rows come from Load or Insert"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is not a grid; its rows come from Load or Insert"));
 	}
 	bool const   text  = IsTextGrid(def.grid_cells);
 	size_t const given = text ? command.strings.size() : command.values.size();
@@ -157,12 +157,12 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 	bool const   fits    = rows == 0 || columns == 0 ? given == 0 : given % rows == 0 && given / rows == columns;
 	if (!fits || (text ? !command.values.empty() : !command.strings.empty()))
 	{
-		return tl::make_unexpected(ErrorContext("grid '", def.name, "' of ", rows, " rows and ", columns,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' of ", rows, " rows and ", columns,
 			" columns was given ", given, " cells"));
 	}
 	if (rows > UINT32_MAX || columns > UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("grid '", def.name, "' is too large"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' is too large"));
 	}
 	for (auto const& [keys, axis] : {std::pair{command.row_keys, &def.grid_rows}, std::pair{command.column_keys, &def.grid_columns}})
 	{
@@ -208,7 +208,7 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 			command.refusal->row         = rowKeys.clash;
 			command.refusal->earlier_row = rowKeys.earlier;
 		}
-		return tl::make_unexpected(ErrorContext("grid '", def.name, "' has ", def.grid_rows.name, " ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' has ", def.grid_rows.name, " ",
 			command.row_keys[rowKeys.clash].i, " twice"));
 	}
 	sorted_keys columnKeys = SortKeys(command.column_keys);
@@ -219,7 +219,7 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 			command.refusal->column         = columnKeys.clash;
 			command.refusal->earlier_column = columnKeys.earlier;
 		}
-		return tl::make_unexpected(ErrorContext("grid '", def.name, "' has ", def.grid_columns.name, " ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' has ", def.grid_columns.name, " ",
 			command.column_keys[columnKeys.clash].i, " twice"));
 	}
 
@@ -228,7 +228,7 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 	GridVersion::Data const& held = *_storage->grids[command.table]->_data;
 	if (held.owner != command.owner && (held.rows != 0 || held.columns != 0))
 	{
-		return tl::make_unexpected(ErrorContext("grid '", def.name, "' is owned by owner ", held.owner,
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "grid '", def.name, "' is owned by owner ", held.owner,
 			", and owner ", command.owner, " cannot replace it; a grid has one contributor"));
 	}
 
@@ -261,11 +261,11 @@ tl::expected<counted_ptr<GridVersion const>, ErrorContext> relation_store::Grid(
 	auto defs = _storage->definition.tables();
 	if (table >= defs.size())
 	{
-		return tl::make_unexpected(ErrorContext("no table ", table));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
 	}
 	if (!defs[table].is_grid)
 	{
-		return tl::make_unexpected(ErrorContext("table '", defs[table].name, "' is not a grid"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", defs[table].name, "' is not a grid"));
 	}
 	return counted_ptr<GridVersion const>(_storage->grids[table]); // owned: the slot is republished by the next write
 }

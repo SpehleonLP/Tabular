@@ -90,7 +90,7 @@ cell ReadThreat(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).unwired)
 	{
-		*error_out = ErrorContext(Host(self).terse ? "no target" : "threat's wire has no target");
+		*error_out = ErrorContext(ErrorCode::NotFound, Host(self).terse ? "no target" : "threat's wire has no target");
 		return cell::Real(0);
 	}
 	return cell::Real(Host(self).threat);
@@ -123,7 +123,7 @@ host_binding HostGetters()
 		auto found = reads.find(name);
 		if (found == reads.end())
 		{
-			return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 		}
 		return input_getter{found->second, nullptr, nullptr};
 	};
@@ -136,7 +136,7 @@ bool Cornered(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).broken)
 	{
-		*error_out = ErrorContext(Host(self).terse ? "dead target" : "cornered() read a dead target");
+		*error_out = ErrorContext(ErrorCode::NotFound, Host(self).terse ? "dead target" : "cornered() read a dead target");
 		return false;
 	}
 	return Host(self).cornered;
@@ -146,7 +146,7 @@ bool Panicky(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).broken)
 	{
-		*error_out = ErrorContext(Host(self).terse ? "dead target" : "panicky() read a dead target");
+		*error_out = ErrorContext(ErrorCode::NotFound, Host(self).terse ? "dead target" : "panicky() read a dead target");
 		return false;
 	}
 	return !Host(self).cornered;
@@ -162,7 +162,7 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&Panicky, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext("no condition '", text, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
 }
 
 // A document's tables in a store, with the rows given per table in table
@@ -570,7 +570,7 @@ host_binding LoggedGetters(getter_log& log, std::string_view refuse = {})
 		log.resolved.emplace_back(name);
 		if (name == refuse)
 		{
-			return tl::make_unexpected(ErrorContext("the host has no wire for it"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "the host has no wire for it"));
 		}
 		auto getter = inner.resolve(name);
 		if (getter)
@@ -1509,7 +1509,7 @@ cell ReadProbe(void* data, void const*, ErrorContext* error_out)
 	++probe.reads;
 	if (probe.fails)
 	{
-		*error_out = ErrorContext("no target");
+		*error_out = ErrorContext(ErrorCode::NotFound, "no target");
 	}
 	return cell::Real(probe.value);
 }

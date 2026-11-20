@@ -102,7 +102,7 @@ inline tl::expected<void, ErrorContext> Check32(column_def const& column, table_
 {
 	if (Is32BitColumn(column.type) && !Fits32(v))
 	{
-		return tl::make_unexpected(ErrorContext("column '", column.name, "' of '", def.name, "' is a ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", column.name, "' of '", def.name, "' is a ",
 			column.type == column_type::Hash ? "hash" : "flag set",
 			" and holds a 32-bit value widened without sign; got ", v));
 	}

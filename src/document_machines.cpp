@@ -102,14 +102,14 @@ tl::expected<std::vector<name_value>, ErrorContext> SplitPairs(std::string_view 
 		size_t const           equals = token.find('=');
 		if (equals == std::string_view::npos || equals == 0 || equals + 1 == token.size())
 		{
-			return tl::make_unexpected(ErrorContext(what, " has '", token, "'; each entry is name=source"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, what, " has '", token, "'; each entry is name=source"));
 		}
 		name_value pair{token.substr(0, equals), token.substr(equals + 1)};
 		for (name_value const& earlier : pairs)
 		{
 			if (earlier.name == pair.name)
 			{
-				return tl::make_unexpected(ErrorContext(what, " names '", pair.name, "' twice"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, what, " names '", pair.name, "' twice"));
 			}
 		}
 		pairs.push_back(pair);
@@ -129,12 +129,12 @@ tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::strin
 		if (!list)
 		{
 			// The caller names the file line once, with the clause.
-			return tl::make_unexpected(ErrorContext(std::move(list.error().message)));
+			return tl::make_unexpected(ErrorContext(list.error().code, std::move(list.error().message)));
 		}
 		if (list->items.size() != 2 || list->items[0].what != sexpr::kind::Atom || list->items[0].text != "literal"
 			|| list->items[1].what == sexpr::kind::List)
 		{
-			return tl::make_unexpected(ErrorContext("'", target, "' has the source '", value,
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' has the source '", value,
 				"'; a literal is (literal <text>)"));
 		}
 		sexpr const&      item = list->items[1];
@@ -166,7 +166,7 @@ tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::strin
 		uint32_t               index = 0;
 		if (dot == std::string_view::npos || !ParseWhole(rest.substr(0, dot), index))
 		{
-			return tl::make_unexpected(ErrorContext("'", target, "' reads '", value,
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' reads '", value,
 				"'; an earlier clause is named clause.<n>.<column>, n its position in the list"));
 		}
 		out.kind   = source_kind::Clause;
@@ -175,11 +175,11 @@ tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::strin
 	}
 	else
 	{
-		return tl::make_unexpected(ErrorContext("'", target, "' reads '", value, "'", kSourceShapes));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' reads '", value, "'", kSourceShapes));
 	}
 	if (out.name.empty())
 	{
-		return tl::make_unexpected(ErrorContext("'", target, "' reads '", value, "', which names nothing"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' reads '", value, "', which names nothing"));
 	}
 	return out;
 }
@@ -219,7 +219,7 @@ tl::expected<void, ErrorContext> ReadSets(std::string_view cell, shared_array<se
 		name_value const& pair = (*pairs)[i];
 		if (pair.value.front() == '(')
 		{
-			return tl::make_unexpected(ErrorContext("set writes '", pair.name, "' from something that is not a column name"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "set writes '", pair.name, "' from something that is not a column name"));
 		}
 		out[i] = set_state{pair.name, pair.value};
 	}
@@ -470,7 +470,7 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			};
 			if (from.empty())
 			{
-				return here(ErrorContext("the clause names no table"));
+				return here(ErrorContext(ErrorCode::DataCorrupt, "the clause names no table"));
 			}
 			auto where = ReadBinds(csv.cell(2, r), "where", tables, from, names, label, line, store.where[list][c]);
 			if (!where)
@@ -491,7 +491,7 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			std::string_view const overridesCell = csv.cell(6, r);
 			if (!overridesCell.empty() && !ParseWhole(overridesCell, overrides))
 			{
-				return here(ErrorContext("overrides is '", overridesCell, "'; it is the position of the clause overridden"));
+				return here(ErrorContext(ErrorCode::DataCorrupt, "overrides is '", overridesCell, "'; it is the position of the clause overridden"));
 			}
 			store.clauses[list][c] = add_clause{from, store.where[list][c], store.given[list][c],
 				store.sets[list][c], csv.cell(5, r), overrides};

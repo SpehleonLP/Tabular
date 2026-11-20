@@ -381,7 +381,7 @@ cell ReadThreat(void*, void const* self, ErrorContext* error_out)
 {
 	if (HostOf(self).unwired)
 	{
-		*error_out = ErrorContext("no target");
+		*error_out = ErrorContext(ErrorCode::FailedPrecondition, "no target");
 		return cell::Real(0.77);
 	}
 	return cell::Real(HostOf(self).threat);
@@ -405,7 +405,7 @@ host_binding EdgeGetters()
 		{
 			return input_getter{&ReadEnergy, nullptr, nullptr};
 		}
-		return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 	};
 	return host;
 }

@@ -103,7 +103,7 @@ cell ReadThreat(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).unwired)
 	{
-		*error_out = ErrorContext("no target");
+		*error_out = ErrorContext(ErrorCode::NotFound, "no target");
 		return cell::Real(0);
 	}
 	return cell::Real(Host(self).threat);
@@ -119,7 +119,7 @@ bool Cornered(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).broken)
 	{
-		*error_out = ErrorContext("dead target");
+		*error_out = ErrorContext(ErrorCode::FailedPrecondition, "dead target");
 		return false;
 	}
 	return true;
@@ -131,7 +131,7 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&Cornered, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext("no condition '", text, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
 }
 
 cell ReadAlarm(void*, void const* self, ErrorContext*)
@@ -182,7 +182,7 @@ host_binding TaggedHost(reload_log& log, std::string tag, bool integerThreat = f
 		{
 			return input_getter{&ReadEvent};
 		}
-		return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 	};
 	host.report = [&log, tag](uint64_t, uint32_t, size_t, ErrorContext const&)
 	{
@@ -302,7 +302,7 @@ struct reload_world
 		schema_document const& doc = source.empty() ? *documents.front() : *documents.back();
 		if (doc.machines().empty())
 		{
-			return tl::make_unexpected(ErrorContext("the document has no machine"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "the document has no machine"));
 		}
 		return Prepare(doc.machines()[0], store);
 	}

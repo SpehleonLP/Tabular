@@ -83,7 +83,7 @@ tl::expected<bracket_end, ErrorContext> FindClose(std::string_view text, size_t 
 		{
 			if (!parens.empty())
 			{
-				return tl::make_unexpected(ErrorContext("the '(' is never closed before the bracket's ']'")
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the '(' is never closed before the bracket's ']'")
 					.with(at(parens.back())));
 			}
 			end.close = i;
@@ -93,7 +93,7 @@ tl::expected<bracket_end, ErrorContext> FindClose(std::string_view text, size_t 
 	}
 	if (inString)
 	{
-		return tl::make_unexpected(ErrorContext("the string is never closed").with(at(stringLine)));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the string is never closed").with(at(stringLine)));
 	}
 	return end;
 }
@@ -183,7 +183,7 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 			bracket_end const found = *closed;
 			if (found.close == std::string_view::npos)
 			{
-				return tl::make_unexpected(ErrorContext("the '[' is never closed; a bracket runs to its ']', and no ']' follows")
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the '[' is never closed; a bracket runs to its ']', and no ']' follows")
 					.with(at(line)));
 			}
 			size_t const lineEnd = text.find('\n', found.close);
@@ -195,7 +195,7 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 			}
 			if (!rest.empty() && rest.front() != '#')
 			{
-				return tl::make_unexpected(ErrorContext("text after the bracket's ']'; only a # comment may follow it")
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "text after the bracket's ']'; only a # comment may follow it")
 					.with(at(found.line)));
 			}
 			auto header = ParseItems(text.substr(pos + 1, found.close - pos - 1), line, label);
@@ -205,7 +205,7 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 			}
 			if (header->items.empty())
 			{
-				return tl::make_unexpected(ErrorContext("the bracket is empty").with(at(line)));
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the bracket is empty").with(at(line)));
 			}
 			section made;
 			made.header    = std::move(*header);
@@ -227,7 +227,7 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 			bool const skippable = first == row.size() || row[first] == '#';
 			if (!skippable && sections.empty())
 			{
-				return tl::make_unexpected(ErrorContext("rows before any bracket line; a file starts with a [table], [grid] or [machine]")
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "rows before any bracket line; a file starts with a [table], [grid] or [machine]")
 					.with(at(line)));
 			}
 			if (skippable)
@@ -248,7 +248,7 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 	}
 	if (inQuote)
 	{
-		return tl::make_unexpected(ErrorContext("a quoted cell is never closed; the file ends inside it").with(at(quoteLine)));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "a quoted cell is never closed; the file ends inside it").with(at(quoteLine)));
 	}
 	closeBody(text.size());
 	return sections;

@@ -58,7 +58,7 @@ constexpr char const* kGrammar = "; a header cell is [>|^] name [?] [: type] [= 
 
 tl::unexpected<ErrorContext> Malformed(std::string_view cell, std::string_view why)
 {
-	return tl::make_unexpected(ErrorContext("header cell '", cell, "' ", why, kGrammar));
+	return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "header cell '", cell, "' ", why, kGrammar));
 }
 
 }
@@ -81,7 +81,7 @@ tl::expected<header_cell, ErrorContext> ParseHeaderCell(std::string_view cell)
 	out.text = Trim(cell);
 	if (out.text.empty())
 	{
-		return tl::make_unexpected(ErrorContext("an empty header cell names no column", kGrammar));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "an empty header cell names no column", kGrammar));
 	}
 	std::string_view rest = out.text;
 	if (rest.front() == '>' || rest.front() == '^')
@@ -164,7 +164,7 @@ tl::expected<column_type, ErrorContext> TypeOfCell(header_cell const& cell)
 		}
 		if (cell.type && *cell.type != k.type)
 		{
-			return tl::make_unexpected(ErrorContext("header cell '", cell.text, "': a column named '", k.name, "' is a ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "header cell '", cell.text, "': a column named '", k.name, "' is a ",
 				kTypeNames[static_cast<size_t>(k.type)]));
 		}
 		return k.type;
@@ -173,7 +173,7 @@ tl::expected<column_type, ErrorContext> TypeOfCell(header_cell const& cell)
 	{
 		if (cell.type && *cell.type != column_type::Band)
 		{
-			return tl::make_unexpected(ErrorContext("header cell '", cell.text, "': an edge ('^') is a band"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "header cell '", cell.text, "': an edge ('^') is a band"));
 		}
 		return column_type::Band;
 	}

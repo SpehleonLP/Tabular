@@ -66,7 +66,7 @@ cell ReadEnergy(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).unwired)
 	{
-		*error_out = ErrorContext("no wire");
+		*error_out = ErrorContext(ErrorCode::FailedPrecondition, "no wire");
 		return cell::Real(0);
 	}
 	return cell::Real(Host(self).energy);
@@ -91,7 +91,7 @@ bool Cornered(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).broken)
 	{
-		*error_out = ErrorContext("dead target");
+		*error_out = ErrorContext(ErrorCode::FailedPrecondition, "dead target");
 		return false;
 	}
 	return Host(self).cornered;
@@ -101,7 +101,7 @@ bool Panicky(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).broken)
 	{
-		*error_out = ErrorContext("dead target");
+		*error_out = ErrorContext(ErrorCode::FailedPrecondition, "dead target");
 		return false;
 	}
 	return !Host(self).cornered;
@@ -117,7 +117,7 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&Panicky, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext("no condition '", text, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
 }
 
 // A store, the document whose tables it holds, and the commands every run of
@@ -174,7 +174,7 @@ struct World
 			auto found = reads.find(name);
 			if (found == reads.end())
 			{
-				return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 			}
 			return input_getter{found->second, nullptr, nullptr};
 		};

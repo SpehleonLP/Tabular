@@ -54,35 +54,35 @@ tl::expected<shared_array<input_def>, ErrorContext> ResolveInputs(create_machine
 		add_input const& in = m.inputs[i];
 		if (in.name.empty())
 		{
-			return tl::make_unexpected(ErrorContext("input ", i, " needs a name"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input ", i, " needs a name"));
 		}
 		for (uint32_t e = 0; e < i; ++e)
 		{
 			if (out[e].name == in.name)
 			{
-				return tl::make_unexpected(ErrorContext("input '", in.name, "' is declared twice"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' is declared twice"));
 			}
 		}
 		if (!IsScalarValue(in.type))
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name, "' is a ", TypeName(in.type),
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' is a ", TypeName(in.type),
 				"; a machine input is a hash, a flag set, an int or a double"));
 		}
 		if (in.ranged && in.type != column_type::Double)
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name, "' is a ", TypeName(in.type),
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' is a ", TypeName(in.type),
 				"; only a double has a range"));
 		}
 		if (in.ranged && !(std::isfinite(in.lo) && std::isfinite(in.hi) && in.lo < in.hi))
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name, "' has range ", FloatText(in.lo), "..",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' has range ", FloatText(in.lo), "..",
 				FloatText(in.hi), "; a range is lo < hi, both finite"));
 		}
 		// The crossing and the wrap are a band's, so the table input whose bands
 		// read this one declares them; here it would be accepted and ignored.
 		if (in.cyclic)
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name,
 				"' of the machine is cyclic; a table input whose bands read it declares that"));
 		}
 		out[i] = input_def{std::string(in.name), in.type, in.ranged, in.lo, in.hi};
@@ -98,13 +98,13 @@ tl::expected<shared_array<state_column>, ErrorContext> ResolveState(create_machi
 		add_state const& in = m.state[i];
 		if (in.name.empty())
 		{
-			return tl::make_unexpected(ErrorContext("state column ", i, " needs a name"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "state column ", i, " needs a name"));
 		}
 		for (uint32_t e = 0; e < i; ++e)
 		{
 			if (out[e].name == in.name)
 			{
-				return tl::make_unexpected(ErrorContext("state column '", in.name, "' is declared twice"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "state column '", in.name, "' is declared twice"));
 			}
 		}
 		state_column& column = out[i];
@@ -115,19 +115,19 @@ tl::expected<shared_array<state_column>, ErrorContext> ResolveState(create_machi
 		{
 			if (!in.members.empty())
 			{
-				return tl::make_unexpected(ErrorContext("state column '", in.name, "' is an ", TypeName(in.type),
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "state column '", in.name, "' is an ", TypeName(in.type),
 					" and lists members; only a hash state column has members"));
 			}
 			continue;
 		}
 		if (in.type != column_type::Hash)
 		{
-			return tl::make_unexpected(ErrorContext("state column '", in.name, "' is a ", TypeName(in.type),
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "state column '", in.name, "' is a ", TypeName(in.type),
 				"; a state column is a hash, an int or a double"));
 		}
 		if (in.members.empty())
 		{
-			return tl::make_unexpected(ErrorContext("hash state column '", in.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "hash state column '", in.name,
 				"' lists no members; its value is always one of them"));
 		}
 		column.members = shared_array<int64_t>(in.members.size());
@@ -135,7 +135,7 @@ tl::expected<shared_array<state_column>, ErrorContext> ResolveState(create_machi
 		{
 			if (!Fits32(in.members[m].i))
 			{
-				return tl::make_unexpected(ErrorContext("state column '", in.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "state column '", in.name,
 					"' lists a member that is not a 32-bit hash: ", in.members[m].i));
 			}
 			column.members[m] = in.members[m].i;
@@ -144,11 +144,11 @@ tl::expected<shared_array<state_column>, ErrorContext> ResolveState(create_machi
 		auto twice = std::adjacent_find(column.members.begin(), column.members.end());
 		if (twice != column.members.end())
 		{
-			return tl::make_unexpected(ErrorContext("state column '", in.name, "' lists member ", *twice, " twice"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "state column '", in.name, "' lists member ", *twice, " twice"));
 		}
 		if (!std::binary_search(column.members.begin(), column.members.end(), in.initial.i))
 		{
-			return tl::make_unexpected(ErrorContext("state column '", in.name, "' starts at ", in.initial.i,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "state column '", in.name, "' starts at ", in.initial.i,
 				", which is not one of its members"));
 		}
 	}
@@ -178,7 +178,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 		}
 		if (out.index == UINT32_MAX)
 		{
-			return tl::make_unexpected(ErrorContext(what, " reads state column '", from.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads state column '", from.name,
 				"', which the machine does not declare"));
 		}
 		fromType = def.state[out.index].type;
@@ -196,7 +196,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 		}
 		if (out.index == UINT32_MAX)
 		{
-			return tl::make_unexpected(ErrorContext(what, " reads input '", from.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads input '", from.name,
 				"', which the machine does not declare"));
 		}
 		fromType = def.inputs[out.index].type;
@@ -209,7 +209,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 		// nothing has to look for a cycle.
 		if (from.clause >= earlier.size())
 		{
-			return tl::make_unexpected(ErrorContext(what, " reads clause ", from.clause,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads clause ", from.clause,
 				from.clause == self ? ", which is this clause" : ", which comes later",
 				"; a clause reads only the clauses before it in its list"));
 		}
@@ -217,27 +217,27 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 		auto column = tables.FindColumn(earlier[from.clause].table, from.name);
 		if (!column)
 		{
-			return tl::make_unexpected(ErrorContext(what, " reads column '", from.name, "' of clause ", from.clause,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads column '", from.name, "' of clause ", from.clause,
 				", and its table '", source.name, "' has no such column"));
 		}
 		fromType = source.columns[*column].type;
 		if (!IsScalarValue(fromType))
 		{
-			return tl::make_unexpected(ErrorContext(what, " reads column '", from.name, "' of clause ", from.clause,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads column '", from.name, "' of clause ", from.clause,
 				", a ", TypeName(fromType), "; a clause answers with a value column"));
 		}
 		// An or clause answers one value, the OR of its holding rows' flags;
 		// any other column differs between those rows.
 		if (source.pick == pick_policy::Or && *column != source.output)
 		{
-			return tl::make_unexpected(ErrorContext(what, " reads column '", from.name, "' of clause ", from.clause,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads column '", from.name, "' of clause ", from.clause,
 				", and or table '", source.name, "' answers only its output '", source.columns[source.output].name, "'"));
 		}
 		// An override's answer is read through the clause it overrides, which
 		// gives the coalesced answer; read alone it would be NULL on a miss.
 		if (earlier[from.clause].overrides != UINT32_MAX)
 		{
-			return tl::make_unexpected(ErrorContext(what, " reads clause ", from.clause, ", which overrides clause ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads clause ", from.clause, ", which overrides clause ",
 				earlier[from.clause].overrides, "; read clause ", earlier[from.clause].overrides,
 				", which gives the coalesced answer"));
 		}
@@ -256,7 +256,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 			{
 				if (over.columns[*same].type != fromType)
 				{
-					return tl::make_unexpected(ErrorContext(what, " reads column '", from.name, "' of clause ", from.clause,
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " reads column '", from.name, "' of clause ", from.clause,
 						", a ", TypeName(fromType), ", and clause ", from.clause + 1, ", which overrides it, answers that column "
 						"from table '", over.name, "' as a ", TypeName(over.columns[*same].type)));
 				}
@@ -268,7 +268,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 	case source_kind::Literal:
 		if (Is32BitColumn(targetType) && !Fits32(from.literal.i))
 		{
-			return tl::make_unexpected(ErrorContext(what, " is a ", TypeName(targetType),
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " is a ", TypeName(targetType),
 				" and its literal is not a 32-bit value: ", from.literal.i));
 		}
 		// R12: a pick clamps a ranged input, and a clamp has no place for NaN; a
@@ -276,7 +276,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 		if (targetInput && targetInput->ranged
 			&& !(std::isfinite(from.literal.d) && from.literal.d >= targetInput->lo && from.literal.d <= targetInput->hi))
 		{
-			return tl::make_unexpected(ErrorContext(what, " has range ", FloatText(targetInput->lo), "..",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " has range ", FloatText(targetInput->lo), "..",
 				FloatText(targetInput->hi), ", and its literal is ", FloatText(from.literal.d),
 				"; a literal for a ranged input is finite and inside its range"));
 		}
@@ -285,7 +285,7 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 	}
 	if (fromType != targetType)
 	{
-		return tl::make_unexpected(ErrorContext(what, " is a ", TypeName(targetType), ", and the ", fromText,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " is a ", TypeName(targetType), ", and the ", fromText,
 			" it reads is a ", TypeName(fromType)));
 	}
 	return out;
@@ -333,12 +333,12 @@ tl::expected<void, ErrorContext> CheckOverride(add_clause const& c, resolved_cla
 {
 	if (c.overrides >= self)
 	{
-		return tl::make_unexpected(ErrorContext("the clause overrides clause ", c.overrides,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause overrides clause ", c.overrides,
 			"; an override names the clause directly before it"));
 	}
 	if (c.overrides + 1 != self)
 	{
-		return tl::make_unexpected(ErrorContext("the clause overrides clause ", c.overrides,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause overrides clause ", c.overrides,
 			", which does not directly precede it; an override follows the clause it overrides"));
 	}
 	resolved_clause const& base     = earlier[c.overrides];
@@ -346,12 +346,12 @@ tl::expected<void, ErrorContext> CheckOverride(add_clause const& c, resolved_cla
 	table_def const&       overDef  = tables.tables()[over.table];
 	if (base.overrides != UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("the clause overrides clause ", c.overrides,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause overrides clause ", c.overrides,
 			", which is itself an override; an override names a clause that always answers"));
 	}
 	if (overDef.pick == pick_policy::Or || baseDef.pick == pick_policy::Or)
 	{
-		return tl::make_unexpected(ErrorContext("the clause overrides clause ", c.overrides, ", and table '",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause overrides clause ", c.overrides, ", and table '",
 			(overDef.pick == pick_policy::Or ? overDef : baseDef).name,
 			"' is an or table, which answers every key (0 for none) and has no row to replace or miss to fall back from"));
 	}
@@ -364,14 +364,14 @@ tl::expected<void, ErrorContext> CheckOverride(add_clause const& c, resolved_cla
 		}
 		if (!shared)
 		{
-			return tl::make_unexpected(ErrorContext("the clause sets state column '", def.state[state].name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause sets state column '", def.state[state].name,
 				"', which clause ", c.overrides, " it overrides does not; an override replaces that clause's answer, "
 				"so it sets a subset of its columns"));
 		}
 	}
 	if (over.emit != UINT32_MAX && base.emit == UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("the clause emits, and clause ", c.overrides,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause emits, and clause ", c.overrides,
 			" it overrides does not; an override's emit replaces that clause's"));
 	}
 	for (size_t k = 0; k < base.keys.size(); ++k)
@@ -381,7 +381,7 @@ tl::expected<void, ErrorContext> CheckOverride(add_clause const& c, resolved_cla
 		{
 			continue;
 		}
-		return tl::make_unexpected(ErrorContext("the clause overrides clause ", c.overrides, ", whose key '",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause overrides clause ", c.overrides, ", whose key '",
 			baseDef.columns[column].name, "' of table '", baseDef.name, "' is read from a source that closes nothing, so "
 			"it may hold for want of a run; an override names a clause that always answers"));
 	}
@@ -431,7 +431,7 @@ tl::expected<void, ErrorContext> LevelOverride(resolved_clause& over, resolved_c
 		if (found == UINT32_MAX)
 		{
 			uint32_t const column = KeyColumn(baseDef, base.fallThrough.key[b]);
-			return tl::make_unexpected(ErrorContext("the clause overrides clause ", baseIndex, ", whose fall-through key '",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause overrides clause ", baseIndex, ", whose fall-through key '",
 				baseDef.columns[column].name, "' of table '", baseDef.name, "' it does not fall through on from the same "
 				"source; an override gives way level by level with the clause it overrides, so it falls through on "
 				"each of its fall-through keys"));
@@ -463,7 +463,7 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 	auto table = tables.FindTable(c.table);
 	if (!table)
 	{
-		return tl::make_unexpected(ErrorContext("the clause reads table '", c.table, "', which the schema does not have"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause reads table '", c.table, "', which the schema does not have"));
 	}
 	out.table = *table;
 	table_def const& t = tables.tables()[out.table];
@@ -471,11 +471,11 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 	// draw's row, or an or pick's OR of flags. An all pick answers a list.
 	if (t.pick == pick_policy::None)
 	{
-		return tl::make_unexpected(ErrorContext("table '", t.name, "' has no pick; a clause reads a picked table"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", t.name, "' has no pick; a clause reads a picked table"));
 	}
 	if (t.pick == pick_policy::All)
 	{
-		return tl::make_unexpected(ErrorContext("table '", t.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", t.name,
 			"' is an all table; a clause answers one value per column, and an all pick answers with every row that holds"));
 	}
 
@@ -497,19 +497,19 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		auto column = tables.FindColumn(out.table, b.target);
 		if (!column)
 		{
-			return tl::make_unexpected(ErrorContext("where names column '", b.target, "', which table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "where names column '", b.target, "', which table '", t.name,
 				"' does not have"));
 		}
 		auto k = std::find(keyColumns.begin(), keyColumns.end(), *column);
 		if (k == keyColumns.end())
 		{
-			return tl::make_unexpected(ErrorContext("where binds column '", b.target, "' of table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "where binds column '", b.target, "' of table '", t.name,
 				"', which is not a key; where binds keys, given binds inputs"));
 		}
 		size_t const at = static_cast<size_t>(k - keyColumns.begin());
 		if (bound[at])
 		{
-			return tl::make_unexpected(ErrorContext("where binds key '", b.target, "' twice"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "where binds key '", b.target, "' twice"));
 		}
 		bound[at] = 1;
 		auto resolved = ResolveSource(b.from, t.columns[*column].type, nullptr, cc(std::string("key '"), b.target, "'"),
@@ -537,7 +537,7 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 				table_def const& source = tables.tables()[table];
 				if (IsFallThroughKey(source, column))
 				{
-					return tl::make_unexpected(ErrorContext("key '", b.target, "' reads column '",
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", b.target, "' reads column '",
 						source.columns[column].name, "' of clause ", resolved->index, ", the fall-through key of table '",
 						source.name, "'; that clause can answer from its blank run, with 0, which only a fall-through key "
 						"holds"));
@@ -550,7 +550,7 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 	{
 		if (!bound[k])
 		{
-			return tl::make_unexpected(ErrorContext("key '", t.columns[keyColumns[k]].name, "' of table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", t.columns[keyColumns[k]].name, "' of table '", t.name,
 				"' is not bound; where gives every key a source"));
 		}
 	}
@@ -570,12 +570,12 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		}
 		if (input == UINT32_MAX)
 		{
-			return tl::make_unexpected(ErrorContext("given names input '", b.target, "', which table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "given names input '", b.target, "', which table '", t.name,
 				"' does not declare; given binds the table's inputs"));
 		}
 		if (bound[input])
 		{
-			return tl::make_unexpected(ErrorContext("given binds input '", b.target, "' twice"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "given binds input '", b.target, "' twice"));
 		}
 		bound[input] = 1;
 		auto resolved = ResolveSource(b.from, t.inputs[input].type, &t.inputs[input],
@@ -590,7 +590,7 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 	{
 		if (!bound[i])
 		{
-			return tl::make_unexpected(ErrorContext("input '", t.inputs[i].name, "' of table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", t.inputs[i].name, "' of table '", t.name,
 				"' is not bound; given gives every input of the table a source"));
 		}
 	}
@@ -620,7 +620,7 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		case source_kind::Literal: here = "a literal"; break;
 		case source_kind::Input:   break;   // continued above
 		}
-		return tl::make_unexpected(ErrorContext("input '", t.inputs[col.input].name, "' is read by edge '", col.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", t.inputs[col.input].name, "' is read by edge '", col.name,
 			"', which compares it with its value on the previous step; it comes from a machine input's getter, and here from ",
 			here));
 	}
@@ -642,36 +642,36 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		}
 		if (state == UINT32_MAX)
 		{
-			return tl::make_unexpected(ErrorContext("set writes state column '", s.state,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "set writes state column '", s.state,
 				"', which the machine does not declare"));
 		}
 		for (uint32_t e = 0; e < written; ++e)
 		{
 			if (out.sets[e].second == state)
 			{
-				return tl::make_unexpected(ErrorContext("set writes state column '", s.state, "' twice"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "set writes state column '", s.state, "' twice"));
 			}
 		}
 		auto column = tables.FindColumn(out.table, s.column);
 		if (!column)
 		{
-			return tl::make_unexpected(ErrorContext("set reads column '", s.column, "', which table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "set reads column '", s.column, "', which table '", t.name,
 				"' does not have"));
 		}
 		if (t.pick == pick_policy::Or && *column != t.output)
 		{
-			return tl::make_unexpected(ErrorContext("set reads column '", s.column, "' of or table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "set reads column '", s.column, "' of or table '", t.name,
 				"', which answers only its output '", t.columns[t.output].name, "'"));
 		}
 		column_type const type = t.columns[*column].type;
 		if (!IsScalarValue(type))
 		{
-			return tl::make_unexpected(ErrorContext("set reads column '", s.column, "' of table '", t.name, "', a ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "set reads column '", s.column, "' of table '", t.name, "', a ",
 				TypeName(type), "; a state column is written from a value column"));
 		}
 		if (type != def.state[state].type)
 		{
-			return tl::make_unexpected(ErrorContext("set writes ", TypeName(def.state[state].type), " state column '",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "set writes ", TypeName(def.state[state].type), " state column '",
 				s.state, "' from column '", s.column, "', a ", TypeName(type)));
 		}
 		out.sets[written++] = {*column, state};
@@ -681,7 +681,7 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 	{
 		if (t.pick == pick_policy::Or)
 		{
-			return tl::make_unexpected(ErrorContext("the clause emits '", c.emit, "', and or table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause emits '", c.emit, "', and or table '", t.name,
 				"' answers the OR of every row that holds, which may be several rows; it has no one row to emit"));
 		}
 		auto column = tables.FindColumn(out.table, c.emit);
@@ -692,12 +692,12 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		}
 		if (!hasCommand)
 		{
-			return tl::make_unexpected(ErrorContext("the clause emits '", c.emit, "', and table '", t.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause emits '", c.emit, "', and table '", t.name,
 				"' has no command column or suffix to emit"));
 		}
 		if (!column || t.columns[*column].type != column_type::Command)
 		{
-			return tl::make_unexpected(ErrorContext("the clause emits '", c.emit, "', which is not a command column of table '",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause emits '", c.emit, "', which is not a command column of table '",
 				t.name, "'"));
 		}
 		out.emit = *column;
@@ -805,7 +805,7 @@ tl::expected<machine_def, ErrorContext> ResolveMachine(create_machine const& def
 {
 	if (definition.name.empty())
 	{
-		return tl::make_unexpected(ErrorContext("a machine needs a name"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a machine needs a name"));
 	}
 	machine_def def;
 	def.name = std::string(definition.name);
@@ -850,14 +850,14 @@ tl::expected<machine_def, ErrorContext> ResolveMachine(create_machine const& def
 				}
 				if (list == size_t(trigger::Entry))
 				{
-					return tl::make_unexpected(ErrorContext("an entry clause sets hash state column '", def.state[state].name,
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "an entry clause sets hash state column '", def.state[state].name,
 						"': entry runs once per step, after the step list, so a state it moved to would get no entry of "
 						"its own; a transition belongs in the step list")
 						.with(ClausePlace(def.name, list, i, clauses[i].table)));
 				}
 				if (list == size_t(trigger::Exit))
 				{
-					return tl::make_unexpected(ErrorContext("an exit clause sets hash state column '", def.state[state].name,
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "an exit clause sets hash state column '", def.state[state].name,
 						"': exit runs when the step list has chosen a state, keyed on the one being left, so its write "
 						"would overrule that choice; a transition belongs in the step list")
 						.with(ClausePlace(def.name, list, i, clauses[i].table)));
@@ -1146,7 +1146,7 @@ tl::expected<detail::prepared_clause, ErrorContext> ProveClause(machine_def cons
 		});
 		if (bad != UINT32_MAX)
 		{
-			return tl::make_unexpected(ErrorContext("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
 				") sets state column '", target.name, "' from column '", t.columns[column].name, "' to ",
 				ValueAt(rows, bad, column), ", which is not one of its members"));
 		}

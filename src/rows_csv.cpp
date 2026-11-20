@@ -70,7 +70,7 @@ tl::expected<void, ErrorContext> RefuseBlank(column_def const& column, std::stri
 {
 	if (text.empty())
 	{
-		return tl::make_unexpected(ErrorContext("column '", column.name, "' is empty"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is empty"));
 	}
 	return {};
 }
@@ -93,7 +93,7 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		bool     read = hex ? ParseWhole(text.substr(2), v, 16) : ParseWhole(text, v);
 		if (!read || v > UINT64_C(0xFFFFFFFF))
 		{
-			return tl::make_unexpected(ErrorContext("column '", column.name, "' is a flag set, unsigned decimal or 0x hex below 2^32; got '", text, "'"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is a flag set, unsigned decimal or 0x hex below 2^32; got '", text, "'"));
 		}
 		return cell::Integer(static_cast<int64_t>(v));
 	}
@@ -102,7 +102,7 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		int64_t v = 0;
 		if (!ParseWhole(text, v))
 		{
-			return tl::make_unexpected(ErrorContext("column '", column.name, "' is an integer; got '", text, "'"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is an integer; got '", text, "'"));
 		}
 		return cell::Integer(v);
 	}
@@ -111,7 +111,7 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		double v = 0;
 		if (!ParseWhole(text, v))
 		{
-			return tl::make_unexpected(ErrorContext("column '", column.name, "' is a number; got '", text, "'"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is a number; got '", text, "'"));
 		}
 		return cell::Real(v);
 	}
@@ -122,7 +122,7 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		float y = 0;
 		if (!ParseRange(text, x, y))
 		{
-			return tl::make_unexpected(ErrorContext("column '", column.name, "' is a ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is a ",
 				column.type == column_type::Band ? "band" : "vec2", ", written a..b; got '", text, "'"));
 		}
 		// A band's well-formedness is Load's to check, where every front end's
@@ -130,7 +130,7 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		return cell::Vector(x, y);
 	}
 	default:
-		return tl::make_unexpected(ErrorContext("column '", column.name, "' holds no value"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::Unimplemented, "column '", column.name, "' holds no value"));
 	}
 }
 
@@ -138,7 +138,7 @@ tl::expected<void, ErrorContext> hash_names::Note(std::string_view text, int64_t
 {
 	if (hash == 0)
 	{
-		return tl::make_unexpected(ErrorContext("'", text, "' hashes to 0, which no name may"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", text, "' hashes to 0, which no name may"));
 	}
 	// Looked up first: a key repeats on many lines, and only its first copy is kept.
 	auto it = _seen.find(hash);
@@ -149,7 +149,7 @@ tl::expected<void, ErrorContext> hash_names::Note(std::string_view text, int64_t
 	}
 	if (it->second.first != text)
 	{
-		return tl::make_unexpected(ErrorContext("'", text, "' has the same hash as '", it->second.first,
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", text, "' has the same hash as '", it->second.first,
 			"' on line ", it->second.second));
 	}
 	return {};
@@ -199,7 +199,7 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	auto defs  = store.definition().tables();
 	if (command.table >= defs.size())
 	{
-		return tl::make_unexpected(ErrorContext("no table ", command.table).with(std::string(command.label)));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", command.table).with(std::string(command.label)));
 	}
 	table_def const& def = defs[command.table];
 	if (command.pivoted)
@@ -224,7 +224,7 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	detail::csv_text const& file = *read;
 	if (file.rows() == 0)
 	{
-		return tl::make_unexpected(ErrorContext("no header row naming the columns of '", def.name, "'")
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "no header row naming the columns of '", def.name, "'")
 			.with(std::string(command.label)));
 	}
 
@@ -243,7 +243,7 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 		}
 		if (named[*found])
 		{
-			return tl::make_unexpected(ErrorContext("the header names column '", name, "' twice").with(label(file.line_of_row(0))));
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the header names column '", name, "' twice").with(label(file.line_of_row(0))));
 		}
 		named[*found] = true;
 		columnOf[h]   = *found;
@@ -252,7 +252,7 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	{
 		if (!named[c])
 		{
-			return tl::make_unexpected(ErrorContext("the header does not name column '", def.columns[c].name, "'")
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the header does not name column '", def.columns[c].name, "'")
 				.with(label(file.line_of_row(0))));
 		}
 	}
@@ -260,7 +260,7 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	// column must be that cell.
 	if (def.suffix && columnOf[width - 1] != def.columns.size() - 1)
 	{
-		return tl::make_unexpected(ErrorContext("the suffix column '", def.columns.back().name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the suffix column '", def.columns.back().name,
 			"' must be the header's last cell, because it takes every cell from there to the end of the row")
 			.with(label(file.line_of_row(0))));
 	}
@@ -281,7 +281,7 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 		// trailing empties past the declared cells say nothing.
 		if (file.width(r + 1) < declared || (!def.suffix && file.used_width(r + 1) > width))
 		{
-			return tl::make_unexpected(ErrorContext("row has ", file.used_width(r + 1), " cells, but the header has ", width)
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "row has ", file.used_width(r + 1), " cells, but the header has ", width)
 				.with(label(line)));
 		}
 		for (size_t h = 0; h < width; ++h)
@@ -314,7 +314,7 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 				// Only a cell with text needs the function that compiles it.
 				if (!command.condition)
 				{
-					return tl::make_unexpected(ErrorContext("table '", def.name, "' has condition column '", column.name,
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", def.name, "' has condition column '", column.name,
 						"', and no condition function was given").with(label(line)));
 				}
 				auto built = command.condition(text);

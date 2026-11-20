@@ -373,8 +373,8 @@ public:
 		std::string const& why, std::string_view source) const
 	{
 		ErrorContext error = _axes.empty()
-			? ErrorContext("table '", _def.name, "' key (", key, ") has ", NoDefault(), why)
-			: ErrorContext("table '", _def.name, "' key (", key, "): ", WhereText(*hole), " has ", NoDefault(), why);
+			? ErrorContext(ErrorCode::DataCorrupt, "table '", _def.name, "' key (", key, ") has ", NoDefault(), why)
+			: ErrorContext(ErrorCode::DataCorrupt, "table '", _def.name, "' key (", key, "): ", WhereText(*hole), " has ", NoDefault(), why);
 		if (source.empty())
 		{
 			return error;
@@ -674,7 +674,7 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 					return isFresh(s) ? cc(std::string("owner "), rows.owners[s], "'s ", subject.noun, " ", subject.fresh[s])
 					                  : reader.SurvivorText(s);
 				};
-				return tl::make_unexpected(ErrorContext("table '", def.name, "' key (", reader.KeyText(start), "): ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", reader.KeyText(start), "): ",
 					claimant(a), " and ", claimant(b), reader.Ranked() ? " have equal flags and overlap" : " overlap",
 					"; two owners may not claim the same inputs",
 					reader.HasEdge(a) || reader.HasEdge(b) ? "; an edge holds wherever a crossing into it can end" : ""));
@@ -732,7 +732,7 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 			if (emptyBox)
 			{
 				refuseRow(subject.fresh[b], SIZE_MAX);
-				return tl::make_unexpected(ErrorContext("table '", def.name, "' key (", reader.KeyText(b), "): ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", reader.KeyText(b), "): ",
 					label(b), " is never picked; its bands hold for no input"));
 			}
 			// The rows that take its place: those tried before it, with no script
@@ -762,7 +762,7 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 			std::string const by = allFresh
 				? cc(std::string(subject.noun), one ? " " : "s ", names, one ? " covers it" : " cover it")
 				: cc(names, one ? " covers it" : " cover it");
-			return tl::make_unexpected(ErrorContext("table '", def.name, "' key (", reader.KeyText(b), "): ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", reader.KeyText(b), "): ",
 				label(b), " is never picked; ", by));
 		}
 		if (keep)
@@ -793,7 +793,7 @@ tl::expected<void, ErrorContext> CheckRuns(check_subject const& subject, key_dom
 		}
 		if (start == end && everyTuple)
 		{
-			return tl::make_unexpected(ErrorContext("table '", def.name, "' key (", TupleText(key),
+			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", TupleText(key),
 				") has no row to draw; no row has this key, and the key is in ", subject.domain));
 		}
 		runs.push_back(row_span{static_cast<uint32_t>(start), static_cast<uint32_t>(end - start)});

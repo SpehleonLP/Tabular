@@ -42,33 +42,33 @@ tl::expected<immutable_array<input_def>, ErrorContext> BuildInputs(create_table 
 		add_input const& in = c.inputs[i];
 		if (in.name.empty())
 		{
-			return tl::make_unexpected(ErrorContext("input ", i, " of table '", c.name, "' needs a name"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input ", i, " of table '", c.name, "' needs a name"));
 		}
 		for (uint32_t earlier = 0; earlier < i; ++earlier)
 		{
 			if (inputs[earlier].name == in.name)
 			{
-				return tl::make_unexpected(ErrorContext("table '", c.name, "' has input '", in.name, "' twice"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' has input '", in.name, "' twice"));
 			}
 		}
 		if (in.type != column_type::Double && in.type != column_type::Flags)
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name, "' of table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' of table '", c.name,
 				"' is a ", TypeName(in.type), "; an input is a double or a flag set"));
 		}
 		if (in.ranged && in.type != column_type::Double)
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name, "' of table '", c.name, "' is a ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' of table '", c.name, "' is a ",
 				TypeName(in.type), "; only a double has a range"));
 		}
 		if (in.ranged && !(std::isfinite(in.lo) && std::isfinite(in.hi) && in.lo < in.hi))
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name, "' of table '", c.name, "' has range ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' of table '", c.name, "' has range ",
 				FloatText(in.lo), "..", FloatText(in.hi), "; a range is lo < hi, both finite"));
 		}
 		if (in.cyclic && !in.ranged)
 		{
-			return tl::make_unexpected(ErrorContext("input '", in.name, "' of table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", in.name, "' of table '", c.name,
 				"' is cyclic and has no range; a cyclic input's range is its period"));
 		}
 		inputs[i] = input_def{std::string(in.name), in.type, in.ranged, in.lo, in.hi, in.cyclic};
@@ -85,25 +85,25 @@ tl::expected<void, ErrorContext> CheckInput(create_table const& c, add_column co
 	{
 		if (in.type == column_type::Band)
 		{
-			return tl::make_unexpected(ErrorContext("band '", in.name, "' of table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "band '", in.name, "' of table '", c.name,
 				"' names the double input it tests"));
 		}
 		return {};
 	}
 	if (in.type != column_type::Band && in.type != column_type::Flags)
 	{
-		return tl::make_unexpected(ErrorContext("column '", in.name, "' of table '", c.name, "' is a ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", in.name, "' of table '", c.name, "' is a ",
 			TypeName(in.type), "; only a band or a flags column reads an input"));
 	}
 	if (in.input >= inputs.size())
 	{
-		return tl::make_unexpected(ErrorContext("column '", in.name, "' of table '", c.name, "' reads input ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", in.name, "' of table '", c.name, "' reads input ",
 			in.input, ", but the table has ", inputs.size()));
 	}
 	column_type const wanted = in.type == column_type::Band ? column_type::Double : column_type::Flags;
 	if (inputs[in.input].type != wanted)
 	{
-		return tl::make_unexpected(ErrorContext("column '", in.name, "' of table '", c.name, "' reads input '",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", in.name, "' of table '", c.name, "' reads input '",
 			inputs[in.input].name, "', a ", TypeName(inputs[in.input].type), "; a ", TypeName(in.type),
 			" reads a ", TypeName(wanted)));
 	}
@@ -115,7 +115,7 @@ tl::expected<immutable_array<column_def>, ErrorContext> BuildColumns(create_tabl
 {
 	if (c.columns.empty())
 	{
-		return tl::make_unexpected(ErrorContext("table '", c.name, "' has no columns"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' has no columns"));
 	}
 	shared_array<column_def> columns(c.columns.size());
 	for (uint32_t i = 0; i < c.columns.size(); ++i)
@@ -123,18 +123,18 @@ tl::expected<immutable_array<column_def>, ErrorContext> BuildColumns(create_tabl
 		add_column const& in = c.columns[i];
 		if (in.name.empty())
 		{
-			return tl::make_unexpected(ErrorContext("column ", i, " of table '", c.name, "' needs a name"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column ", i, " of table '", c.name, "' needs a name"));
 		}
 		for (uint32_t earlier = 0; earlier < i; ++earlier)
 		{
 			if (columns[earlier].name == in.name)
 			{
-				return tl::make_unexpected(ErrorContext("table '", c.name, "' has column '", in.name, "' twice"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' has column '", in.name, "' twice"));
 			}
 		}
 		if (in.key && !CanBeKey(in.type))
 		{
-			return tl::make_unexpected(ErrorContext("column '", in.name, "' of table '", c.name, "' is a ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", in.name, "' of table '", c.name, "' is a ",
 				TypeName(in.type), " and cannot be a key"));
 		}
 		auto reads = CheckInput(c, in, inputs);
@@ -147,7 +147,7 @@ tl::expected<immutable_array<column_def>, ErrorContext> BuildColumns(create_tabl
 		// it (a weighted table has no inputs, so no band and no edge).
 		if (in.edge && in.type != column_type::Band)
 		{
-			return tl::make_unexpected(ErrorContext("column '", in.name, "' of table '", c.name, "' is ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", in.name, "' of table '", c.name, "' is ",
 				in.type == column_type::Int ? "an " : "a ", TypeName(in.type), " marked edge; only a band is an edge"));
 		}
 		columns[i] = column_def{std::string(in.name), in.type, in.key, in.input, in.edge};
@@ -161,27 +161,27 @@ tl::expected<immutable_array<uint32_t>, ErrorContext> BuildOrder(create_table co
 	order_by const& order = *c.ordering;
 	if (order.columns.empty())
 	{
-		return tl::make_unexpected(ErrorContext("the order of table '", c.name, "' names no columns"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the order of table '", c.name, "' names no columns"));
 	}
 	for (size_t k = 0; k < order.columns.size(); ++k)
 	{
 		uint32_t column = order.columns[k];
 		if (column >= columns.size())
 		{
-			return tl::make_unexpected(ErrorContext("the order of table '", c.name, "' names column ", column,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the order of table '", c.name, "' names column ", column,
 				", but the table has ", columns.size()));
 		}
 		for (size_t earlier = 0; earlier < k; ++earlier)
 		{
 			if (order.columns[earlier] == column)
 			{
-				return tl::make_unexpected(ErrorContext("the order of table '", c.name, "' names column '",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the order of table '", c.name, "' names column '",
 					columns[column].name, "' twice"));
 			}
 		}
 		if (!ComparesByEquality(columns[column].type))
 		{
-			return tl::make_unexpected(ErrorContext("column '", columns[column].name, "' of table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", columns[column].name, "' of table '", c.name,
 				"' is a ", TypeName(columns[column].type), " and cannot be in an order"));
 		}
 	}
@@ -204,14 +204,14 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 		out.edges = out.edges || col.edge;
 		if (col.type == column_type::Condition && ++conditions > 1)
 		{
-			return tl::make_unexpected(ErrorContext("table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name,
 				"' has two condition columns; a row carries at most one script condition"));
 		}
 		if (col.type == column_type::Flags && col.input != UINT32_MAX)
 		{
 			if (out.ranking != UINT32_MAX)
 			{
-				return tl::make_unexpected(ErrorContext("table '", c.name, "' ranks by two flags columns, '",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' ranks by two flags columns, '",
 					out.columns[out.ranking].name, "' and '", col.name, "'"));
 			}
 			out.ranking = i;
@@ -220,13 +220,13 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 	out.pick = c.pick;
 	if (c.pick != pick_policy::Or && c.output != UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("table '", c.name, "' names an output; only an or table has one"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' names an output; only an or table has one"));
 	}
 	// Before the no-pick return: a weight on a table nothing draws from is
 	// written and never read, which is the mistake this refuses.
 	if (c.pick != pick_policy::Weighted && c.weight != UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("table '", c.name, "' names a weight; only a weighted table has one"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' names a weight; only a weighted table has one"));
 	}
 	if (c.pick == pick_policy::None)
 	{
@@ -235,7 +235,7 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 		// CheckInput has already refused it for that.
 		if (!out.inputs.empty())
 		{
-			return tl::make_unexpected(ErrorContext("table '", c.name, "' has no pick, so nothing reads its ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' has no pick, so nothing reads its ",
 				out.inputs.size(), " declared inputs; give the table a pick or drop them"));
 		}
 		return {};
@@ -251,20 +251,20 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 		{
 			if (col.type == column_type::Condition)
 			{
-				return tl::make_unexpected(ErrorContext("column '", col.name, "' of weighted table '", c.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", col.name, "' of weighted table '", c.name,
 					"' is a condition; a weighted table has no conditions"));
 			}
 		}
 		if (!out.inputs.empty())
 		{
-			return tl::make_unexpected(ErrorContext("weighted table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "weighted table '", c.name,
 				"' declares inputs, which only a band or a ranking flags column reads, and a weighted table has no conditions"));
 		}
 		// An unnamed weight is an index past the columns, so one check covers
 		// both "no weight" and "a weight that is not a double".
 		if (c.weight >= out.columns.size() || out.columns[c.weight].type != column_type::Double)
 		{
-			return tl::make_unexpected(ErrorContext("weighted table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "weighted table '", c.name,
 				"' names its weight, one of its double columns", c.weight < out.columns.size()
 					? cc(std::string("; '"), out.columns[c.weight].name, "' is a ", TypeName(out.columns[c.weight].type)) : std::string()));
 		}
@@ -272,7 +272,7 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 	}
 	if (c.pick != pick_policy::Best && out.ranking != UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("table '", c.name, "' is ", c.pick == pick_policy::All ? "an all" : "an or",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' is ", c.pick == pick_policy::All ? "an all" : "an or",
 			" table, and its flags column '", out.columns[out.ranking].name,
 			"' ranks by an input; only a best table ranks"));
 	}
@@ -282,7 +282,7 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 	// and lifting it later breaks no file.
 	if (!out.read_only && c.pick != pick_policy::Best)
 	{
-		return tl::make_unexpected(ErrorContext("table '", c.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name,
 			"' is picked, and only a best table may be mutable; an all, or or weighted table is read-only"));
 	}
 	// Totality covers a best table's band inputs, so each needs a finite domain.
@@ -292,7 +292,7 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 		{
 			if (col.type == column_type::Band && !out.inputs[col.input].ranged)
 			{
-				return tl::make_unexpected(ErrorContext("band '", col.name, "' of best table '", c.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "band '", col.name, "' of best table '", c.name,
 					"' reads input '", out.inputs[col.input].name, "', which declares no range"));
 			}
 		}
@@ -307,7 +307,7 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 		}
 		if (k >= out.order.size() || out.order[k] != i)
 		{
-			return tl::make_unexpected(ErrorContext("table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name,
 				"' is picked, so its order starts with its keys, in column order"));
 		}
 		++k;
@@ -316,11 +316,11 @@ tl::expected<void, ErrorContext> BuildPick(create_table const& c, table_def& out
 	{
 		if (c.output == UINT32_MAX)
 		{
-			return tl::make_unexpected(ErrorContext("or table '", c.name, "' names its output, a flags column"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "or table '", c.name, "' names its output, a flags column"));
 		}
 		if (c.output >= out.columns.size() || out.columns[c.output].type != column_type::Flags)
 		{
-			return tl::make_unexpected(ErrorContext("output '",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "output '",
 				c.output < out.columns.size() ? out.columns[c.output].name : std::string("?"),
 				"' is not a flag set, and it is the output of table '", c.name, "'"));
 		}
@@ -338,30 +338,30 @@ tl::expected<void, ErrorContext> BuildPivot(create_table const& c, table_def& ou
 	pivot_by const& p = *c.pivot;
 	if (out.pick != pick_policy::Best && out.pick != pick_policy::Or)
 	{
-		return tl::make_unexpected(ErrorContext("table '", c.name, "' is pivoted; only a best or an or table is"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' is pivoted; only a best or an or table is"));
 	}
 	uint32_t const headersWanted = out.pick == pick_policy::Best ? out.ranking : out.output;
 	if (p.headers == UINT32_MAX || p.headers != headersWanted)
 	{
-		return tl::make_unexpected(ErrorContext("the pivot headers of table '", c.name, "' are its ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the pivot headers of table '", c.name, "' are its ",
 			out.pick == pick_policy::Best ? "ranking column" : "output column"));
 	}
 	if (p.cells >= out.columns.size() || p.cells == p.headers || out.columns[p.cells].key)
 	{
-		return tl::make_unexpected(ErrorContext("the pivot cells of table '", c.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the pivot cells of table '", c.name,
 			"' are a column that is neither a key nor the headers"));
 	}
 	column_type const cellType = out.columns[p.cells].type;
 	if (cellType == column_type::Condition || cellType == column_type::Command)
 	{
-		return tl::make_unexpected(ErrorContext("the pivot cells of table '", c.name, "' are a ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the pivot cells of table '", c.name, "' are a ",
 			TypeName(cellType), "; they are a value, a band or a string"));
 	}
 	for (uint32_t i = 0; i < out.columns.size(); ++i)
 	{
 		if (!out.columns[i].key && i != p.headers && i != p.cells)
 		{
-			return tl::make_unexpected(ErrorContext("table '", c.name, "' is pivoted, so it holds only its keys, '",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", c.name, "' is pivoted, so it holds only its keys, '",
 				out.columns[p.headers].name, "' and '", out.columns[p.cells].name, "'; it also has '",
 				out.columns[i].name, "'"));
 		}
@@ -379,31 +379,31 @@ tl::expected<table_def, ErrorContext> BuildGrid(create_table const& c)
 	if (!c.columns.empty() || c.ordering || !c.inputs.empty() || c.pick != pick_policy::None
 		|| c.output != UINT32_MAX || c.pivot || c.weight != UINT32_MAX || !c.suffix.empty())
 	{
-		return tl::make_unexpected(ErrorContext("grid '", c.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", c.name,
 			"' has axes and cells; it has no columns, order, inputs, pick, output, pivot, weight or suffix"));
 	}
 	for (grid_axis const* axis : {&g.rows, &g.columns})
 	{
 		if (axis->name.empty())
 		{
-			return tl::make_unexpected(ErrorContext("an axis of grid '", c.name, "' needs a name"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "an axis of grid '", c.name, "' needs a name"));
 		}
 		if (axis->type != column_type::Hash && axis->type != column_type::Int)
 		{
-			return tl::make_unexpected(ErrorContext("axis '", axis->name, "' of grid '", c.name, "' is a ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "axis '", axis->name, "' of grid '", c.name, "' is a ",
 				TypeName(axis->type), "; an axis is a hash or an int"));
 		}
 	}
 	if (g.cells == column_type::Condition || g.cells == column_type::Band)
 	{
-		return tl::make_unexpected(ErrorContext("the cells of grid '", c.name, "' are ", TypeName(g.cells),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the cells of grid '", c.name, "' are ", TypeName(g.cells),
 			"s; a grid holds values, strings or commands"));
 	}
 	// A grid is replaced whole by its one contributor, so it is never a table
 	// that rows are inserted into.
 	if (!c.read_only)
 	{
-		return tl::make_unexpected(ErrorContext("grid '", c.name, "' is read-only; it cannot be declared writable"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", c.name, "' is read-only; it cannot be declared writable"));
 	}
 	table_def out{std::string(c.name), {}, {}, false, true};
 	out.is_grid      = true;
@@ -417,13 +417,13 @@ tl::expected<table_def, ErrorContext> BuildTable(create_table const& declared, s
 {
 	if (declared.name.empty())
 	{
-		return tl::make_unexpected(ErrorContext("a table needs a name"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a table needs a name"));
 	}
 	for (table_def const& t : earlier)
 	{
 		if (t.name == declared.name)
 		{
-			return tl::make_unexpected(ErrorContext("table '", declared.name, "' is defined twice"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", declared.name, "' is defined twice"));
 		}
 	}
 
@@ -442,7 +442,7 @@ tl::expected<table_def, ErrorContext> BuildTable(create_table const& declared, s
 	{
 		if (declared.pivot)
 		{
-			return tl::make_unexpected(ErrorContext("table '", declared.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", declared.name,
 				"' is pivoted and has a suffix; a pivot cell cannot carry a command's trailing text"));
 		}
 		widened.assign(declared.columns.begin(), declared.columns.end());
@@ -501,14 +501,14 @@ tl::expected<uint32_t, ErrorContext> schema::FindTable(std::string_view name) co
 			return i;
 		}
 	}
-	return tl::make_unexpected(ErrorContext("no table named '", name, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no table named '", name, "'"));
 }
 
 tl::expected<uint32_t, ErrorContext> schema::FindColumn(uint32_t table, std::string_view name) const
 {
 	if (table >= _tables.size())
 	{
-		return tl::make_unexpected(ErrorContext("no table ", table));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
 	}
 	auto const& columns = _tables[table].columns;
 	for (uint32_t i = 0; i < columns.size(); ++i)
@@ -518,7 +518,7 @@ tl::expected<uint32_t, ErrorContext> schema::FindColumn(uint32_t table, std::str
 			return i;
 		}
 	}
-	return tl::make_unexpected(ErrorContext("table '", _tables[table].name, "' has no column '", name, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "table '", _tables[table].name, "' has no column '", name, "'"));
 }
 
 namespace
@@ -541,14 +541,14 @@ tl::expected<immutable_array<domain_def>, ErrorContext> BuildDomains(create_tabl
 		bool const fallThrough = domain.kind == domain_kind::FallThrough;
 		if (domain.kind != domain_kind::None && !in.key)
 		{
-			return tl::make_unexpected(ErrorContext("column '", in.name, "' of table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", in.name, "' of table '", c.name,
 				fallThrough ? "' falls through, and only a key does" : "' declares a domain, and only a key has one"));
 		}
 		if (!in.key || def.pick != pick_policy::Best)
 		{
 			if (domain.kind != domain_kind::None)
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name,
 					fallThrough ? "' falls through, and only a best table's key falls through to a blank run"
 								: "' declares a domain, and only a best table's keys are checked over one"));
 			}
@@ -558,18 +558,18 @@ tl::expected<immutable_array<domain_def>, ErrorContext> BuildDomains(create_tabl
 		switch (domain.kind)
 		{
 		case domain_kind::None:
-			return tl::make_unexpected(ErrorContext("key '", in.name, "' of best table '", c.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of best table '", c.name,
 				"' declares no domain; a key's domain is its members, another table's column, its rows, or open (fallthrough)"));
 		case domain_kind::Members:
 		{
 			if (in.type != column_type::Hash && in.type != column_type::Int)
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name, "' is a ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name, "' is a ",
 					TypeName(in.type), "; only a hash or an int key lists its members"));
 			}
 			if (domain.members.empty())
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name, "' lists no members"));
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name, "' lists no members"));
 			}
 			std::vector<int64_t> members;
 			for (cell const& m : domain.members)
@@ -585,7 +585,7 @@ tl::expected<immutable_array<domain_def>, ErrorContext> BuildDomains(create_tabl
 			auto twice = std::adjacent_find(members.begin(), members.end());
 			if (twice != members.end())
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name, "' lists member ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name, "' lists member ",
 					*twice, " twice"));
 			}
 			resolved.members = immutable_array<int64_t>::FromArray(members.data(), members.size());
@@ -602,7 +602,7 @@ tl::expected<immutable_array<domain_def>, ErrorContext> BuildDomains(create_tabl
 			}
 			if (resolved.table == UINT32_MAX)
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name,
 					"' takes its domain from table '", domain.table, "', which the schema does not have"));
 			}
 			table_def const& source = all[resolved.table];
@@ -615,14 +615,14 @@ tl::expected<immutable_array<domain_def>, ErrorContext> BuildDomains(create_tabl
 			}
 			if (resolved.column == UINT32_MAX)
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name,
 					"' takes its domain from column '", domain.column, "' of table '", source.name,
 					"', which has no such column"));
 			}
 			column_type const sourceType = source.columns[resolved.column].type;
 			if (sourceType != in.type)
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name, "' is a ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name, "' is a ",
 					TypeName(in.type), ", and the column '", domain.column, "' of table '", source.name,
 					"' its domain comes from is a ", TypeName(sourceType)));
 			}
@@ -634,7 +634,7 @@ tl::expected<immutable_array<domain_def>, ErrorContext> BuildDomains(create_tabl
 		{
 			if (in.type != column_type::Hash)
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name, "' is a ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name, "' is a ",
 					TypeName(in.type), "; a fall-through key is a hash"));
 			}
 			// Several give way in key order (commands-and-messages spec,
@@ -647,7 +647,7 @@ tl::expected<immutable_array<domain_def>, ErrorContext> BuildDomains(create_tabl
 			}
 			if (earlier == kMaxFallThroughKeys)
 			{
-				return tl::make_unexpected(ErrorContext("key '", in.name, "' of table '", c.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", in.name, "' of table '", c.name,
 					"' is fall-through key ", earlier + 1, "; a table has at most ", kMaxFallThroughKeys,
 					", since a lookup that misses may try every combination of blanks"));
 			}
@@ -693,7 +693,7 @@ tl::expected<void, ErrorContext> CheckDomainCycles(std::span<table_def const> ta
 				{
 					*cycle_start = d.table;
 				}
-				return tl::make_unexpected(ErrorContext("key domains form a cycle: ", cycle,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key domains form a cycle: ", cycle,
 					"; a key over its own table's rows says rows"));
 			}
 			if (state[d.table] == Unseen)
@@ -737,7 +737,7 @@ tl::expected<schema, ErrorContext> BuildSchema(std::span<create_table const> tab
 			{
 				*refused_table = t;
 			}
-			return tl::make_unexpected(ErrorContext("table ", t, ": ", built.error().message));
+			return tl::make_unexpected(ErrorContext(built.error().code, "table ", t, ": ", built.error().message));
 		}
 		out[t] = std::move(*built);
 	}
@@ -751,7 +751,7 @@ tl::expected<schema, ErrorContext> BuildSchema(std::span<create_table const> tab
 			{
 				*refused_table = t;
 			}
-			return tl::make_unexpected(ErrorContext("table ", t, ": ", domains.error().message));
+			return tl::make_unexpected(ErrorContext(domains.error().code, "table ", t, ": ", domains.error().message));
 		}
 		out[t].domains = std::move(*domains);
 	}
@@ -789,7 +789,7 @@ bool IsMalformed(closure const& c)
 
 ErrorContext MalformedBand(column_def const& column, table_def const& def, cell band)
 {
-	return ErrorContext("band '", column.name, "' of '", def.name, "' is ", FloatText(band.v[0]), "..",
+	return ErrorContext(ErrorCode::InvalidArgument, "band '", column.name, "' of '", def.name, "' is ", FloatText(band.v[0]), "..",
 		FloatText(band.v[1]), "; a band runs low to high, both ends finite");
 }
 
@@ -955,7 +955,7 @@ tl::expected<size_t, ErrorContext> relation_store::LoadIndexOf(uint32_t table, s
 	table_def const& def = _storage->definition.tables()[table];
 	if (!def.read_only || def.is_grid)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name,
 			"' is not a read-only table, so its rows have no place in a load"));
 	}
 	// A load replaces every row its owner had, so the index within the owner's
@@ -992,7 +992,7 @@ tl::expected<void, ErrorContext> CheckRow(table_def const& def, slot_layout cons
 			std::string_view const command = commands[slots.slot[c]];
 			if (command.empty())
 			{
-				return tl::make_unexpected(ErrorContext("column '", column.name, "' of '", def.name,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", column.name, "' of '", def.name,
 					"' got an empty command; a row that does nothing holds ()"));
 			}
 			auto shaped = detail::CheckCommandList(command);
@@ -1018,7 +1018,7 @@ tl::expected<void, ErrorContext> CheckRow(table_def const& def, slot_layout cons
 			double const weight = values[slots.slot[c]].d;
 			if (!(std::isnormal(weight) && weight > 0))
 			{
-				return tl::make_unexpected(ErrorContext("weight '", column.name, "' of '", def.name, "' is ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "weight '", column.name, "' of '", def.name, "' is ",
 					FloatText(weight), "; a weight is a normal positive number"));
 			}
 		}
@@ -1038,7 +1038,7 @@ tl::expected<void, ErrorContext> CheckRow(table_def const& def, slot_layout cons
 			// is partly dead.
 			if (in.ranged && !(in.lo <= band.v[0] && band.v[1] <= in.hi))
 			{
-				return tl::make_unexpected(ErrorContext("band '", column.name, "' of '", def.name, "' is ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "band '", column.name, "' of '", def.name, "' is ",
 					FloatText(band.v[0]), "..", FloatText(band.v[1]), "; it lies inside the range ",
 					FloatText(in.lo), "..", FloatText(in.hi), " of input '", in.name, "'"));
 			}
@@ -1073,43 +1073,43 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 	auto defs = _storage->definition.tables();
 	if (command.table >= defs.size())
 	{
-		return tl::make_unexpected(ErrorContext("insert into table ", command.table, ", but the schema has ", defs.size(), " tables"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "insert into table ", command.table, ", but the schema has ", defs.size(), " tables"));
 	}
 	table_def const& def  = defs[command.table];
 	auto&            rows = _storage->tables[command.table];
 	if (_storage->GridOf(command.table))
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' is a grid; it is loaded with LoadGrid"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is a grid; it is loaded with LoadGrid"));
 	}
 	if (def.read_only)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' is read-only; its rows come only from Load"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is read-only; its rows come only from Load"));
 	}
 	if (command.values.size() != rows.valueCount)
 	{
-		return tl::make_unexpected(ErrorContext("insert into '", def.name, "' has ", command.values.size(),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "insert into '", def.name, "' has ", command.values.size(),
 			" values, but the table has ", rows.valueCount, " value columns"));
 	}
 	if (command.conditions.size() != rows.conditionCount)
 	{
-		return tl::make_unexpected(ErrorContext("insert into '", def.name, "' has ", command.conditions.size(),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "insert into '", def.name, "' has ", command.conditions.size(),
 			" conditions, but the table has ", rows.conditionCount, " condition columns"));
 	}
 	if (command.commands.size() != rows.commandCount)
 	{
-		return tl::make_unexpected(ErrorContext("insert into '", def.name, "' has ", command.commands.size(),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "insert into '", def.name, "' has ", command.commands.size(),
 			" commands, but the table has ", rows.commandCount, " command columns"));
 	}
 	if (command.strings.size() != rows.stringCount)
 	{
-		return tl::make_unexpected(ErrorContext("insert into '", def.name, "' has ", command.strings.size(),
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "insert into '", def.name, "' has ", command.strings.size(),
 			" strings, but the table has ", rows.stringCount, " string columns"));
 	}
 	for (uint32_t c = 0; c < def.columns.size(); ++c)
 	{
 		if (def.columns[c].type == column_type::Condition && IsMalformed(command.conditions[rows.slot[c]]))
 		{
-			return tl::make_unexpected(ErrorContext("column '", def.columns[c].name, "' of '", def.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", def.columns[c].name, "' of '", def.name,
 				"' got a condition with no function but data or a release"));
 		}
 	}
@@ -1150,7 +1150,7 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 		pos          = OrderBound(rows.cells, count, rows.valueCount, rows.orderSlots, key, true);
 		if (def.unique && lower != pos)
 		{
-			return tl::make_unexpected(ErrorContext("table '", def.name, "' has a unique order, and owner ",
+			return tl::make_unexpected(ErrorContext(ErrorCode::AlreadyExists, "table '", def.name, "' has a unique order, and owner ",
 				rows.owners[lower], " already has a row with this key"));
 		}
 	}
@@ -1290,16 +1290,16 @@ tl::expected<void, ErrorContext> relation_store::Load(load_rows const& command)
 	auto defs = _storage->definition.tables();
 	if (command.table >= defs.size())
 	{
-		return tl::make_unexpected(ErrorContext("load into table ", command.table, ", but the schema has ", defs.size(), " tables"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "load into table ", command.table, ", but the schema has ", defs.size(), " tables"));
 	}
 	table_def const& def = defs[command.table];
 	if (_storage->GridOf(command.table))
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' is a grid; it is loaded with LoadGrid"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is a grid; it is loaded with LoadGrid"));
 	}
 	if (!def.read_only)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' is not read-only; its rows come from Insert"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is not read-only; its rows come from Insert"));
 	}
 	table_rows const& current = _storage->versions[command.table]->_data->rows;
 	// Divided, not multiplied: a count large enough to wrap the product would
@@ -1310,22 +1310,22 @@ tl::expected<void, ErrorContext> relation_store::Load(load_rows const& command)
 	};
 	if (!spans(command.values.size(), current.valueCount))
 	{
-		return tl::make_unexpected(ErrorContext("load into '", def.name, "' of ", command.count, " rows has ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "load into '", def.name, "' of ", command.count, " rows has ",
 			command.values.size(), " values, but the table has ", current.valueCount, " value columns"));
 	}
 	if (!spans(command.commands.size(), current.commandCount))
 	{
-		return tl::make_unexpected(ErrorContext("load into '", def.name, "' of ", command.count, " rows has ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "load into '", def.name, "' of ", command.count, " rows has ",
 			command.commands.size(), " commands, but the table has ", current.commandCount, " command columns"));
 	}
 	if (!spans(command.conditions.size(), current.conditionCount))
 	{
-		return tl::make_unexpected(ErrorContext("load into '", def.name, "' of ", command.count, " rows has ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "load into '", def.name, "' of ", command.count, " rows has ",
 			command.conditions.size(), " conditions, but the table has ", current.conditionCount, " condition columns"));
 	}
 	if (!spans(command.strings.size(), current.stringCount))
 	{
-		return tl::make_unexpected(ErrorContext("load into '", def.name, "' of ", command.count, " rows has ",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "load into '", def.name, "' of ", command.count, " rows has ",
 			command.strings.size(), " strings, but the table has ", current.stringCount, " string columns"));
 	}
 	for (size_t i = 0; i < command.conditions.size(); ++i)
@@ -1337,7 +1337,7 @@ tl::expected<void, ErrorContext> relation_store::Load(load_rows const& command)
 			{
 				command.refusal->row = r;
 			}
-			return tl::make_unexpected(ErrorContext("load into '", def.name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "load into '", def.name,
 				"' got a condition with no function but data or a release")
 				.with("row ", r));
 		}
@@ -1553,7 +1553,7 @@ tl::expected<bool, ErrorContext> relation_store::Storage::Publish(uint32_t table
 				{
 					key = cc(key, key.empty() ? "" : ", ", cellsOf(mine)[s].i);
 				}
-				return tl::make_unexpected(ErrorContext("table '", def.name, "' has a unique order, and owner ",
+				return tl::make_unexpected(ErrorContext(ErrorCode::AlreadyExists, "table '", def.name, "' has a unique order, and owner ",
 					ownerOf(other), " already has a row with key (", key, ") of ", noun, " ", mine.row));
 			}
 		}
@@ -1604,7 +1604,7 @@ tl::expected<bool, ErrorContext> relation_store::Storage::Publish(uint32_t table
 				{
 					key = cc(key, key.empty() ? "" : ", ", cellsOf(order[start])[current.orderSlots[k]].i);
 				}
-				return tl::make_unexpected(ErrorContext("table '", def.name, "' key (", key,
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", def.name, "' key (", key,
 					"): the weights total more than a double holds"));
 			}
 			start = end;
@@ -1695,15 +1695,15 @@ tl::expected<counted_ptr<TableVersion const>, ErrorContext> relation_store::Vers
 	auto defs = _storage->definition.tables();
 	if (table >= defs.size())
 	{
-		return tl::make_unexpected(ErrorContext("no table ", table));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
 	}
 	if (_storage->GridOf(table))
 	{
-		return tl::make_unexpected(ErrorContext("table '", defs[table].name, "' is a grid; read it with Grid"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", defs[table].name, "' is a grid; read it with Grid"));
 	}
 	if (!_storage->versions[table])
 	{
-		return tl::make_unexpected(ErrorContext("table '", defs[table].name, "' is mutable, not a best table, and no domain comes from it, so it has no version"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", defs[table].name, "' is mutable, not a best table, and no domain comes from it, so it has no version"));
 	}
 	return counted_ptr<TableVersion const>(_storage->versions[table]); // owned: the slot is republished by the next write
 }
@@ -1718,17 +1718,17 @@ tl::expected<column_def const*, ErrorContext> CheckAddress(table_def const& def,
 {
 	if (row >= rowCount)
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' has no row ", row));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no row ", row));
 	}
 	if (column >= def.columns.size())
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' has no column ", column));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no column ", column));
 	}
 	column_def const& c = def.columns[column];
 	bool matches = wanted ? c.type == *wanted : IsValueColumn(c.type);
 	if (!matches)
 	{
-		return tl::make_unexpected(ErrorContext("column '", c.name, "' of '", def.name, "' is not a ", wantedName));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", c.name, "' of '", def.name, "' is not a ", wantedName));
 	}
 	return &c;
 }
@@ -1789,12 +1789,12 @@ tl::expected<std::vector<size_t>, ErrorContext> FindText(table_def const& def, t
 {
 	if (column >= def.columns.size())
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' has no column ", column));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no column ", column));
 	}
 	column_def const& c = def.columns[column];
 	if (c.type != column_type::String || !c.key)
 	{
-		return tl::make_unexpected(ErrorContext("column '", c.name, "' of '", def.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", c.name, "' of '", def.name,
 			"' is not a string key, so it cannot be looked up by text"));
 	}
 	std::vector<size_t> out;
@@ -1811,16 +1811,16 @@ tl::expected<std::vector<size_t>, ErrorContext> FindKey(table_def const& def, ta
 {
 	if (column >= def.columns.size())
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' has no column ", column));
+		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no column ", column));
 	}
 	if (!def.columns[column].key)
 	{
-		return tl::make_unexpected(ErrorContext("column '", def.columns[column].name, "' of '", def.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", def.columns[column].name, "' of '", def.name,
 			"' is not a key, so it cannot be looked up"));
 	}
 	if (def.columns[column].type == column_type::String)
 	{
-		return tl::make_unexpected(ErrorContext("column '", def.columns[column].name, "' of '", def.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", def.columns[column].name, "' of '", def.name,
 			"' is a string; look it up by text"));
 	}
 	auto fits = Check32(def.columns[column], def, value.i);
@@ -1843,11 +1843,11 @@ tl::expected<row_range, ErrorContext> FindPrefix(table_def const& def, table_row
 {
 	if (rows.orderSlots.empty())
 	{
-		return tl::make_unexpected(ErrorContext("table '", def.name, "' has no order to look up by"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' has no order to look up by"));
 	}
 	if (prefix.size() > rows.orderSlots.size())
 	{
-		return tl::make_unexpected(ErrorContext("a prefix of ", prefix.size(), " values for table '", def.name,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a prefix of ", prefix.size(), " values for table '", def.name,
 			"', whose order has ", rows.orderSlots.size(), " columns"));
 	}
 	for (size_t k = 0; k < prefix.size(); ++k)

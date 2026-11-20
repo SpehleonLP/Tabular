@@ -77,7 +77,7 @@ inline bool IsAtom(sexpr const& item, std::string_view text)
 template<typename... Args>
 tl::unexpected<ErrorContext> Refuse(std::string_view label, uint32_t line, Args const&... message)
 {
-	return tl::make_unexpected(ErrorContext(cc(std::string(), message...)).with(Place(label, line)));
+	return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, cc(std::string(), message...)).with(Place(label, line)));
 }
 
 // An atom or a string as a name; a list is not one. Escapes in a string are

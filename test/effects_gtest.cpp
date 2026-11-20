@@ -136,7 +136,7 @@ cell ReadLevel(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).unwired)
 	{
-		*error_out = ErrorContext("no wire");
+		*error_out = ErrorContext(ErrorCode::NotFound, "no wire");
 		return cell::Integer(0);
 	}
 	return cell::Integer(Host(self).level);
@@ -146,7 +146,7 @@ bool Cornered(void*, void const* self, ErrorContext* error_out)
 {
 	if (Host(self).broken)
 	{
-		*error_out = ErrorContext("dead target");
+		*error_out = ErrorContext(ErrorCode::Unavailable, "dead target");
 		return false;
 	}
 	return Host(self).cornered;
@@ -158,7 +158,7 @@ bool Flaky(int& calls, ErrorContext* error_out)
 {
 	if (calls++ == 0)
 	{
-		*error_out = ErrorContext("first failure");
+		*error_out = ErrorContext(ErrorCode::Unavailable, "first failure");
 		return false;
 	}
 	return true;
@@ -196,7 +196,7 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&CanBack, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext("no condition '", text, "'"));
+	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
 }
 
 // What the runs returned and the report was handed. With record off nothing
@@ -286,7 +286,7 @@ host_binding LoggingHost(effect_log& log)
 		{
 			return input_getter{&ReadSpeed};
 		}
-		return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 	};
 	host.report = [&log](uint64_t instance, uint32_t table, size_t row, ErrorContext const& error)
 	{
