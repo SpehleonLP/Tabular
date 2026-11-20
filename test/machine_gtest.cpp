@@ -1273,6 +1273,16 @@ TEST(BridgeTable, ItsShapeIsChecked)
 	std::string const sets = refusal(Replace(kBridgeTables, ">from, >to, command", ">from, >to, next, command"),
 		with("from=left.mode to=state.mode,,,", "from=left.mode to=state.mode,,mode=next,"));
 	EXPECT_TRUE(Mentions(sets, "a bridge clause sets hash state column 'mode'")) << sets;
+
+	// A bridge keys on a hash column: left.<col> of an int column is refused, whether its key is a
+	// hash (the types disagree) or an int (it names no hash column).
+	std::string const withLevel = with("(initial a))]", "(initial a)) (state level int (initial 0))]");
+	std::string const intLeft   = refusal(kBridgeTables, Replace(withLevel, "from=left.mode", "from=left.level"));
+	EXPECT_TRUE(Mentions(intLeft, "the left state column 'level' it reads is a int")) << intLeft;
+
+	std::string const intKeyed = refusal(Replace(kBridgeTables, ">from, >to, command", ">from: int, >to, command"),
+		Replace(withLevel, "from=left.mode", "from=left.level"));
+	EXPECT_TRUE(Mentions(intKeyed, "binds no key to left.<col> of a hash state column")) << intKeyed;
 }
 
 namespace
