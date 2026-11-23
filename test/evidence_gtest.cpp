@@ -428,7 +428,7 @@ counted_ptr<TableVersion const> Current(World const& w, uint32_t table)
 {
 	auto version = w.store.Version(table);
 	EXPECT_TRUE(version.has_value()) << RefusalOf(version);
-	return version ? *version : counted_ptr<TableVersion const>{};
+	return version ? counted_ptr<TableVersion const>(*version) : counted_ptr<TableVersion const>{};
 }
 
 // The oracle's answer, read as the outcome a clause must have.
