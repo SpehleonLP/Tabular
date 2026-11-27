@@ -752,7 +752,7 @@ tl::expected<void, ErrorContext> ResolveBridge(resolved_clause& clause, add_clau
 {
 	if (c.overrides != UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("a bridge clause overrides clause ", c.overrides,
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a bridge clause overrides clause ", c.overrides,
 			"; a bridge may miss, so it is no base, and it overrides nothing"));
 	}
 	table_def const& t = tables.tables()[clause.table];
@@ -766,21 +766,21 @@ tl::expected<void, ErrorContext> ResolveBridge(resolved_clause& clause, add_clau
 		}
 		if (left != UINT32_MAX && left != from.index)
 		{
-			return tl::make_unexpected(ErrorContext("a bridge clause keys on left state columns '", def.state[left].name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a bridge clause keys on left state columns '", def.state[left].name,
 				"' and '", def.state[from.index].name, "'; a bridge bridges one column"));
 		}
 		left = from.index;
 	}
 	if (left == UINT32_MAX || def.state[left].type != column_type::Hash)
 	{
-		return tl::make_unexpected(ErrorContext("a bridge clause binds no key to left.<col> of a hash state column; a "
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a bridge clause binds no key to left.<col> of a hash state column; a "
 			"bridge keys on the state left (left.<col>) and the state entered (state.<col>)"));
 	}
 	for (resolved_source const& from : clause.inputs)
 	{
 		if (from.kind == source_kind::Left && from.index != left)
 		{
-			return tl::make_unexpected(ErrorContext("a bridge clause on column '", def.state[left].name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a bridge clause on column '", def.state[left].name,
 				"' reads left state column '", def.state[from.index].name, "'; a bridge reads only its own column's left"));
 		}
 	}
@@ -797,14 +797,14 @@ tl::expected<void, ErrorContext> ResolveBridge(resolved_clause& clause, add_clau
 		uint32_t const column = KeyColumn(t, k);
 		if (IsFallThroughKey(t, column))
 		{
-			return tl::make_unexpected(ErrorContext("a bridge clause binds fall-through key '", t.columns[column].name,
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a bridge clause binds fall-through key '", t.columns[column].name,
 				"' of table '", t.name, "' to ", from.kind == source_kind::Left ? "left." : "state.", def.state[left].name,
 				"; a bridge's from and to keys never fall through (a blank one is an exit or an entry)"));
 		}
 	}
 	if (!entered)
 	{
-		return tl::make_unexpected(ErrorContext("a bridge clause keys on left.", def.state[left].name, " and binds no key to state.",
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a bridge clause keys on left.", def.state[left].name, " and binds no key to state.",
 			def.state[left].name, "; a bridge keys on the state left and the state entered"));
 	}
 	clause.bridges = left;
@@ -943,7 +943,7 @@ tl::expected<machine_def, ErrorContext> ResolveMachine(create_machine const& def
 			}
 			else if (ReadsLeft(*clause))
 			{
-				return tl::make_unexpected(ErrorContext("the clause reads a left.<col> source, the state a bridge leaves; only "
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the clause reads a left.<col> source, the state a bridge leaves; only "
 					"a bridge clause reads one").with(ClausePlace(def.name, list, i, clauses[i].table)));
 			}
 			for (auto const& [column, state] : clause->sets)
@@ -968,7 +968,7 @@ tl::expected<machine_def, ErrorContext> ResolveMachine(create_machine const& def
 				}
 				if (list == size_t(trigger::Bridge))
 				{
-					return tl::make_unexpected(ErrorContext("a bridge clause sets hash state column '", def.state[state].name,
+					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a bridge clause sets hash state column '", def.state[state].name,
 						"': a bridge runs when the step list has chosen a state, so its write would overrule that choice; "
 						"a transition belongs in the step list")
 						.with(ClausePlace(def.name, list, i, clauses[i].table)));
@@ -1355,7 +1355,7 @@ tl::expected<void, ErrorContext> CheckStayingCommands(machine_def const& def, st
 			});
 			if (bad != UINT32_MAX)
 			{
-				return tl::make_unexpected(ErrorContext("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
 					") always changes state column '", def.state[state].name, "' (its key '", t.columns[key].name,
 					"' and its set from '", t.columns[column].name, "' differ) and carries the command '",
 					rows.commands[size_t(bad) * rows.commandCount + rows.slot[clause.emit]],
@@ -1410,7 +1410,7 @@ tl::expected<void, ErrorContext> CheckBridgeRows(machine_def const& def, resolve
 	});
 	if (bad != UINT32_MAX)
 	{
-		return tl::make_unexpected(ErrorContext("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
 			") bridges state column '", def.state[clause.bridges].name, "' from a value to itself (keys '",
 			t.columns[fromKey].name, "' and '", t.columns[toKey].name, "' are equal); a bridge runs only when its "
 			"column changes, so the row can never answer"));

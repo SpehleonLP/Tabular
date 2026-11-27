@@ -1012,7 +1012,7 @@ struct exit_fixture
 		host_binding host;
 		host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
 		{
-			return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 		};
 		host.report = [](uint64_t, uint32_t, size_t, ErrorContext const&) {};
 		auto bound = Bind(machine, std::move(host));
@@ -1144,7 +1144,7 @@ struct table_machine
 		host_binding host;
 		host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
 		{
-			return tl::make_unexpected(ErrorContext("no wire named '", name, "'"));
+			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
 		};
 		host.report = [this](uint64_t, uint32_t, size_t, ErrorContext const&) { ++reports; };
 		auto bound = Bind(machine, std::move(host));
