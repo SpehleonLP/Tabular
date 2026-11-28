@@ -2,6 +2,7 @@
 #include "../src/machine_internal.h"
 #include "../src/relation_internal.h"
 #include "tabular/document.h"
+#include "tabular/instance.h"
 #include "tabular/machine.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
