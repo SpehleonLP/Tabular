@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -951,6 +953,123 @@ TEST(MachinePrepare, AWeightedRowSettingANonMemberIsRefused)
 	std::string const error = RefusalOf(Prepare(doc->machines()[0], store));
 	EXPECT_TRUE(Mentions(error, "sets state column 'mode' from column 'next' to " + H("sleep")
 		+ ", which is not one of its members")) << error;
+}
+
+// ---- An int input feeds a band --------------------------------------------------
+
+namespace
+{
+
+constexpr std::string_view kCounter = R"(
+[table count_brain
+  (input pending double 0..1e9)
+  (order level)]
+>level: int, pending: band, command
+[machine counter (input pending int)]
+list,from,where,given,set,emit,overrides
+step,count_brain,level=(literal 0),pending=input.pending,,command,
+)";
+
+int64_t g_pending = 0;
+
+cell ReadPending(void*, void const*, ErrorContext*)
+{
+	return cell::Integer(g_pending);
+}
+
+}
+
+TEST(Machine, AnIntInputFeedsABand)
+{
+	auto doc = Document(kCounter, "");
+	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
+	relation_store store(std::move(doc->tables));
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "level,pending,command\n0,0..1,(anim none)\n0,1..1e9,(anim some)\n", "c.csv"})),
+		"(accepted)");
+	auto prepared = Prepare(doc->machines()[0], store);
+	ASSERT_TRUE(prepared.has_value()) << RefusalOf(prepared);
+	host_binding host;
+	host.resolve = [](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	{
+		return input_getter{&ReadPending, nullptr, nullptr};
+	};
+	auto bound = Bind(*prepared, std::move(host));
+	ASSERT_TRUE(bound.has_value()) << RefusalOf(bound);
+	instance counter = CreateInstance(**bound, 1, 1, nullptr);
+
+	g_pending = 2;
+	std::span<emitted const> results = Step(counter, nullptr, 1);
+	ASSERT_EQ(results.size(), 1u);
+	EXPECT_TRUE(Mentions(std::string(results[0].command), "some")) << results[0].command;
+
+	g_pending = 0;
+	results = Step(counter, nullptr, 2);
+	ASSERT_EQ(results.size(), 1u);
+	EXPECT_TRUE(Mentions(std::string(results[0].command), "none")) << results[0].command;
+
+	// The band's own edge: 1 is the first count.
+	g_pending = 1;
+	results = Step(counter, nullptr, 3);
+	ASSERT_EQ(results.size(), 1u);
+	EXPECT_TRUE(Mentions(std::string(results[0].command), "some")) << results[0].command;
+}
+
+// A band compares in float, so 2^24 is the last count it holds exactly.
+TEST(Machine, AnIntInputBeyondFloatPrecisionHasNoValueAndReportsOnce)
+{
+	auto doc = Document(kCounter, "");
+	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
+	relation_store store(std::move(doc->tables));
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "level,pending,command\n0,0..1,(anim none)\n0,1..1e9,(anim some)\n", "c.csv"})),
+		"(accepted)");
+	auto prepared = Prepare(doc->machines()[0], store);
+	ASSERT_TRUE(prepared.has_value()) << RefusalOf(prepared);
+	int          reports = 0;
+	host_binding host;
+	host.resolve = [](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	{
+		return input_getter{&ReadPending, nullptr, nullptr};
+	};
+	host.report = [&](uint64_t, uint32_t, size_t, ErrorContext const&) { ++reports; };
+	auto bound = Bind(*prepared, std::move(host));
+	ASSERT_TRUE(bound.has_value()) << RefusalOf(bound);
+	instance counter = CreateInstance(**bound, 1, 1, nullptr);
+
+	int64_t const edge = int64_t(1) << 24;
+	g_pending = edge;
+	std::span<emitted const> results = Step(counter, nullptr, 1);
+	ASSERT_EQ(results.size(), 1u);
+	EXPECT_TRUE(Mentions(std::string(results[0].command), "some")) << "2^24 is exact and inside 1..1e9";
+	EXPECT_EQ(reports, 0);
+
+	g_pending = edge + 1;
+	results = Step(counter, nullptr, 2);
+	EXPECT_TRUE(results.empty()) << "2^24 + 1 is not a float";
+	EXPECT_EQ(reports, 1);
+
+	g_pending = -edge - 1;
+	results = Step(counter, nullptr, 3);
+	EXPECT_TRUE(results.empty()) << "a negative count past 2^24 has no value either";
+	EXPECT_EQ(reports, 1) << "the failure is reported once per instance";
+
+	g_pending = std::numeric_limits<int64_t>::min();
+	results = Step(counter, nullptr, 4);
+	EXPECT_TRUE(results.empty());
+}
+
+TEST(MachineDefinition, AnEdgeBandOverAnIntInputIsRefused)
+{
+	std::string const tables = R"(
+[table count_edge
+  (input pending double 0..1e9)
+  (order level)]
+>level: int, ^pending, command
+[machine counter (input pending int)]
+list,from,where,given,set,emit,overrides
+step,count_edge,level=(literal 0),pending=input.pending,,command,
+)";
+	std::string const error = RefusalOf(Document(tables, ""));
+	EXPECT_TRUE(Mentions(error, "an int machine input has no previous double")) << error;
 }
 
 // ---- Exit tables ---------------------------------------------------------------------

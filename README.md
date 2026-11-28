@@ -238,7 +238,16 @@ The builder and the store take a command column's text already in this form (`((
 A `create_machine` declares the following:
 
 - **State columns** (`Hash` with members, `Int` or `Double`), each with an initial value.
-- **Inputs**, which the host supplies through getters.
+- **Inputs**, which the host supplies through getters. A table input is bound to a machine input of its own type, with one exception:
+
+  | Machine input | Table input it can feed |
+  |---|---|
+  | `Hash` | a `Hash` key |
+  | `Flags` | a `Flags` key or ranking input |
+  | `Double` | a `Double` input (bands, with edges) |
+  | `Int` | an `Int` key, or a `Double` input read by bands, so a count is a band such as `1..1e9` |
+
+  An `Int` input converts to the double a band compares, exactly in float, the type a band compares in (|v| <= 2^24 = 16777216): a step that reads a value beyond that gives that input no value (the clause holds, and the host's report gets the refusal once) rather than rounding it into a neighbouring band. An edge band cannot read an `Int` input, since no previous double is kept for it; the load refuses it.
 - Five **clause lists**: `create`, `entry`, `step`, `exit` and `bridge`. A clause reads one `best`, `or` or `weighted` table. It binds every key (`where`) and every table input (`given`) to a source. It writes value columns into state (`set`), and it can emit a Command column.
 
 Clauses can only read *earlier* clauses in the same list, so each list is a DAG by construction. Entry, exit and bridge clauses may not write a hash state column, so entering a state never re-triggers itself. No ordinary key may read an earlier clause's fall-through key, since that can answer blank.

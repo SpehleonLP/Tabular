@@ -12,6 +12,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <span>
@@ -383,6 +384,26 @@ bool ReadSources(list_run const& run, std::span<resolved_source const> sources, 
 				return false;
 			}
 			out[s] = run.inputs[from.index];
+			if (from.intToReal)
+			{
+				// A band compares in float (ClampedInput), which holds every integer up to
+				// 2^24: a count past that would land in a band it is not in, so it has no
+				// value rather than a rounded one. Compared without abs, which overflows
+				// at INT64_MIN.
+				constexpr int64_t kExactInFloat = int64_t(1) << 24;
+				int64_t const     whole         = run.inputs[from.index].i;
+				if (whole > kExactInFloat || whole < -kExactInFloat)
+				{
+					if (FirstReport(run.reported, from.index) && run.binding.report)
+					{
+						run.binding.report(run.id, kNoTable, kNoRow, ErrorContext(ErrorCode::InvalidArgument, "machine '", run.machine.def.name, "' input '",
+							run.machine.def.inputs[from.index].name, "' is ", whole,
+							", which a band cannot compare exactly; a band compares in float, exact for |v| <= 16777216"));
+					}
+					return false;
+				}
+				out[s] = cell::Real(double(whole));
+			}
 			break;
 		case source_kind::Clause:
 		{

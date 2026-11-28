@@ -285,6 +285,14 @@ tl::expected<resolved_source, ErrorContext> ResolveSource(source const& from, co
 		out.literal = from.literal;
 		return out;
 	}
+	// A count feeds a band: a machine int read by a double table input. Only a
+	// machine input converts, since only its value is read fresh each step.
+	if (from.kind == source_kind::Input && fromType == column_type::Int && targetType == column_type::Double
+		&& targetInput != nullptr)
+	{
+		out.intToReal = true;
+		return out;
+	}
 	if (fromType != targetType)
 	{
 		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, what, " is a ", TypeName(targetType), ", and the ", fromText,
@@ -611,6 +619,12 @@ tl::expected<resolved_clause, ErrorContext> ResolveClause(add_clause const& c, u
 		resolved_source const& from = out.inputs[col.input];
 		if (from.kind == source_kind::Input)
 		{
+			// The previous value kept is the getter's own cell; an int's is not a double.
+			if (from.intToReal)
+			{
+				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "input '", t.inputs[col.input].name, "' is read by edge '", col.name,
+					"', which compares it with its value on the previous step; an int machine input has no previous double"));
+			}
 			continue;
 		}
 		std::string here;

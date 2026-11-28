@@ -35,6 +35,10 @@ struct resolved_source
 	// the same name, read instead when the override hit (the coalesced
 	// answer); UINT32_MAX when its table has none.
 	uint32_t    overrideColumn = UINT32_MAX;
+	// Input, read by a double table input: the machine input is an int, converted
+	// to the double a band compares. A step refuses a value a double cannot hold
+	// exactly rather than rounding it into the wrong band.
+	bool        intToReal = false;
 };
 
 struct resolved_clause
