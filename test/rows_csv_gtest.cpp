@@ -502,6 +502,7 @@ TEST(RowsCsv, ALoadFillsTheReportWithItsOrphans)
 	EXPECT_EQ(report[0].status, run_status::Orphan);
 	ASSERT_EQ(report[0].key.size(), 1u);
 	EXPECT_EQ(report[0].key[0].i, 2);
+	EXPECT_EQ(report[0].row, 1u) << "the run of key 2 starts after key 1's row";
 
 	report.push_back(run_note{});
 	csv_rows bad{0, 1, "label,clip\n1,x\n", "lookup.csv"};

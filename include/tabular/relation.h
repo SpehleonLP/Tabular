@@ -325,6 +325,9 @@ struct run_note
 	uint32_t              table  = 0;
 	run_status            status = run_status::Orphan;
 	immutable_array<cell> key;   // the run's key values, in key column order
+	// The run's first row in the table as the change leaves it (LoadIndexOf takes it), so a
+	// front end names the line its author wrote; SIZE_MAX for a run of no rows.
+	size_t row = SIZE_MAX;
 };
 
 struct insert_row

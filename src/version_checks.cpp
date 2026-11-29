@@ -633,7 +633,7 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 		{
 			if (report)
 			{
-				report->push_back(run_note{subject.table, run_status::Orphan, KeyCells(key)});
+				report->push_back(run_note{subject.table, run_status::Orphan, KeyCells(key), start});
 			}
 			return {};
 		}
@@ -642,7 +642,7 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 		{
 			if (report && reader.Hole())
 			{
-				report->push_back(run_note{subject.table, run_status::NotTotal, KeyCells(key)});
+				report->push_back(run_note{subject.table, run_status::NotTotal, KeyCells(key), start < end ? start : SIZE_MAX});
 			}
 			return {};
 		}
@@ -787,7 +787,7 @@ tl::expected<void, ErrorContext> CheckRuns(check_subject const& subject, key_dom
 		{
 			if (report)
 			{
-				report->push_back(run_note{subject.table, run_status::Orphan, KeyCells(key)});
+				report->push_back(run_note{subject.table, run_status::Orphan, KeyCells(key), start});
 			}
 			return {};
 		}
