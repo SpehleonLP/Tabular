@@ -1501,7 +1501,13 @@ struct input_probe
 	int    reads = 0;
 	double value = 0.1;
 	bool   fails = false;
+	bool   outOfScope = false;
 };
+
+bool ProbeInScope(void* data, void const*)
+{
+	return !static_cast<input_probe*>(data)->outOfScope;
+}
 
 cell ReadProbe(void* data, void const*, ErrorContext* error_out)
 {
@@ -1955,6 +1961,38 @@ TEST(WouldRepeat, FailedGetterRepeatsOnlyIfItFailedLastStep)
 	Step(subject, &host, 3);
 	EXPECT_EQ(subject.State(0).i, Hash("walk"));
 	EXPECT_EQ(reports, 1);
+}
+
+// A payload read on another message's step has no value, and nothing failed: its
+// clauses hold with no report, so a real failure on a later step is still reported.
+TEST(InputScope, OutOfScopeHoldsAndSpendsNoReport)
+{
+	input_probe  probe;
+	int          reports = 0;
+	host_binding scoped  = ProbeHost(probe, false, reports);
+	scoped.resolve = [&probe](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	{
+		return input_getter{&ReadProbe, &probe, nullptr, false, &ProbeInScope};
+	};
+	machine_fixture f(kCalm, {kCalmRows}, std::move(scoped));
+	ASSERT_TRUE(f.binding);
+	host_object host;
+	instance    subject = f.Create(host);
+	Step(subject, &host, 1);
+	ASSERT_EQ(subject.State(0).i, Hash("idle"));
+
+	probe.outOfScope = true;
+	probe.value      = 0.9;
+	int const reads  = probe.reads;
+	Step(subject, &host, 2);
+	EXPECT_EQ(probe.reads, reads) << "out of scope, the getter is not read";
+	EXPECT_EQ(subject.State(0).i, Hash("idle")) << "its clauses held";
+	EXPECT_EQ(reports, 0);
+
+	probe.outOfScope = false;
+	probe.fails      = true;
+	Step(subject, &host, 3);
+	EXPECT_EQ(reports, 1) << "the out-of-scope step spent no report";
 }
 
 // Not in the plan's list: a script condition reads the host with no input to
