@@ -100,11 +100,14 @@ struct host_binding
 // start), its table and the picked row's command: a list of commands, as
 // every command column holds, declared or suffix (`((anim chew) (message food
 // "eat"))`, `()` for none). A view into the version the binding that ran the clause holds;
-// Tabular does not interpret it.
+// Tabular does not interpret it. (table, column, row) names the cell, so a host that resolved
+// every cell at its load finds it by index.
 struct emitted
 {
-	trigger          list  = {};
-	uint32_t         table = 0;
+	trigger          list   = {};
+	uint32_t         table  = 0;
+	uint32_t         column = 0;   // the clause's emit column
+	size_t           row    = 0;   // the picked row of the version, as LoadIndexOf takes it
 	std::string_view command;
 };
 

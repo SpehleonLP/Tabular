@@ -997,7 +997,7 @@ void Emit(instance& subject, trigger list)
 		table_rows const& rows = version_access::Rows(*machine.lists[size_t(list)][i].version);
 		std::string const& command = rows.commands[size_t(answer.row) * rows.commandCount + rows.slot[clauses[i].emit]];
 		assert(count < results.size() && "more clauses emitted than Bind counted");
-		results[count++] = emitted{list, clauses[i].table, command};
+		results[count++] = emitted{list, clauses[i].table, clauses[i].emit, size_t(answer.row), command};
 	}
 }
 
