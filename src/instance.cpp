@@ -24,6 +24,11 @@ namespace tabular
 namespace
 {
 
+bool InScope(input_getter const& g, void const* self)
+{
+	return g.in_scope == nullptr || g.in_scope(g.data, self);
+}
+
 void ReleaseGetters(std::span<input_getter const> getters)
 {
 	for (input_getter const& g : getters)
@@ -340,10 +345,11 @@ bool ReadInput(binding_access::Data const& binding, detail::machine_def const& d
 {
 	input_getter const& g = binding.getters[i];
 	ErrorContext        error;
-	inputs[i] = g.read(g.data, self, &error);
-	bool const answered = error.empty();
+	bool const          inScope = InScope(g, self);
+	inputs[i]           = inScope ? g.read(g.data, self, &error) : cell::Integer(0);
+	bool const answered = inScope && error.empty();
 	read[i]             = answered ? kInputRead : kInputFailed;
-	if (!answered && FirstReport(reported, i) && binding.report)
+	if (inScope && !answered && FirstReport(reported, i) && binding.report)
 	{
 		binding.report(id, kNoTable, kNoRow, std::move(error).with("machine '", def.name, "' input '", def.inputs[i].name, "'"));
 	}
@@ -1252,8 +1258,9 @@ bool instance_access::Repeats(instance const& subject, void const* self, Seen co
 		// Never reported: a failure that matters is one the last step did not
 		// have, and then the step that follows reads it again and reports it.
 		ErrorContext error;
-		cell const   now      = g.read(g.data, self, &error);
-		bool const   answered = error.empty();
+		bool const   inScope  = InScope(g, self);
+		cell const   now      = inScope ? g.read(g.data, self, &error) : cell::Integer(0);
+		bool const   answered = inScope && error.empty();
 		if (answered != (subject._inputRead[i] == kInputRead))
 		{
 			return false;

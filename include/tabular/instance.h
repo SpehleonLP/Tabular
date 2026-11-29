@@ -41,12 +41,18 @@ enum class trigger : uint8_t;
 // time a running clause uses its input, so a step whose clauses all hold
 // before reaching it never pays for it. self and the failure report are as
 // for any getter. An unread lazy input keeps its previous value for edges.
+//
+// in_scope (optional): whether the input has a value for self this step. Out of
+// scope nothing failed: read is not called, the input's clauses hold, nothing
+// is reported and the report-once budget is not spent, so a real failure on a
+// later step is still reported (a message's payload on another message's step).
 struct input_getter
 {
 	cell (*read)(void* data, void const* self, ErrorContext* error_out) = nullptr;
 	void* data                                                          = nullptr;
 	void (*release)(void* data)                                         = nullptr;
 	bool lazy                                                           = false;
+	bool (*in_scope)(void* data, void const* self)                      = nullptr;
 };
 
 // What the host supplies to bind a machine.
