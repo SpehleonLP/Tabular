@@ -8,8 +8,10 @@
 // any cell holding a comma, a double quote or a line break, doubling the quotes
 // inside (RFC 4180). So `(message food "eat")` is saved as
 // `"(message food ""eat"")"`, and a reader without quoting would keep both sets
-// of quotes. Spehleon/lib's CSV::File has no quoting and other engine code
-// reads it, so Tabular reads its own.
+// of quotes. Spehleon/lib's CSV::File is the plain reader: it keeps quotes as
+// written, which its callers rely on (the animation pipeline's bridge tables
+// mark a message step "LandComplete" with them), so quoted text is read here.
+// A host reading CSV beside these tables uses ReadCells (tabular/cell_rows.h).
 
 #include "tabular/cell_rows.h"
 
