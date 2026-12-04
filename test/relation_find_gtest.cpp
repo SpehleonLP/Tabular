@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "record_matchers.h"
 #include "tabular/relation.h"
 
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 namespace
 {
@@ -120,7 +122,7 @@ TEST(RelationFind, NegativeIntKeysLookUp)
 	static add_column const columns[] = {{"offset", column_type::Int, true}};
 	create_table const table{"offsets", columns};
 	auto s = BuildSchema(std::span<create_table const>(&table, 1));
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	for (int64_t v : {INT64_MIN, int64_t(-5), int64_t(5)})
 	{
@@ -143,7 +145,7 @@ TEST(RelationFind, KeyLookupIsRightAfterAnInsertInTheMiddle)
 	order_by const ordering{order, false};
 	create_table const table{"t", columns, &ordering};
 	auto s = BuildSchema(std::span<create_table const>(&table, 1));
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 
 	for (int64_t rank : {10, 30, 20})

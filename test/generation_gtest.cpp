@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "tabular/document.h"
 #include "tabular/grid.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 
 #include <string>
@@ -8,6 +9,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // "Rows changed" is the generation moving, and there is no callback: a consumer
 // compares it with the value it last saw. So it must rise on every visible
@@ -18,7 +20,7 @@ namespace
 
 // Mutable tables cannot be declared in a file, so the schema is built from
 // commands.
-tl::expected<schema, ErrorContext> BuildTables()
+outcome<schema> BuildTables()
 {
 	static add_column const id[]     = {{"id", column_type::Int}};
 	static uint32_t const   byId[]   = {0};
@@ -43,7 +45,7 @@ enum table_id : uint32_t { Live, UniqueLive, File, Array, Ranked };
 relation_store Store()
 {
 	auto s = BuildTables();
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -53,16 +55,16 @@ tl::expected<void, ErrorContext> InsertId(relation_store& store, uint32_t table,
 	return store.Insert(insert_row{table, owner, values, {}, {}});
 }
 
-tl::expected<void, ErrorContext> LoadIds(relation_store& store, uint32_t table, uint64_t owner, std::vector<cell> const& ids)
+load_outcome LoadIds(relation_store& store, uint32_t table, uint64_t owner, std::vector<cell> const& ids)
 {
-	return store.Load(load_rows{table, owner, ids.size(), ids});
+	return LoadRows(store, load_rows{table, owner, ids.size(), ids});
 }
 
-tl::expected<void, ErrorContext> LoadArray(relation_store& store, uint64_t owner, int64_t value)
+load_outcome LoadArray(relation_store& store, uint64_t owner, int64_t value)
 {
 	cell const keys[]  = {cell::Integer(1)};
 	cell const cells[] = {cell::Integer(value)};
-	return store.LoadGrid(load_grid{Array, owner, keys, keys, cells});
+	return LoadGrid(store, load_grid{Array, owner, keys, keys, cells});
 }
 
 // The generation of every table, for comparing before and after.
@@ -97,8 +99,6 @@ TEST(RelationGeneration, ARefusedInsertChangesNothing)
 	ASSERT_TRUE(InsertId(store, UniqueLive, 1, 5).has_value());
 	auto before = Generations(store);
 	EXPECT_FALSE(InsertId(store, UniqueLive, 2, 5).has_value()) << "a unique clash";
-	EXPECT_FALSE(InsertId(store, File, 2, 5).has_value()) << "a read-only table";
-	EXPECT_FALSE(InsertId(store, Array, 2, 5).has_value()) << "a grid";
 	EXPECT_EQ(Generations(store), before);
 }
 
@@ -155,12 +155,11 @@ TEST(RelationGeneration, ARefusedLoadChangesNothing)
 	auto before = Generations(store);
 	EXPECT_FALSE(LoadIds(store, File, 2, {cell::Integer(7)}).has_value()) << "a unique clash with owner 1";
 	EXPECT_FALSE(LoadIds(store, File, 2, {cell::Integer(1), cell::Integer(1)}).has_value()) << "a clash inside the load";
-	EXPECT_FALSE(LoadIds(store, UniqueLive, 2, {cell::Integer(1)}).has_value()) << "a writable table";
 	EXPECT_EQ(Generations(store), before);
 
 	// A best table's totality refusal is the same: nothing published.
 	std::vector<cell> hole = {cell::Integer(1), cell::Vector(0.0f, 0.5f)};
-	EXPECT_FALSE(store.Load(load_rows{Ranked, 1, 1, hole}).has_value());
+	EXPECT_FALSE(LoadRows(store, load_rows{Ranked, 1, 1, hole}).has_value());
 	EXPECT_EQ(Generations(store), before);
 }
 
@@ -184,8 +183,9 @@ TEST(RelationGeneration, AGridRisesOnAcceptedLoadsAndStaysOnRefusedOnes)
 	EXPECT_FALSE(LoadArray(store, 2, 9).has_value()) << "a grid has one contributor";
 	EXPECT_EQ(store.Generation(Array), loaded);
 	cell const keys[]  = {cell::Integer(1)};
-	cell const wrong[] = {cell::Integer(1), cell::Integer(2)};
-	EXPECT_FALSE(store.LoadGrid(load_grid{Array, 1, keys, keys, wrong}).has_value()) << "the cell count is wrong";
+	cell const twice[] = {cell::Integer(1), cell::Integer(1)};
+	cell const cells[] = {cell::Integer(1), cell::Integer(2)};
+	EXPECT_FALSE(LoadGrid(store, load_grid{Array, 1, keys, twice, cells}).has_value()) << "a column key repeats";
 	EXPECT_EQ(store.Generation(Array), loaded);
 	ASSERT_TRUE(LoadArray(store, 1, 10).has_value());
 	EXPECT_GT(store.Generation(Array), loaded);

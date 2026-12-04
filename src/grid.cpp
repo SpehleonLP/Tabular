@@ -1,10 +1,13 @@
 #include "tabular/grid.h"
 
 #include "command_text.h"
+#include "load_entries.h"
 #include "relation_internal.h"
 
 #include <algorithm>
 #include <cassert>
+#include <tuple>
+#include <vector>
 
 namespace tabular
 {
@@ -17,12 +20,12 @@ bool IsTextGrid(column_type cells)
 	return cells == column_type::String || cells == column_type::Command;
 }
 
-// Sorted (key, position) pairs; on a clash, the two positions.
+// Sorted (key, position) pairs, and every pair of equal keys as (later position,
+// earlier position).
 struct sorted_keys
 {
 	shared_array<std::pair<int64_t, uint32_t>> keys;
-	size_t                                     clash   = SIZE_MAX;
-	size_t                                     earlier = SIZE_MAX;
+	std::vector<std::pair<size_t, size_t>>     clashes;
 };
 
 sorted_keys SortKeys(std::span<cell const> in)
@@ -38,9 +41,8 @@ sorted_keys SortKeys(std::span<cell const> in)
 	{
 		if (out.keys[i].first == out.keys[i - 1].first)
 		{
-			out.clash   = std::max(out.keys[i].second, out.keys[i - 1].second);
-			out.earlier = std::min(out.keys[i].second, out.keys[i - 1].second);
-			break;
+			out.clashes.emplace_back(std::max(out.keys[i].second, out.keys[i - 1].second),
+				std::min(out.keys[i].second, out.keys[i - 1].second));
 		}
 	}
 	return out;
@@ -121,42 +123,38 @@ counted_string const& GridVersion::StringAt(uint32_t row, uint32_t column) const
 	return _data->strings[size_t(row) * _data->columns + column];
 }
 
-tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& command)
+bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 {
+	// The caller holds the schema and the grid's shape, so the call's shape is its
+	// own to get right.
 	auto defs = _storage->definition.tables();
-	if (command.table >= defs.size())
+	assert(command.table < defs.size() && defs[command.table].is_grid);
+	table_def const& def  = defs[command.table];
+	bool const       text = IsTextGrid(def.grid_cells);
+	size_t const     given = text ? command.strings.size() : command.values.size();
+	size_t const     rows    = command.row_keys.size();
+	size_t const     columns = command.column_keys.size();
+	// Divided, not multiplied: the product of two span sizes could wrap.
+	assert(rows == 0 || columns == 0 ? given == 0 : given % rows == 0 && given / rows == columns);
+	assert(text ? command.values.empty() : command.strings.empty());
+	assert(rows <= UINT32_MAX && columns <= UINT32_MAX);
+
+	// Everything wrong with the keys and cells is named before the grid is refused.
+	std::vector<load_entry>& errors = record.validation;
+	bool                     whole  = true;
+	std::string const        grid   = SectionSegment(def);
+	auto refuse = [&](std::initializer_list<std::string> path, std::string&& what)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "load into table ", command.table, ", but the schema has ", defs.size(), " tables"));
-	}
-	table_def const& def = defs[command.table];
-	if (!def.is_grid)
+		whole = false;
+		Refuse(errors, path, std::move(what));
+	};
+	for (auto const& [keys, axis, name] : {std::tuple{command.row_keys, &def.grid_rows, "rows"}, std::tuple{command.column_keys, &def.grid_columns, "columns"}})
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is not a grid; its rows come from Load or Insert"));
-	}
-	bool const   text  = IsTextGrid(def.grid_cells);
-	size_t const given = text ? command.strings.size() : command.values.size();
-	// Divided, not multiplied, as Load checks its spans: the product of two
-	// span sizes could wrap.
-	size_t const rows    = command.row_keys.size();
-	size_t const columns = command.column_keys.size();
-	bool const   fits    = rows == 0 || columns == 0 ? given == 0 : given % rows == 0 && given / rows == columns;
-	if (!fits || (text ? !command.values.empty() : !command.strings.empty()))
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' of ", rows, " rows and ", columns,
-			" columns was given ", given, " cells"));
-	}
-	if (rows > UINT32_MAX || columns > UINT32_MAX)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' is too large"));
-	}
-	for (auto const& [keys, axis] : {std::pair{command.row_keys, &def.grid_rows}, std::pair{command.column_keys, &def.grid_columns}})
-	{
-		for (cell k : keys)
+		for (size_t i = 0; i < keys.size(); ++i)
 		{
-			auto fits = Check32(*axis, def, k.i);
-			if (!fits)
+			if (auto bad = Check32(*axis, def, keys[i].i))
 			{
-				return tl::make_unexpected(std::move(fits.error()));
+				refuse({grid, name, IndexSegment(i)}, std::move(*bad));
 			}
 		}
 	}
@@ -164,48 +162,37 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 	// whichever surface wrote them.
 	if (def.grid_cells == column_type::Command)
 	{
-		for (string_in const& s : command.strings)
+		for (size_t i = 0; i < command.strings.size(); ++i)
 		{
-			auto shaped = detail::CheckCommandList(s.text);
+			auto shaped = detail::CheckCommandList(command.strings[i].text);
 			if (!shaped)
 			{
-				return tl::make_unexpected(std::move(shaped.error()).with("grid '", def.name, "'"));
+				refuse({grid, "cells", IndexSegment(i)}, cc(std::string("grid '"), def.name, "': ", shaped.error().format()));
 			}
 		}
 	}
 	if (def.grid_cells == column_type::Hash || def.grid_cells == column_type::Flags)
 	{
 		column_def const cells{"cells", def.grid_cells};
-		for (cell v : command.values)
+		for (size_t i = 0; i < command.values.size(); ++i)
 		{
-			auto fits = Check32(cells, def, v.i);
-			if (!fits)
+			if (auto bad = Check32(cells, def, command.values[i].i))
 			{
-				return tl::make_unexpected(std::move(fits.error()));
+				refuse({grid, "cells", IndexSegment(i)}, std::move(*bad));
 			}
 		}
 	}
 	sorted_keys rowKeys = SortKeys(command.row_keys);
-	if (rowKeys.clash != SIZE_MAX)
+	for (auto const& [clash, earlier] : rowKeys.clashes)
 	{
-		if (command.refusal)
-		{
-			command.refusal->row         = rowKeys.clash;
-			command.refusal->earlier_row = rowKeys.earlier;
-		}
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' has ", def.grid_rows.name, " ",
-			command.row_keys[rowKeys.clash].i, " twice"));
+		refuse({grid, "rows", IndexSegment(clash)}, cc(std::string("grid '"), def.name, "' has ", def.grid_rows.name, " ",
+			command.row_keys[clash].i, " twice; ", kSameKeyAs, earlier));
 	}
 	sorted_keys columnKeys = SortKeys(command.column_keys);
-	if (columnKeys.clash != SIZE_MAX)
+	for (auto const& [clash, earlier] : columnKeys.clashes)
 	{
-		if (command.refusal)
-		{
-			command.refusal->column         = columnKeys.clash;
-			command.refusal->earlier_column = columnKeys.earlier;
-		}
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "grid '", def.name, "' has ", def.grid_columns.name, " ",
-			command.column_keys[columnKeys.clash].i, " twice"));
+		refuse({grid, "columns", IndexSegment(clash)}, cc(std::string("grid '"), def.name, "' has ", def.grid_columns.name, " ",
+			command.column_keys[clash].i, " twice; ", kSameKeyAs, earlier));
 	}
 
 	// A grid has one contributor: replacing another owner's would leave its
@@ -213,8 +200,12 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 	GridVersion::Data const& held = *_storage->grids[command.table]->_data;
 	if (held.owner != command.owner && (held.rows != 0 || held.columns != 0))
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "grid '", def.name, "' is owned by owner ", held.owner,
-			", and owner ", command.owner, " cannot replace it; a grid has one contributor"));
+		refuse({grid}, cc(std::string("grid '"), def.name, "' is owned by owner ", held.owner, ", and owner ", command.owner,
+			" cannot replace it; a grid has one contributor"));
+	}
+	if (!whole)
+	{
+		return false;
 	}
 
 	GridVersion::Data next{def};
@@ -238,7 +229,7 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 		next.values = immutable_array<cell>::FromArray(command.values.data(), command.values.size());
 	}
 	_storage->grids[command.table] = Storage::NewGrid(std::move(next));
-	return {};
+	return true;
 }
 
 counted_ptr<GridVersion const> relation_store::Grid(uint32_t table) const

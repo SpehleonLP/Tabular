@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -615,21 +616,20 @@ tl::expected<void, ErrorContext> MeasureBuild(results& r, budget_sizes const& si
 
 // Built here, not read: both tables take rows at run time, and every table a
 // file declares is read-only.
-tl::expected<relation_store, ErrorContext> SpawnPointsStore()
+relation_store SpawnPointsStore()
 {
 	static add_column const columns[] = {{"section", column_type::Int, true}, {"x", column_type::Double}};
 	static uint32_t const   bySection[] = {0};
 	static order_by const   order{bySection, false};
 	create_table const      tables[] = {{"spawn_points", columns, &order}};
-	auto s = BuildSchema(tables);
-	if (!s)
-	{
-		return tl::make_unexpected(std::move(s.error()));
-	}
+	// The tables are written out above, so a refusal is this file's own bug.
+	load_record record;
+	auto        s = BuildSchema(tables, record);
+	assert(s);
 	return relation_store(std::move(*s));
 }
 
-tl::expected<relation_store, ErrorContext> DisplayOwnersStore()
+relation_store DisplayOwnersStore()
 {
 	static add_input const  inputs[]  = {{"live", column_type::Flags}};
 	static add_column const columns[] = {
@@ -639,11 +639,10 @@ tl::expected<relation_store, ErrorContext> DisplayOwnersStore()
 	static uint32_t const   byDisplay[] = {0};
 	static order_by const   order{byDisplay, false};
 	create_table const      tables[] = {{"owner", columns, &order, false, inputs, pick_policy::Best}};
-	auto s = BuildSchema(tables);
-	if (!s)
-	{
-		return tl::make_unexpected(std::move(s.error()));
-	}
+	// The tables are written out above, so a refusal is this file's own bug.
+	load_record record;
+	auto        s = BuildSchema(tables, record);
+	assert(s);
 	return relation_store(std::move(*s));
 }
 
@@ -652,15 +651,11 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 	// A plain mutable table, the first version's spawn_points: 100 owners'
 	// rows over 500 sections.
 	auto spawn = SpawnPointsStore();
-	if (!spawn)
-	{
-		return tl::make_unexpected(std::move(spawn.error()));
-	}
 	size_t const sections = 500;
 	auto insertSpawn = [&](uint64_t owner, size_t k) -> tl::expected<void, ErrorContext>
 	{
 		cell const values[] = {cell::Integer(int64_t(k % sections)), cell::Real(double(k))};
-		return spawn->Insert(insert_row{0, owner, values});
+		return spawn.Insert(insert_row{0, owner, values});
 	};
 	for (size_t k = 0; k < sizes.mutableRows; ++k)
 	{
@@ -684,7 +679,7 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 		steady::time_point const retracting = steady::now();
 		for (size_t o = 0; o < inserts / perOwner; ++o)
 		{
-			spawn->Retract(retract_owner{5000 + o});
+			spawn.Retract(retract_owner{5000 + o});
 		}
 		retractNs = std::min(retractNs, Elapsed(retracting));
 	}
@@ -700,7 +695,7 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 		for (size_t q = 0; q < queries; ++q)
 		{
 			cell const key[] = {cell::Integer(int64_t(q % sections))};
-			row_range const range = spawn->FindOrdered(0, key);
+			row_range const range = spawn.FindOrdered(0, key);
 			found += range.last - range.first;
 		}
 	});
@@ -714,14 +709,10 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 	// A mutable best table, the display owners: per display an engine default
 	// row and three owners' ranked rows.
 	auto display = DisplayOwnersStore();
-	if (!display)
-	{
-		return tl::make_unexpected(std::move(display.error()));
-	}
 	auto addOwner = [&](uint64_t owner, size_t d, int64_t needs) -> tl::expected<void, ErrorContext>
 	{
 		cell const values[] = {cell::Integer(Hash(Member(d))), cell::Integer(needs), cell::Integer(int64_t(owner))};
-		return display->Insert(insert_row{0, owner, values});
+		return display.Insert(insert_row{0, owner, values});
 	};
 	for (size_t d = 0; d < sizes.displays; ++d)
 	{
@@ -741,7 +732,7 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 		}
 		bestInsertNs = std::min(bestInsertNs, Elapsed(inserting));
 		steady::time_point const retracting = steady::now();
-		display->Retract(retract_owner{10});
+		display.Retract(retract_owner{10});
 		bestRetractNs = std::min(bestRetractNs, Elapsed(retracting));
 	}
 	size_t const rows = sizes.displays * 4;
@@ -759,7 +750,7 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 		{
 			cell const keys[]   = {cell::Integer(Hash(Member(q % sizes.displays)))};
 			cell const inputs[] = {cell::Integer(int64_t(q % 16))};
-			auto best = PickBest(*display, 0, pick_query{keys, inputs});
+			auto best = PickBest(display, 0, pick_query{keys, inputs});
 			if (!best && !pickError)
 			{
 				pickError = std::move(best.error());

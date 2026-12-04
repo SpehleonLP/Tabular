@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "tabular/document.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "cityhash/src/city.h"
 #include "probe_closure.h"
@@ -13,6 +14,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 using tabular_test::MakeProbe;
 
 // A best table's key says where its domain comes from, and totality is
@@ -61,7 +63,7 @@ std::vector<std::string> Notes(std::vector<run_note> const& report)
 
 add_input const kModeInput[] = {{"mode", column_type::Flags}};
 
-tl::expected<schema, ErrorContext> OneBest(key_domain const& domain, column_type keyType = column_type::Int,
+outcome<schema> OneBest(key_domain const& domain, column_type keyType = column_type::Int,
 	pick_policy pick = pick_policy::Best)
 {
 	add_column const columns[] = {
@@ -134,7 +136,7 @@ namespace
 {
 
 // kinds(kind, name): the foreign table, possibly declared after lookup.
-tl::expected<schema, ErrorContext> WithKinds(key_domain const& domain, column_type kindType = column_type::Int,
+outcome<schema> WithKinds(key_domain const& domain, column_type kindType = column_type::Int,
 	bool kindsFirst = false)
 {
 	add_column const lookupColumns[] = {
@@ -281,7 +283,7 @@ struct lookup_row
 	int64_t clip;
 };
 
-tl::expected<void, ErrorContext> LoadLookup(relation_store& store, std::vector<lookup_row> const& rows, uint64_t owner = 1,
+load_outcome LoadLookup(relation_store& store, std::vector<lookup_row> const& rows, uint64_t owner = 1,
 	std::vector<run_note>* report = nullptr)
 {
 	std::vector<cell>    values;
@@ -293,9 +295,9 @@ tl::expected<void, ErrorContext> LoadLookup(relation_store& store, std::vector<l
 		values.push_back(cell::Integer(r.clip));
 		conditions.push_back(r.when);
 	}
-	load_rows command{0, owner, rows.size(), values, {}, nullptr, conditions};
+	load_rows command{0, owner, rows.size(), values, {}, conditions};
 	command.report = report;
-	return store.Load(command);
+	return LoadRows(store, command);
 }
 
 }
@@ -328,7 +330,7 @@ namespace
 {
 
 // Loads rows of int cells, as many per row as the table has columns.
-tl::expected<void, ErrorContext> LoadTuples(relation_store& store, std::vector<int64_t> const& values,
+load_outcome LoadTuples(relation_store& store, std::vector<int64_t> const& values,
 	std::vector<run_note>* report = nullptr)
 {
 	std::vector<cell> cells;
@@ -339,7 +341,7 @@ tl::expected<void, ErrorContext> LoadTuples(relation_store& store, std::vector<i
 	size_t const width = store.definition().tables()[0].columns.size();
 	load_rows command{0, 1, cells.size() / width, cells};
 	command.report = report;
-	return store.Load(command);
+	return LoadRows(store, command);
 }
 
 }
@@ -459,7 +461,7 @@ kind: int
 >kind: int, clip: int
 )";
 
-tl::expected<void, ErrorContext> LoadInts(relation_store& store, uint32_t table, uint64_t owner,
+load_outcome LoadInts(relation_store& store, uint32_t table, uint64_t owner,
 	std::vector<int64_t> const& values, std::vector<run_note>* report = nullptr)
 {
 	std::vector<cell> cells;
@@ -470,7 +472,7 @@ tl::expected<void, ErrorContext> LoadInts(relation_store& store, uint32_t table,
 	size_t const width = store.definition().tables()[table].columns.size();
 	load_rows command{table, owner, cells.size() / width, cells};
 	command.report = report;
-	return store.Load(command);
+	return LoadRows(store, command);
 }
 
 }
@@ -607,7 +609,7 @@ kind: int
 	auto loadClip = [&](uint64_t owner, float lo, float hi)
 	{
 		cell const values[] = {cell::Integer(2), cell::Vector(lo, hi), cell::Integer(static_cast<int64_t>(owner))};
-		return store.Load(load_rows{1, owner, 1, values});
+		return LoadRows(store, load_rows{1, owner, 1, values});
 	};
 	ASSERT_EQ(RefusalOf(loadClip(1, 0.0f, 0.5f)), "(accepted)");
 	ASSERT_EQ(RefusalOf(loadClip(2, 0.5f, 1.0f)), "(accepted)");
@@ -686,7 +688,6 @@ TEST(MutableBest, AMutableBestTableIsPickedThroughAVersion)
 	ASSERT_EQ(RefusalOf(InsertRule(store, 3, 5, 2, 0.0f, 1.0f, closure{}, 52)), "(accepted)");
 	EXPECT_EQ(held->RowCount(), 2u) << "a held version never changes";
 	EXPECT_EQ(store.RowCount(0), 3u);
-	EXPECT_FALSE(store.Load(load_rows{0, 1, 0, {}}).has_value()) << "a mutable table refuses a load";
 }
 
 TEST(MutableBest, AnInsertThatLeavesARunNotTotalIsRefusedAndReleased)

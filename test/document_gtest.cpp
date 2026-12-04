@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "record_matchers.h"
 #include "tabular/cell_rows.h"
 #include "tabular/document.h"
 #include "tabular/grid.h"
@@ -13,6 +14,7 @@
 #include <string_view>
 
 using namespace tabular;
+using namespace tabular_test;
 
 static bool Mentions(std::string const& message, std::string_view text)
 {
@@ -1204,7 +1206,7 @@ std::string DescribeFile(std::string_view text)
 std::string DescribeBuilt(std::span<create_table const> tables)
 {
 	auto built = BuildSchema(tables);
-	return built ? Describe(*built) : "refused: " + built.error().format();
+	return built ? Describe(*built) : "refused: " + built.text();
 }
 
 std::string RefusalOf(std::string_view text)

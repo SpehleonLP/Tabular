@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "tabular/document.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "probe_closure.h"
@@ -14,6 +15,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 using tabular_test::MakeProbe;
 
 static bool Mentions(std::string const& message, std::string_view text)
@@ -47,7 +49,7 @@ relation_store StoreFrom(std::string_view name, std::span<add_input const> input
 	order_by const     by{order};
 	create_table const table{name, columns, &by, true, inputs, pick_policy::Best};
 	auto s = BuildSchema(std::span<create_table const>(&table, 1));
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(s ? std::move(*s) : schema{});
 }
 
@@ -60,8 +62,8 @@ constexpr std::string_view kRanked = R"(
 )";
 
 // Rows of (label, req, clip).
-tl::expected<void, ErrorContext> LoadRanked(relation_store& store, std::vector<std::array<int64_t, 3>> const& rows,
-	uint64_t owner = 1, load_refusal* refusal = nullptr)
+load_outcome LoadRanked(relation_store& store, std::vector<std::array<int64_t, 3>> const& rows,
+	uint64_t owner = 1)
 {
 	std::vector<cell> values;
 	for (auto const& r : rows)
@@ -71,7 +73,7 @@ tl::expected<void, ErrorContext> LoadRanked(relation_store& store, std::vector<s
 			values.push_back(cell::Integer(v));
 		}
 	}
-	return store.Load(load_rows{0, owner, rows.size(), values, {}, refusal});
+	return LoadRows(store, load_rows{0, owner, rows.size(), values});
 }
 
 // The picked row's clip, -1 for none.
@@ -106,7 +108,7 @@ struct guarded_row
 	int64_t clip;
 };
 
-tl::expected<void, ErrorContext> LoadGuarded(relation_store& store, std::vector<guarded_row> const& rows)
+load_outcome LoadGuarded(relation_store& store, std::vector<guarded_row> const& rows)
 {
 	std::vector<cell>    values;
 	std::vector<closure> conditions;
@@ -117,22 +119,7 @@ tl::expected<void, ErrorContext> LoadGuarded(relation_store& store, std::vector<
 		values.push_back(cell::Integer(r.clip));
 		conditions.push_back(r.when);
 	}
-	return store.Load(load_rows{0, 1, rows.size(), values, {}, nullptr, conditions});
-}
-
-tl::expected<void, ErrorContext> LoadGuardedWith(relation_store& store, std::vector<guarded_row> const& rows,
-	load_refusal* refusal)
-{
-	std::vector<cell>    values;
-	std::vector<closure> conditions;
-	for (guarded_row const& r : rows)
-	{
-		values.push_back(cell::Integer(r.label));
-		values.push_back(cell::Vector(r.lo, r.hi));
-		values.push_back(cell::Integer(r.clip));
-		conditions.push_back(r.when);
-	}
-	return store.Load(load_rows{0, 1, rows.size(), values, {}, refusal, conditions});
+	return LoadRows(store, load_rows{0, 1, rows.size(), values, {}, conditions});
 }
 
 tl::expected<std::optional<size_t>, ErrorContext> PickGuarded(relation_store const& store, int64_t label, double t,
@@ -249,11 +236,10 @@ TEST(PickBest, AFullMatchBeatsALargerPartialOne)
 TEST(PickBest, AKeyRunWithoutADefaultIsRefusedAtLoad)
 {
 	relation_store store = StoreFrom(kRanked);
-	load_refusal refusal;
-	auto loaded = LoadRanked(store, {{1, 0, 10}, {7, 1, 71}, {7, 2, 72}}, 1, &refusal);
+	auto loaded = LoadRanked(store, {{1, 0, 10}, {7, 1, 71}, {7, 2, 72}}, 1);
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "no row with no flags")) << loaded.error().format();
-	EXPECT_EQ(refusal.row, 1u) << "the run's first loaded row";
+	EXPECT_TRUE(HasError(loaded.record, "validation", "no row with no flags")) << loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(1))) << "the run's first loaded row";
 	EXPECT_EQ(store.RowCount(0), 0u) << "a refused load changes nothing";
 }
 
@@ -346,7 +332,7 @@ relation_store PhaseStore()
 		values.push_back(cell::Integer(r.bits));
 		values.push_back(cell::Vector(r.lo, r.hi));
 	}
-	EXPECT_TRUE(store.Load(load_rows{0, 1, rows.size(), values}).has_value());
+	EXPECT_TRUE(LoadRows(store, load_rows{0, 1, rows.size(), values}).has_value());
 	return store;
 }
 
@@ -379,7 +365,7 @@ TEST(PickOr, OverlappingBandsOrTogether)
 		cell::Integer(1), cell::Integer(1), cell::Vector(0.0f, 1.0f),
 		cell::Integer(1), cell::Integer(4), cell::Vector(0.25f, 0.75f),
 	};
-	ASSERT_TRUE(store.Load(load_rows{0, 1, 2, values}).has_value());
+	ASSERT_TRUE(LoadRows(store, load_rows{0, 1, 2, values}).has_value());
 	EXPECT_EQ(PhaseBits(store, 1, 0.5), 5u);
 }
 
@@ -394,11 +380,10 @@ TEST(PickOr, ABandIsWellFormedWhateverTheInputsRange)
 	for (bad const& b : {bad{0.5f, 0.2f}, bad{0.5f, 0.5f}, bad{nan, 1.0f}, bad{0.0f, nan}, bad{0.0f, inf}, bad{-inf, 1.0f}})
 	{
 		cell const values[] = {cell::Integer(1), cell::Integer(1), cell::Vector(b.lo, b.hi)};
-		load_refusal refusal;
-		auto loaded = store.Load(load_rows{0, 1, 1, values, {}, &refusal});
+		auto loaded = LoadRows(store, load_rows{0, 1, 1, values});
 		ASSERT_FALSE(loaded.has_value()) << b.lo << ".." << b.hi;
-		EXPECT_TRUE(Mentions(loaded.error().format(), "window")) << loaded.error().format();
-		EXPECT_EQ(refusal.row, 0u);
+		EXPECT_TRUE(HasError(loaded.record, "validation", "window")) << loaded.text();
+		EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(0)));
 		EXPECT_EQ(store.RowCount(0), 0u);
 	}
 }
@@ -460,7 +445,7 @@ TEST(PickAll, OrderAcrossOwnersSurvivesAnIdenticalReload)
 	auto load = [&](uint64_t owner, int64_t clip)
 	{
 		cell const values[] = {cell::Integer(1), cell::Integer(clip)};
-		return store.Load(load_rows{0, owner, 1, values, {}, nullptr});
+		return LoadRows(store, load_rows{0, owner, 1, values});
 	};
 	auto clips = [&]()
 	{
@@ -513,8 +498,7 @@ constexpr std::string_view kTwoKeys = R"(
 >a: int, >b: int, req: flags, clip: int
 )";
 
-tl::expected<void, ErrorContext> LoadTwoKeys(relation_store& store, std::vector<std::array<int64_t, 4>> const& rows,
-	load_refusal* refusal = nullptr)
+load_outcome LoadTwoKeys(relation_store& store, std::vector<std::array<int64_t, 4>> const& rows)
 {
 	std::vector<cell> values;
 	for (auto const& r : rows)
@@ -524,7 +508,7 @@ tl::expected<void, ErrorContext> LoadTwoKeys(relation_store& store, std::vector<
 			values.push_back(cell::Integer(v));
 		}
 	}
-	return store.Load(load_rows{0, 1, rows.size(), values, {}, refusal});
+	return LoadRows(store, load_rows{0, 1, rows.size(), values});
 }
 
 int64_t TwoKeyClip(relation_store const& store, int64_t a, int64_t b, int64_t mode)
@@ -555,11 +539,10 @@ TEST(PickBest, AKeyRunIsEveryKeyColumnAndNoMore)
 	EXPECT_EQ(TwoKeyClip(store, 1, 3, 2), -1);
 
 	// (1, 2) without a default, though (1, 1) beside it has one.
-	load_refusal refusal;
-	auto loaded = LoadTwoKeys(store, {{1, 1, 0, 110}, {1, 2, 1, 121}, {1, 2, 2, 122}}, &refusal);
+	auto loaded = LoadTwoKeys(store, {{1, 1, 0, 110}, {1, 2, 1, 121}, {1, 2, 2, 122}});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "key (1, 2)")) << loaded.error().format();
-	EXPECT_EQ(refusal.row, 1u) << "the run's first loaded row";
+	EXPECT_TRUE(HasError(loaded.record, "validation", "key (1, 2)")) << loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(1))) << "the run's first loaded row";
 }
 
 TEST(PickSchema, TwoKeysLeadTheOrderInColumnOrder)
@@ -588,19 +571,18 @@ TEST(PickBest, ARangedInputIsClampedAndNanIsRefused)
 TEST(PickBest, ABandOutsideItsInputsRangeIsRefused)
 {
 	relation_store store = StoreFrom(kGuarded);
-	load_refusal refusal;
 	std::vector<cell> values = {cell::Integer(1), cell::Vector(0.0f, 1.0f), cell::Integer(10),
 	                            cell::Integer(1), cell::Vector(0.5f, 1.5f), cell::Integer(11)};
 	std::vector<closure> conditions = {closure{}, closure{}};
-	auto loaded = store.Load(load_rows{0, 1, 2, values, {}, &refusal, conditions});
+	auto loaded = LoadRows(store, load_rows{0, 1, 2, values, {}, conditions});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "0.5..1.5")) << loaded.error().format();
-	EXPECT_TRUE(Mentions(loaded.error().format(), "range 0..1")) << loaded.error().format();
-	EXPECT_EQ(refusal.row, 1u);
+	EXPECT_TRUE(HasError(loaded.record, "validation", "0.5..1.5")) << loaded.text();
+	EXPECT_TRUE(HasError(loaded.record, "validation", "range 0..1")) << loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(1)));
 
 	std::vector<cell> backwards = {cell::Integer(1), cell::Vector(0.5f, 0.25f), cell::Integer(10)};
 	std::vector<closure> one = {closure{}};
-	EXPECT_FALSE(store.Load(load_rows{0, 1, 1, backwards, {}, nullptr, one}).has_value());
+	EXPECT_FALSE(LoadRows(store, load_rows{0, 1, 1, backwards, {}, one}).has_value());
 }
 
 namespace
@@ -625,8 +607,7 @@ struct band_row
 	int64_t  clip;
 };
 
-tl::expected<void, ErrorContext> LoadBand(relation_store& store, std::vector<band_row> const& rows,
-	load_refusal* refusal = nullptr, uint64_t owner = 1)
+load_outcome LoadBand(relation_store& store, std::vector<band_row> const& rows, uint64_t owner = 1)
 {
 	std::vector<cell>     values;
 	std::vector<closure>  conditions;
@@ -638,7 +619,7 @@ tl::expected<void, ErrorContext> LoadBand(relation_store& store, std::vector<ban
 		values.push_back(cell::Integer(r.clip));
 		conditions.push_back(r.when);
 	}
-	return store.Load(load_rows{0, owner, rows.size(), values, {}, refusal, conditions});
+	return LoadRows(store, load_rows{0, owner, rows.size(), values, {}, conditions});
 }
 
 int64_t BandClip(relation_store const& store, int64_t label, int64_t mode, double t)
@@ -675,26 +656,24 @@ TEST(PickBest, TheReactionTableLoads)
 TEST(PickBest, AGapInTheQuiescentRowsIsRefusedNamingAValue)
 {
 	relation_store store = StoreFrom(kGuarded);
-	load_refusal refusal;
 	std::vector<cell> values = {cell::Integer(1), cell::Vector(0.0f, 0.2f), cell::Integer(10),
 	                            cell::Integer(1), cell::Vector(0.2f, 1.0f), cell::Integer(11)};
 	std::vector<closure> conditions = {closure{}, Never()};
-	auto loaded = store.Load(load_rows{0, 1, 2, values, {}, &refusal, conditions});
+	auto loaded = LoadRows(store, load_rows{0, 1, 2, values, {}, conditions});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.error().format();
+	std::string const error = loaded.text();
 	EXPECT_TRUE(Mentions(error, "key (1): window 0.2 has no row with no script condition")) << error;
-	EXPECT_EQ(refusal.row, 0u) << "the run's first loaded row";
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(0))) << "the run's first loaded row";
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
 TEST(PickBest, ADefaultWithAScriptConditionIsNotADefault)
 {
 	relation_store store = StoreFrom(kRankedBand);
-	load_refusal refusal;
-	auto loaded = LoadBand(store, {{1, 0, 0.0f, 1.0f, Never(), 10}, {1, 1, 0.0f, 1.0f, closure{}, 11}}, &refusal);
+	auto loaded = LoadBand(store, {{1, 0, 0.0f, 1.0f, Never(), 10}, {1, 1, 0.0f, 1.0f, closure{}, 11}});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "no row with no flags and no script condition"))
-		<< loaded.error().format();
+	EXPECT_TRUE(HasError(loaded.record, "validation", "no row with no flags and no script condition"))
+		<< loaded.text();
 }
 
 TEST(PickBest, AnUnrankedTableOfScriptedRowsIsRefused)
@@ -708,12 +687,12 @@ TEST(PickBest, AnUnrankedTableOfScriptedRowsIsRefused)
 	relation_store store(std::move(*s));
 	cell const values[] = {cell::Integer(1), cell::Integer(10)};
 	closure const scripted[] = {Never()};
-	auto loaded = store.Load(load_rows{0, 1, 1, values, {}, nullptr, scripted});
+	auto loaded = LoadRows(store, load_rows{0, 1, 1, values, {}, scripted});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "key (1) has no row with no script condition"))
-		<< loaded.error().format();
+	EXPECT_TRUE(HasError(loaded.record, "validation", "key (1) has no row with no script condition"))
+		<< loaded.text();
 	closure const plain[] = {closure{}};
-	EXPECT_TRUE(store.Load(load_rows{0, 1, 1, values, {}, nullptr, plain}).has_value());
+	EXPECT_TRUE(LoadRows(store, load_rows{0, 1, 1, values, {}, plain}).has_value());
 }
 
 // A reload replaces everything its owner had, so it can take a run's only
@@ -721,15 +700,14 @@ TEST(PickBest, AnUnrankedTableOfScriptedRowsIsRefused)
 TEST(PickBest, AReloadThatStrandsARunIsRefused)
 {
 	relation_store store = StoreFrom(kRankedBand);
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, nullptr, 1)), "(accepted)");
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, nullptr, 2)), "(accepted)");
-	load_refusal refusal;
-	std::string const refused = RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, &refusal, 1));
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, 2)), "(accepted)");
+	std::string const refused = RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 1));
 	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
 	EXPECT_TRUE(Mentions(refused, "no row with no flags")) << refused;
 	EXPECT_EQ(store.RowCount(0), 2u) << "the old version stays";
 	EXPECT_EQ(BandClip(store, 1, 0, 0.5), 10);
-	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 12}}, nullptr, 1)), "(accepted)")
+	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 12}}, 1)), "(accepted)")
 		<< "a reload that keeps the run's default is fine";
 	EXPECT_EQ(BandClip(store, 1, 0, 0.5), 12);
 }
@@ -739,33 +717,34 @@ TEST(PickBest, AReloadThatStrandsARunIsRefused)
 TEST(PickBest, ALoadChecksARunItNeitherAddsToNorLeaves)
 {
 	relation_store store = StoreFrom(kRankedBand);
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, nullptr, 1)), "(accepted)");
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, nullptr, 3)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, 3)), "(accepted)");
 	store.Retract(retract_owner{1});   // a bare retract is never refused, and strands run 1
 	EXPECT_EQ(BandClip(store, 1, 0, 0.5), -1) << "run 1 has no default now, and picks nothing";
 	size_t const rows = store.RowCount(0);
-	load_refusal refusal;
-	std::string const refused = RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, &refusal, 2));
+	auto refusedLoad = LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 2);
+	std::string const refused = RefusalOf(refusedLoad);
 	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
 	EXPECT_TRUE(Mentions(refused, "no row with no flags and no script condition")) << refused;
 	EXPECT_TRUE(Mentions(refused, "owner 3's row with key (1), flags 1, window 0..1")) << refused;
-	EXPECT_EQ(refusal.row, SIZE_MAX) << "no loaded row is in run 1, so no CSV line is named";
+	ASSERT_EQ(refusedLoad.record.validation.size(), 1u);
+	EXPECT_EQ(refusedLoad.record.validation[0].path.size(), 1u) << "no loaded row is in run 1, so no CSV line is named";
 	EXPECT_EQ(store.RowCount(0), rows);
 	store.Retract(retract_owner{3});   // and a bare retract of the stranded rows is still never refused
-	EXPECT_EQ(RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, nullptr, 2)), "(accepted)");
+	EXPECT_EQ(RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 2)), "(accepted)");
 }
 
 // The two-step path (retract, then load) must agree with the one-step reload.
 TEST(PickBest, RetractThenLoadAgreesWithAReload)
 {
 	relation_store store = StoreFrom(kRankedBand);
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, nullptr, 1)), "(accepted)");
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, nullptr, 2)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, 2)), "(accepted)");
 	store.Retract(retract_owner{1});
-	std::string const refused = RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, nullptr, 1));
+	std::string const refused = RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 1));
 	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
 	EXPECT_TRUE(Mentions(refused, "no row with no flags")) << refused;
-	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 12}}, nullptr, 1)), "(accepted)");
+	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 12}}, 1)), "(accepted)");
 }
 
 // Two owners' rows with equal flags may not overlap in one run: they would be
@@ -773,22 +752,22 @@ TEST(PickBest, RetractThenLoadAgreesWithAReload)
 TEST(PickBest, EqualFlagsOverlapBetweenOwnersIsRefused)
 {
 	relation_store store = StoreFrom(kRankedBand);
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, nullptr, 1)), "(accepted)");
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 0.5f, closure{}, 11}}, nullptr, 2)), "(accepted)");
-	load_refusal refusal;
-	std::string const refused = RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 12}}, &refusal, 3));
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 0.5f, closure{}, 11}}, 2)), "(accepted)");
+	auto refusedLoad = LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 12}}, 3);
+	std::string const refused = RefusalOf(refusedLoad);
 	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
 	EXPECT_TRUE(Mentions(refused, "owner 2's row with key (1), flags 1, window 0..0.5")) << refused;
 	EXPECT_TRUE(Mentions(refused, "owner 3's loaded row 0")) << refused;
 	EXPECT_TRUE(Mentions(refused, "overlap")) << refused;
-	EXPECT_EQ(refusal.row, 0u) << "the loaded row, so a CSV front end names its line";
+	EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0))) << "the loaded row, so a CSV front end names its line";
 	EXPECT_EQ(store.RowCount(0), 2u);
 
-	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.5f, 1.0f, closure{}, 12}}, nullptr, 3)), "(accepted)")
+	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.5f, 1.0f, closure{}, 12}}, 3)), "(accepted)")
 		<< "bands that only touch do not overlap";
 	EXPECT_EQ(BandClip(store, 1, 1, 0.25), 11);
 	EXPECT_EQ(BandClip(store, 1, 1, 0.75), 12);
-	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 0.5f, closure{}, 11}}, nullptr, 2)), "(accepted)")
+	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 0.5f, closure{}, 11}}, 2)), "(accepted)")
 		<< "an identical reload is idempotent";
 	EXPECT_EQ(BandClip(store, 1, 1, 0.25), 11);
 	EXPECT_EQ(BandClip(store, 1, 1, 0.75), 12);
@@ -800,7 +779,7 @@ TEST(PickBest, EqualFlagsOverlapWithinOneOwnerIsPriority)
 	relation_store store = StoreFrom(kRankedBand);
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10},
 	                                     {1, 1, 0.0f, 0.6f, closure{}, 11},
-	                                     {1, 1, 0.4f, 1.0f, closure{}, 12}}, nullptr, 1)), "(accepted)");
+	                                     {1, 1, 0.4f, 1.0f, closure{}, 12}}, 1)), "(accepted)");
 	EXPECT_EQ(BandClip(store, 1, 1, 0.5), 11);
 	EXPECT_EQ(BandClip(store, 1, 1, 0.7), 12);
 }
@@ -808,9 +787,9 @@ TEST(PickBest, EqualFlagsOverlapWithinOneOwnerIsPriority)
 TEST(PickBest, DifferentFlagsOverlapBetweenOwnersIsLegal)
 {
 	relation_store store = StoreFrom(kRankedBand);
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, nullptr, 1)), "(accepted)");
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, nullptr, 2)), "(accepted)");
-	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 2, 0.0f, 1.0f, closure{}, 12}}, nullptr, 3)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, 2)), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 2, 0.0f, 1.0f, closure{}, 12}}, 3)), "(accepted)");
 	EXPECT_EQ(BandClip(store, 1, 1, 0.5), 11);
 	EXPECT_EQ(BandClip(store, 1, 2, 0.5), 12);
 }
@@ -822,7 +801,7 @@ TEST(PickBest, AnUnrankedTableRefusesOverlapBetweenOwners)
 	{
 		cell const values[] = {cell::Integer(1), cell::Vector(lo, hi), cell::Integer(static_cast<int64_t>(owner))};
 		closure const plain[] = {closure{}};
-		return store.Load(load_rows{0, owner, 1, values, {}, nullptr, plain});
+		return LoadRows(store, load_rows{0, owner, 1, values, {}, plain});
 	};
 	ASSERT_EQ(RefusalOf(load(0.0f, 1.0f, 1)), "(accepted)");
 	std::string const refused = RefusalOf(load(0.0f, 0.5f, 2));
@@ -838,14 +817,14 @@ TEST(PickBest, ScriptedRowsOfDifferentOwnersWithEqualFlagsAreRefused)
 {
 	relation_store store = StoreFrom(kRankedBand);
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10},
-	                                     {1, 1, 0.0f, 0.5f, Never(), 11}}, nullptr, 1)), "(accepted)");
-	load_refusal refusal;
-	std::string const refused = RefusalOf(LoadBand(store, {{1, 1, 0.25f, 1.0f, Never(), 12}}, &refusal, 2));
+	                                     {1, 1, 0.0f, 0.5f, Never(), 11}}, 1)), "(accepted)");
+	auto refusedLoad = LoadBand(store, {{1, 1, 0.25f, 1.0f, Never(), 12}}, 2);
+	std::string const refused = RefusalOf(refusedLoad);
 	EXPECT_TRUE(Mentions(refused, "have equal flags and overlap")) << refused;
 	EXPECT_TRUE(Mentions(refused, "owner 1's row with key (1), flags 1, window 0..0.5")) << refused;
-	EXPECT_EQ(refusal.row, 0u);
+	EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0)));
 	EXPECT_EQ(store.RowCount(0), 2u);
-	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.5f, 1.0f, Never(), 12}}, nullptr, 2)), "(accepted)")
+	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.5f, 1.0f, Never(), 12}}, 2)), "(accepted)")
 		<< "scripted bands that only touch do not overlap";
 }
 
@@ -854,11 +833,11 @@ TEST(PickBest, WithNoBandInputsAnyTwoOwnersRowsOfEqualFlagsClash)
 {
 	relation_store store = StoreFrom(kRanked);
 	ASSERT_EQ(RefusalOf(LoadRanked(store, {{1, 0, 10}, {1, 1, 11}}, 1)), "(accepted)");
-	load_refusal refusal;
-	std::string const refused = RefusalOf(LoadRanked(store, {{1, 1, 12}}, 2, &refusal));
+	auto refusedLoad = LoadRanked(store, {{1, 1, 12}}, 2);
+	std::string const refused = RefusalOf(refusedLoad);
 	EXPECT_TRUE(Mentions(refused, "have equal flags and overlap")) << refused;
 	EXPECT_TRUE(Mentions(refused, "owner 1's row with key (1), flags 1")) << refused;
-	EXPECT_EQ(refusal.row, 0u);
+	EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0)));
 	EXPECT_EQ(RefusalOf(LoadRanked(store, {{1, 2, 12}}, 2)), "(accepted)") << "other flags, no clash";
 	EXPECT_EQ(RefusalOf(LoadRanked(store, {{2, 0, 20}}, 2)), "(accepted)") << "another key is another run";
 }
@@ -883,16 +862,15 @@ TEST(PickBest, EqualRanksGoToRowOrder)
 TEST(PickBest, ARowEarlierRowsCoverIsRefusedNamingThem)
 {
 	relation_store store = StoreFrom(kGuarded);
-	load_refusal refusal;
-	auto loaded = LoadGuardedWith(store, {{1, 0.0f, 0.6f, closure{}, 10},
+	auto loaded = LoadGuarded(store, {{1, 0.0f, 0.6f, closure{}, 10},
 	                                      {1, 0.4f, 1.0f, closure{}, 11},
-	                                      {1, 0.2f, 0.8f, closure{}, 12}}, &refusal);
+	                                      {1, 0.2f, 0.8f, closure{}, 12}});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.error().format();
+	std::string const error = loaded.text();
 	EXPECT_TRUE(Mentions(error, "loaded row 2 is never picked")) << error;
 	EXPECT_TRUE(Mentions(error, "loaded rows 0, 1 cover it")) << error;
-	EXPECT_EQ(refusal.row, 2u);
-	EXPECT_EQ(refusal.covered_by, 1u);
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
+	EXPECT_TRUE(HasError(loaded.record, "validation", "covered by row 1"));
 }
 
 TEST(PickBest, AScriptedEarlierRowShadowsNothing)
@@ -926,15 +904,14 @@ TEST(PickBest, DifferentFlagsNeverShadow)
 TEST(PickBest, SameFlagsShadowInTieOrder)
 {
 	relation_store store = StoreFrom(kRankedBand);
-	load_refusal refusal;
 	auto loaded = LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10},
 	                               {1, 1, 0.0f, 1.0f, closure{}, 11},
-	                               {1, 1, 0.0f, 0.5f, closure{}, 12}}, &refusal);
+	                               {1, 1, 0.0f, 0.5f, closure{}, 12}});
 	ASSERT_FALSE(loaded.has_value()) << "row order: row 1 is tried first and covers row 2's band";
-	EXPECT_TRUE(Mentions(loaded.error().format(), "loaded row 2 is never picked; loaded row 1 covers it"))
-		<< loaded.error().format();
-	EXPECT_EQ(refusal.row, 2u);
-	EXPECT_EQ(refusal.covered_by, 1u);
+	EXPECT_TRUE(HasError(loaded.record, "validation", "loaded row 2 is never picked; loaded row 1 covers it"))
+		<< loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
+	EXPECT_TRUE(HasError(loaded.record, "validation", "covered by row 1"));
 }
 
 TEST(PickBest, TwoBandsOnOneInputIntersect)
@@ -954,7 +931,7 @@ TEST(PickBest, TwoBandsOnOneInputIntersect)
 			values.push_back(cell::Vector(r[2], r[3]));
 			values.push_back(cell::Integer(0));
 		}
-		return store.Load(load_rows{0, 1, rows.size(), values});
+		return LoadRows(store, load_rows{0, 1, rows.size(), values});
 	};
 	EXPECT_EQ(RefusalOf(load({{0.0f, 1.0f, 0.0f, 0.6f}, {0.4f, 1.0f, 0.0f, 1.0f}})), "(accepted)")
 		<< "row 0 holds on 0..0.6 only, so row 1 still owns 0.6..1";
@@ -969,15 +946,14 @@ TEST(PickBest, TwoBandsOnOneInputIntersect)
 TEST(PickBest, ADeadRowNamesOnlyTheRowsThatMeetIt)
 {
 	relation_store store = StoreFrom(kGuarded);
-	load_refusal refusal;
-	auto loaded = LoadGuardedWith(store, {{1, 0.5f, 1.0f, closure{}, 10},
+	auto loaded = LoadGuarded(store, {{1, 0.5f, 1.0f, closure{}, 10},
 	                                      {1, 0.0f, 0.5f, closure{}, 11},
-	                                      {1, 0.5f, 1.0f, closure{}, 12}}, &refusal);
+	                                      {1, 0.5f, 1.0f, closure{}, 12}});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.error().format();
+	std::string const error = loaded.text();
 	EXPECT_TRUE(Mentions(error, "loaded row 2 is never picked; loaded row 0 covers it")) << error;
-	EXPECT_EQ(refusal.row, 2u);
-	EXPECT_EQ(refusal.covered_by, 0u) << "row 1 is 0..0.5 and never takes row 2's place";
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
+	EXPECT_TRUE(HasError(loaded.record, "validation", "covered by row 0")) << "row 1 is 0..0.5 and never takes row 2's place";
 }
 
 TEST(PickBest, AnOverlapWithAnOrderColumnPastTheKeysIsRefusedAsAnOverlap)
@@ -988,18 +964,17 @@ TEST(PickBest, AnOverlapWithAnOrderColumnPastTheKeysIsRefusedAsAnOverlap)
   (order label prio)]
 >label: int, prio: int, window: band, clip: int
 )");
-	auto load = [&](int64_t prio, uint64_t owner, load_refusal* refusal)
+	auto load = [&](int64_t prio, uint64_t owner)
 	{
 		cell const values[] = {cell::Integer(1), cell::Integer(prio), cell::Vector(0.0f, 1.0f), cell::Integer(prio)};
-		return store.Load(load_rows{0, owner, 1, values, {}, refusal});
+		return LoadRows(store, load_rows{0, owner, 1, values});
 	};
-	ASSERT_EQ(RefusalOf(load(5, 1, nullptr)), "(accepted)");
-	load_refusal refusal;
-	auto loaded = load(1, 2, &refusal);
+	ASSERT_EQ(RefusalOf(load(5, 1)), "(accepted)");
+	auto loaded = load(1, 2);
 	ASSERT_FALSE(loaded.has_value()) << "prio 1 sorts first and would cover owner 1's row";
-	EXPECT_TRUE(Mentions(loaded.error().format(), "owner 1's row with key (1), window 0..1")) << loaded.error().format();
-	EXPECT_TRUE(Mentions(loaded.error().format(), "overlap")) << loaded.error().format();
-	EXPECT_EQ(refusal.row, 0u);
+	EXPECT_TRUE(HasError(loaded.record, "validation", "owner 1's row with key (1), window 0..1")) << loaded.text();
+	EXPECT_TRUE(HasError(loaded.record, "validation", "overlap")) << loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(0)));
 }
 
 TEST(PickBest, TwoBandInputsAreCheckedTogether)
@@ -1021,7 +996,7 @@ TEST(PickBest, TwoBandInputsAreCheckedTogether)
 			values.push_back(cell::Vector(r[2], r[3]));
 			values.push_back(cell::Integer(0));
 		}
-		return store.Load(load_rows{0, 1, rows.size(), values});
+		return LoadRows(store, load_rows{0, 1, rows.size(), values});
 	};
 	std::string const hole = RefusalOf(load({{0.0f, 0.5f, 0.0f, 1.0f}, {0.5f, 1.0f, 0.0f, 0.5f}}));
 	EXPECT_TRUE(Mentions(hole, "bx 0.5, by 0.5 has no row with no script condition")) << hole;

@@ -4,6 +4,7 @@
 #include "tabular/document.h"
 #include "tabular/instance.h"
 #include "tabular/machine.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
@@ -18,6 +19,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // Machines: create_machine, its file form, the definition-build refusals and
 // Prepare's proof by layout over each clause's key domain. The worked example

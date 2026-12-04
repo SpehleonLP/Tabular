@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "tabular/document.h"
 #include "tabular/owner_handle.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 
 #include <string>
@@ -9,6 +10,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 namespace
 {
@@ -17,7 +19,7 @@ namespace
 // three kinds, and a handle's reach is what these tests are about.
 // The mutable table cannot be declared in a file, so the schema is built from
 // commands.
-tl::expected<schema, ErrorContext> BuildTables()
+outcome<schema> BuildTables()
 {
 	static add_column const id[]  = {{"id", column_type::Int}};
 	static grid_shape const grid{{"r", column_type::Int}, {"c", column_type::Int}, column_type::Int};
@@ -32,7 +34,7 @@ tl::expected<schema, ErrorContext> BuildTables()
 relation_store Store()
 {
 	auto s = BuildTables();
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -40,10 +42,10 @@ void Hold(relation_store& store, uint64_t owner)
 {
 	cell const id[] = {cell::Integer(1)};
 	EXPECT_TRUE(store.Insert(insert_row{0, owner, id, {}, {}}).has_value());
-	EXPECT_TRUE(store.Load(load_rows{1, owner, 1, id}).has_value());
+	EXPECT_TRUE(LoadRows(store, load_rows{1, owner, 1, id}).has_value());
 	cell const keys[]  = {cell::Integer(1)};
 	cell const value[] = {cell::Integer(5)};
-	EXPECT_TRUE(store.LoadGrid(load_grid{2, owner, keys, keys, value}).has_value());
+	EXPECT_TRUE(LoadGrid(store, load_grid{2, owner, keys, keys, value}).has_value());
 }
 
 void InsertLive(relation_store& store, uint64_t owner)

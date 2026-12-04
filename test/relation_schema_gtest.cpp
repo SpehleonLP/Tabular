@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "record_matchers.h"
 #include "tabular/relation.h"
 
 #include <string>
@@ -6,12 +7,7 @@
 #include <vector>
 
 using namespace tabular;
-
-// The message mentions the text: errors must name what they refuse.
-static bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
+using namespace tabular_test;
 
 namespace
 {
@@ -23,12 +19,12 @@ add_column const kSpawnColumns[] = {
 	{"y",       column_type::Double, false},
 };
 
-tl::expected<schema, ErrorContext> BuildOne(create_table const& table)
+outcome<schema> BuildOne(create_table const& table)
 {
 	return BuildSchema(std::span<create_table const>(&table, 1));
 }
 
-tl::expected<schema, ErrorContext> SpawnPointsWith(order_by const& order)
+outcome<schema> SpawnPointsWith(order_by const& order)
 {
 	return BuildOne(create_table{"spawn_points", kSpawnColumns, &order});
 }
@@ -38,7 +34,7 @@ tl::expected<schema, ErrorContext> SpawnPointsWith(order_by const& order)
 TEST(RelationSchema, EmptyListBuildsNoTables)
 {
 	auto s = BuildSchema({});
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	EXPECT_TRUE(s->tables().empty());
 }
 
@@ -53,7 +49,7 @@ TEST(RelationSchema, TablesAndColumnsKeepTheirOrder)
 		{"rules", rules},
 	};
 	auto s = BuildSchema(tables);
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	ASSERT_EQ(s->tables().size(), 2u);
 
 	table_def const& t = s->tables()[0];
@@ -74,7 +70,7 @@ TEST(RelationSchema, TablesAndColumnsKeepTheirOrder)
 
 TEST(RelationSchema, CommandViewsNeedNotOutliveTheBuild)
 {
-	tl::expected<schema, ErrorContext> s;
+	outcome<schema> s;
 	{
 		std::string name   = "temporary";
 		std::string column = "n";
@@ -83,7 +79,7 @@ TEST(RelationSchema, CommandViewsNeedNotOutliveTheBuild)
 		name.assign("overwritten");
 		column.assign("z");
 	}
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	EXPECT_EQ(s->tables()[0].name, "temporary");
 	EXPECT_EQ(s->tables()[0].columns[0].name, "n");
 }
@@ -91,7 +87,7 @@ TEST(RelationSchema, CommandViewsNeedNotOutliveTheBuild)
 TEST(RelationSchema, FindTableAndColumnByName)
 {
 	auto s = BuildOne(create_table{"spawn_points", kSpawnColumns});
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 
 	auto table = s->FindTable("spawn_points");
 	ASSERT_TRUE(table.has_value());
@@ -111,8 +107,7 @@ TEST(RelationSchema, DuplicateTableNameIsRefused)
 	create_table const tables[] = {{"a", columns}, {"a", columns}};
 	auto s = BuildSchema(tables);
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().message, "'a'")) << s.error().message;
-	EXPECT_TRUE(Mentions(s.error().message, "table 1")) << s.error().message;
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'a'", "table a")) << s.text();
 }
 
 TEST(RelationSchema, DuplicateColumnNameIsRefused)
@@ -120,7 +115,7 @@ TEST(RelationSchema, DuplicateColumnNameIsRefused)
 	add_column const columns[] = {{"n", column_type::Int, false}, {"n", column_type::Double, false}};
 	auto s = BuildOne(create_table{"a", columns});
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().message, "'n'")) << s.error().message;
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'n'", "n")) << s.text();
 }
 
 TEST(RelationSchema, EmptyNamesAreRefused)
@@ -136,7 +131,7 @@ TEST(RelationSchema, TableWithoutColumnsIsRefused)
 {
 	auto s = BuildOne(create_table{"bare", {}});
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().message, "'bare'")) << s.error().message;
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'bare'", "table bare")) << s.text();
 }
 
 TEST(RelationSchema, OnlyHashFlagsAndIntCanBeKeys)
@@ -146,7 +141,7 @@ TEST(RelationSchema, OnlyHashFlagsAndIntCanBeKeys)
 		add_column const columns[] = {{"k", type, true}};
 		auto s = BuildOne(create_table{"a", columns});
 		ASSERT_FALSE(s.has_value());
-		EXPECT_TRUE(Mentions(s.error().message, "'k'")) << s.error().message;
+		EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'k'", "k")) << s.text();
 	}
 	for (column_type type : {column_type::Hash, column_type::Flags, column_type::Int})
 	{
@@ -159,7 +154,7 @@ TEST(RelationSchema, OrderIsRecorded)
 {
 	uint32_t const columns[] = {1, 0};
 	auto s = SpawnPointsWith(order_by{columns, true});
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	table_def const& t = s->tables()[0];
 	ASSERT_EQ(t.order.size(), 2u);
 	EXPECT_EQ(t.order[0], 1u);
@@ -170,7 +165,7 @@ TEST(RelationSchema, OrderIsRecorded)
 TEST(RelationSchema, TableWithoutOrderKeepsInsertionOrder)
 {
 	auto s = BuildOne(create_table{"spawn_points", kSpawnColumns});
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	EXPECT_EQ(s->tables()[0].order.size(), 0u);
 	EXPECT_FALSE(s->tables()[0].unique);
 }
@@ -179,29 +174,29 @@ TEST(RelationSchema, BadOrdersAreRefused)
 {
 	auto noColumns = SpawnPointsWith(order_by{{}, false});
 	ASSERT_FALSE(noColumns.has_value());
-	EXPECT_TRUE(Mentions(noColumns.error().message, "spawn_points")) << noColumns.error().message;
+	EXPECT_TRUE(HasError(noColumns.record, "validation", "spawn_points")) << noColumns.text();
 
 	uint32_t const missing[] = {9};
 	auto missingColumn = SpawnPointsWith(order_by{missing, false});
 	ASSERT_FALSE(missingColumn.has_value());
-	EXPECT_TRUE(Mentions(missingColumn.error().message, "9")) << missingColumn.error().message;
+	EXPECT_TRUE(HasError(missingColumn.record, "validation", "9")) << missingColumn.text();
 
 	uint32_t const twice[] = {1, 1};
 	auto repeated = SpawnPointsWith(order_by{twice, false});
 	ASSERT_FALSE(repeated.has_value());
-	EXPECT_TRUE(Mentions(repeated.error().message, "'section'")) << repeated.error().message;
+	EXPECT_TRUE(HasError(repeated.record, "validation", "'section'")) << repeated.text();
 
 	uint32_t const real[] = {2};
 	auto onDouble = SpawnPointsWith(order_by{real, false});
 	ASSERT_FALSE(onDouble.has_value());
-	EXPECT_TRUE(Mentions(onDouble.error().message, "'x'")) << onDouble.error().message;
+	EXPECT_TRUE(HasError(onDouble.record, "validation", "'x'")) << onDouble.text();
 
 	add_column const rules[] = {{"when", column_type::Condition, false}};
 	uint32_t const first[] = {0};
 	order_by const byCondition{first, false};
 	auto onCondition = BuildOne(create_table{"rules", rules, &byCondition});
 	ASSERT_FALSE(onCondition.has_value());
-	EXPECT_TRUE(Mentions(onCondition.error().message, "'when'")) << onCondition.error().message;
+	EXPECT_TRUE(HasError(onCondition.record, "validation", "'when'")) << onCondition.text();
 }
 
 TEST(RelationSchema, ARefusalReportsTheTableItRefused)
@@ -214,15 +209,14 @@ TEST(RelationSchema, ARefusalReportsTheTableItRefused)
 		{"fine", fine},
 		{"keyed", noDomain, &order, true, {}, pick_policy::Best},
 	};
-	uint32_t refused = UINT32_MAX;
-	auto s = BuildSchema(tables, &refused);
+	auto s = BuildSchema(tables);
 	ASSERT_FALSE(s.has_value());
-	EXPECT_EQ(refused, 1u);
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "no domain", "table keyed")) << s.text();
+	EXPECT_EQ(ErrorCount(s.record, "validation"), 1u) << "the table that is fine adds nothing";
 
-	refused = UINT32_MAX;
-	auto good = BuildSchema(std::span<create_table const>(tables, 1), &refused);
+	auto good = BuildSchema(std::span<create_table const>(tables, 1));
 	ASSERT_TRUE(good.has_value());
-	EXPECT_EQ(refused, UINT32_MAX) << "left alone when nothing is refused";
+	EXPECT_TRUE(good.record.validation.empty());
 
 	// A cycle is reported at the first table of the loop.
 	add_column const aColumns[] = {{"k", column_type::Int, true, UINT32_MAX, {domain_kind::Column, {}, "b", "k"}},
@@ -234,8 +228,53 @@ TEST(RelationSchema, ARefusalReportsTheTableItRefused)
 		{"a", aColumns, &order, true, {}, pick_policy::Best},
 		{"b", bColumns, &order, true, {}, pick_policy::Best},
 	};
-	refused = UINT32_MAX;
-	auto cycle = BuildSchema(looped, &refused);
+	auto cycle = BuildSchema(looped);
 	ASSERT_FALSE(cycle.has_value());
-	EXPECT_EQ(refused, 1u);
+	EXPECT_TRUE(HasErrorAtSegment(cycle.record, "validation", "cycle", "table a")) << cycle.text();
+}
+
+TEST(RelationSchema, EveryBadTableIsReportedNotTheFirst)
+{
+	add_column const duplicated[] = {{"n", column_type::Int, false}, {"n", column_type::Int, false}};
+	add_column const fine[]       = {{"v", column_type::Int}};
+	add_column const unkeyable[]  = {{"k", column_type::Double, true}};
+	create_table const tables[] = {
+		{"first", duplicated},
+		{"fine", fine},
+		{"third", unkeyable},
+		{"bare", {}},
+	};
+	auto s = BuildSchema(tables);
+	ASSERT_FALSE(s.has_value());
+	EXPECT_EQ(ErrorCount(s.record, "validation"), 3u) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "twice", "table first")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "cannot be a key", "table third")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "no columns", "table bare")) << s.text();
+}
+
+TEST(RelationSchema, EveryBadColumnOfATableIsReported)
+{
+	add_column const columns[] = {{"a", column_type::Double, true}, {"b", column_type::Condition, true}, {"c", column_type::Int}};
+	auto s = BuildOne(create_table{"t", columns});
+	ASSERT_FALSE(s.has_value());
+	EXPECT_EQ(ErrorCount(s.record, "validation"), 2u) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "cannot be a key", "a")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "cannot be a key", "b")) << s.text();
+}
+
+TEST(RelationSchema, ADomainNamingARefusedTableAddsNoEntryOfItsOwn)
+{
+	add_column const unkeyable[] = {{"k", column_type::Double, true}};
+	add_column const reader[]    = {{"k", column_type::Int, true, UINT32_MAX, {domain_kind::Column, {}, "broken", "k"}},
+	                                {"v", column_type::Int}};
+	uint32_t const   byKey[] = {0};
+	order_by const   order{byKey, false};
+	create_table const tables[] = {
+		{"broken", unkeyable},
+		{"reader", reader, &order, true, {}, pick_policy::Best},
+	};
+	auto s = BuildSchema(tables);
+	ASSERT_FALSE(s.has_value());
+	EXPECT_EQ(ErrorCount(s.record, "validation"), 1u) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "cannot be a key", "table broken")) << s.text();
 }

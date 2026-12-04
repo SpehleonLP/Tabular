@@ -4,6 +4,7 @@
 #include "tabular/instance.h"
 #include "tabular/machine.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
@@ -21,6 +22,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // Edges (P13): a band column marked edge holds when its input crossed into
 // the band between the previous value and this one, so a short band is never
@@ -72,7 +74,7 @@ relation_store StoreFrom(std::string_view name, std::span<add_input const> input
 	order_by const     by{order};
 	create_table const table{name, columns, &by, true, inputs, pick_policy::Best};
 	auto s = BuildSchema(std::span<create_table const>(&table, 1));
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(s ? std::move(*s) : schema{});
 }
 
@@ -91,14 +93,14 @@ tl::expected<void, ErrorContext> LoadText(relation_store& store, uint32_t table,
 }
 
 // One row of table 0 through the builder, owner 1.
-tl::expected<void, ErrorContext> LoadOne(relation_store& store, std::span<cell const> values)
+load_outcome LoadOne(relation_store& store, std::span<cell const> values)
 {
 	load_rows load;
 	load.table  = 0;
 	load.owner  = 1;
 	load.count  = 1;
 	load.values = values;
-	return store.Load(load);
+	return LoadRows(store, load);
 }
 
 // The clip PickBest answers for (previous, now), -1 for none.

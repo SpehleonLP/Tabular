@@ -5,6 +5,7 @@
 #include "tabular/instance.h"
 #include "tabular/machine.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
@@ -23,6 +24,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // Slice 7's evidence. Provenance (P16): each instance's ring of its last picks,
 // in debug builds. Parity across the lists: every list a machine runs (create,

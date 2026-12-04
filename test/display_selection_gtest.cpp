@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "tabular/document.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "cityhash/src/city.h"
 
@@ -9,6 +10,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // The display-selection example (docs/arcs/input-surfaces.md, "Schema sketch")
 // as two mutable best tables. display(display, host) is who contributes each
@@ -33,7 +35,7 @@ bool Mentions(std::string const& message, std::string_view text)
 
 // Mutable tables cannot be declared in a file, so the schema is built from
 // commands.
-tl::expected<schema, ErrorContext> BuildTables()
+outcome<schema> BuildTables()
 {
 	static add_column const displayColumns[] = {{"display", column_type::Hash, true, UINT32_MAX, key_domain::Rows()},
 	                                            {"host", column_type::Hash}};

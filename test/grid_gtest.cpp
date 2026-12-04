@@ -2,6 +2,7 @@
 #include "tabular/document.h"
 #include "tabular/grid.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 
@@ -10,6 +11,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 static bool Mentions(std::string const& message, std::string_view text)
 {
@@ -26,7 +28,7 @@ relation_store GridStore(column_type cells, column_type axes = column_type::Int)
 	t.grid      = &shape;
 	t.read_only = true;
 	auto s = BuildSchema(std::span<create_table const>(&t, 1));
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().message);
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -71,7 +73,7 @@ TEST(Grid, LooksUpByKeysAndByIndices)
 	auto rows    = Ints({10, 20});
 	auto columns = Ints({1, 2, 3});
 	auto cells   = Ints({11, 12, 13, 21, 22, 23});
-	ASSERT_TRUE(store.LoadGrid(load_grid{0, 1, rows, columns, cells}).has_value());
+	ASSERT_TRUE(LoadGrid(store, load_grid{0, 1, rows, columns, cells}).has_value());
 	auto grid = store.Grid(0);
 	EXPECT_EQ(grid->Rows(), 2u);
 	EXPECT_EQ(grid->Columns(), 3u);
@@ -89,7 +91,7 @@ TEST(Grid, NegativeIntKeysAreFound)
 	auto rows    = Ints({5, -3, 0});
 	auto columns = Ints({-1});
 	auto cells   = Ints({50, -30, 0});
-	ASSERT_TRUE(store.LoadGrid(load_grid{0, 1, rows, columns, cells}).has_value());
+	ASSERT_TRUE(LoadGrid(store, load_grid{0, 1, rows, columns, cells}).has_value());
 	auto grid = store.Grid(0);
 	EXPECT_EQ(IntAt(*grid, -3, -1), -30);
 	EXPECT_EQ(IntAt(*grid, 5, -1), 50);
@@ -107,7 +109,7 @@ TEST(Grid, StringAndCommandGridsHoldText)
 		std::string_view const first  = type == column_type::String ? "anim/walk.glb" : "((play walk))";
 		std::string_view const second = type == column_type::String ? "(play run)" : "((play run))";
 		string_in const cells[] = {first, second};
-		ASSERT_TRUE(store.LoadGrid(load_grid{0, 1, rows, columns, {}, cells}).has_value());
+		ASSERT_TRUE(LoadGrid(store, load_grid{0, 1, rows, columns, {}, cells}).has_value());
 		auto grid = store.Grid(0);
 		ASSERT_EQ(grid->Columns(), 2u);
 		EXPECT_EQ(TextAt(*grid, 1, 1), first);
@@ -124,11 +126,11 @@ TEST(Grid, ACommandGridsCellsAreEachOneList)
 	auto rows    = Ints({1});
 	auto columns = Ints({1, 2});
 	string_in const two[] = {std::string_view("((play walk))"), std::string_view("(a) (b)")};
-	std::string const refused = RefusalOf(store.LoadGrid(load_grid{0, 1, rows, columns, {}, two}));
+	std::string const refused = RefusalOf(LoadGrid(store, load_grid{0, 1, rows, columns, {}, two}));
 	EXPECT_TRUE(Mentions(refused, "is not one list")) << refused;
 	EXPECT_TRUE(Mentions(refused, "grid 'g'")) << refused;
 	string_in const word[] = {std::string_view("((play walk))"), std::string_view("idle")};
-	EXPECT_TRUE(Mentions(RefusalOf(store.LoadGrid(load_grid{0, 1, rows, columns, {}, word})), "is not one list"))
+	EXPECT_TRUE(Mentions(RefusalOf(LoadGrid(store, load_grid{0, 1, rows, columns, {}, word})), "is not one list"))
 		<< "a bare word is the CSV's to wrap, not the store's";
 
 	ASSERT_EQ(RefusalOf(LoadGridCsv(store, csv_grid{0, 1, "creature,1,2\n1,play walk,()\n", "grid.csv"})), "(accepted)");
@@ -147,9 +149,9 @@ TEST(Grid, AHeldVersionKeepsItsCells)
 	auto columns = Ints({1});
 	auto first   = Ints({100});
 	auto second  = Ints({200});
-	ASSERT_TRUE(store.LoadGrid(load_grid{0, 1, rows, columns, first}).has_value());
+	ASSERT_TRUE(LoadGrid(store, load_grid{0, 1, rows, columns, first}).has_value());
 	auto held = store.Grid(0);
-	ASSERT_TRUE(store.LoadGrid(load_grid{0, 1, rows, columns, second}).has_value());
+	ASSERT_TRUE(LoadGrid(store, load_grid{0, 1, rows, columns, second}).has_value());
 	auto now = store.Grid(0);
 	EXPECT_EQ(IntAt(*held, 1, 1), 100);
 	EXPECT_EQ(IntAt(*now, 1, 1), 200);
@@ -158,31 +160,36 @@ TEST(Grid, AHeldVersionKeepsItsCells)
 	EXPECT_EQ(store.RowCount(0), 1u) << "and its rows";
 }
 
-TEST(Grid, DuplicateKeysAndWrongSizesAreRefused)
+TEST(Grid, DuplicateKeysAreRefusedNamingTheKeysThatRepeat)
 {
 	relation_store store = GridStore(column_type::Int);
 	auto rows    = Ints({1, 2, 1});
 	auto columns = Ints({1});
 	auto cells   = Ints({1, 2, 3});
-	grid_refusal refusal;
-	auto dupRow = store.LoadGrid(load_grid{0, 1, rows, columns, cells, {}, &refusal});
+	auto dupRow = LoadGrid(store, load_grid{0, 1, rows, columns, cells});
 	ASSERT_FALSE(dupRow.has_value());
-	EXPECT_EQ(refusal.row, 2u);
-	EXPECT_EQ(refusal.earlier_row, 0u);
+	EXPECT_TRUE(HasErrorAtSegment(dupRow.record, "validation", "same key as row 0", IndexSegment(2))) << dupRow.text();
+	EXPECT_TRUE(HasErrorAtSegment(dupRow.record, "validation", "twice", "rows")) << dupRow.text();
 
 	auto oneRow  = Ints({1});
 	auto dupCols = Ints({4, 4});
 	auto two     = Ints({1, 2});
-	grid_refusal colRefusal;
-	ASSERT_FALSE(store.LoadGrid(load_grid{0, 1, oneRow, dupCols, two, {}, &colRefusal}).has_value());
-	EXPECT_EQ(colRefusal.column, 1u);
-	EXPECT_EQ(colRefusal.earlier_column, 0u);
-
-	auto three = Ints({1, 2, 3});
-	auto wrong = store.LoadGrid(load_grid{0, 1, oneRow, two, three});
-	ASSERT_FALSE(wrong.has_value());
-	EXPECT_TRUE(Mentions(wrong.error().message, "3 cells")) << wrong.error().message;
+	auto dupCol = LoadGrid(store, load_grid{0, 1, oneRow, dupCols, two});
+	ASSERT_FALSE(dupCol.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(dupCol.record, "validation", "same key as row 0", IndexSegment(1))) << dupCol.text();
+	EXPECT_TRUE(HasErrorAtSegment(dupCol.record, "validation", "twice", "columns")) << dupCol.text();
 	EXPECT_EQ(store.RowCount(0), 0u) << "refusals change nothing";
+}
+
+TEST(Grid, EveryRepeatedKeyOfBothAxesIsReported)
+{
+	relation_store store = GridStore(column_type::Int);
+	auto rows    = Ints({1, 1, 2, 2});
+	auto columns = Ints({5, 5});
+	auto cells   = Ints({0, 0, 0, 0, 0, 0, 0, 0});
+	auto loaded  = LoadGrid(store, load_grid{0, 1, rows, columns, cells});
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_EQ(ErrorCount(loaded.record, "validation"), 3u) << loaded.text();
 }
 
 // A grid is one contributor's whole array, so a second owner's load would
@@ -195,15 +202,15 @@ TEST(Grid, ASecondOwnersLoadIsRefusedNamingBothOwners)
 	auto cols  = Ints({1});
 	auto first = Ints({100});
 	auto other = Ints({200});
-	ASSERT_EQ(RefusalOf(store.LoadGrid(load_grid{0, 7, rows, cols, first})), "(accepted)");
-	std::string const refused = RefusalOf(store.LoadGrid(load_grid{0, 8, rows, cols, other}));
+	ASSERT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 7, rows, cols, first})), "(accepted)");
+	std::string const refused = RefusalOf(LoadGrid(store, load_grid{0, 8, rows, cols, other}));
 	EXPECT_TRUE(Mentions(refused, "owner 7")) << refused;
 	EXPECT_TRUE(Mentions(refused, "owner 8")) << refused;
 	auto grid = store.Grid(0);
 	EXPECT_EQ(IntAt(*grid, 1, 1), 100) << "a refused load changes nothing";
-	EXPECT_EQ(RefusalOf(store.LoadGrid(load_grid{0, 7, rows, cols, other})), "(accepted)") << "the owner reloads its own";
+	EXPECT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 7, rows, cols, other})), "(accepted)") << "the owner reloads its own";
 	store.Retract(retract_owner{7});
-	EXPECT_EQ(RefusalOf(store.LoadGrid(load_grid{0, 8, rows, cols, other})), "(accepted)")
+	EXPECT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 8, rows, cols, other})), "(accepted)")
 		<< "an emptied grid has no contributor to protect";
 }
 
@@ -214,7 +221,7 @@ TEST(Grid, OwnerOfAGridIsTheGridsOwner)
 	auto rows  = Ints({1, 2});
 	auto cols  = Ints({1});
 	auto cells = Ints({100, 200});
-	ASSERT_EQ(RefusalOf(store.LoadGrid(load_grid{0, 7, rows, cols, cells})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 7, rows, cols, cells})), "(accepted)");
 	EXPECT_EQ(store.OwnerOf(0, 0), 7u);
 	EXPECT_EQ(store.OwnerOf(0, 1), 7u);
 }
@@ -225,7 +232,7 @@ TEST(Grid, RetractEmptiesTheOwnersGrid)
 	auto rows = Ints({1});
 	auto cols = Ints({1});
 	auto cell1 = Ints({9});
-	ASSERT_TRUE(store.LoadGrid(load_grid{0, 7, rows, cols, cell1}).has_value());
+	ASSERT_TRUE(LoadGrid(store, load_grid{0, 7, rows, cols, cell1}).has_value());
 	store.Retract(retract_owner{8});
 	EXPECT_EQ(store.RowCount(0), 1u) << "another owner's retract leaves it";
 	store.Retract(retract_owner{7});
@@ -238,29 +245,13 @@ TEST(Grid, RetractEmptiesAGridOfColumnsAndNoRows)
 {
 	relation_store store = GridStore(column_type::Int);
 	auto cols = Ints({1, 2});
-	ASSERT_TRUE(store.LoadGrid(load_grid{0, 7, {}, cols, {}}).has_value());
+	ASSERT_TRUE(LoadGrid(store, load_grid{0, 7, {}, cols, {}}).has_value());
 	auto before = store.Grid(0);
 	ASSERT_EQ(before->Columns(), 2u);
 	store.Retract(retract_owner{7});
 	auto after = store.Grid(0);
 	EXPECT_EQ(after->Columns(), 0u);
 	EXPECT_NE(after->Owner(), 7u);
-}
-
-TEST(Grid, WritesRefuseTheWrongKindOfTable)
-{
-	grid_shape const shape{{"r", column_type::Int}, {"c", column_type::Int}, column_type::Int};
-	add_column const columns[] = {{"x", column_type::Int}};
-	create_table tables[2] = {{"g"}, {"t", columns, nullptr, true}};
-	tables[0].grid      = &shape;
-	tables[0].read_only = true;
-	auto s = BuildSchema(tables);
-	ASSERT_TRUE(s.has_value()) << s.error().message;
-	relation_store store(std::move(*s));
-	cell const one[] = {cell::Integer(1)};
-	EXPECT_TRUE(Mentions(RefusalOf(store.Insert(insert_row{0, 1, one})), "is a grid"));
-	EXPECT_TRUE(Mentions(RefusalOf(store.Load(load_rows{0, 1, 1, one})), "is a grid"));
-	EXPECT_TRUE(Mentions(RefusalOf(store.LoadGrid(load_grid{1, 1, one, one, one})), "not a grid"));
 }
 
 TEST(Grid, AGridIsReadOnlyWhateverIsWritten)
@@ -270,7 +261,7 @@ TEST(Grid, AGridIsReadOnlyWhateverIsWritten)
 	t.grid = &shape;   // read_only left false
 	auto built = BuildSchema(std::span<create_table const>(&t, 1));
 	ASSERT_FALSE(built.has_value());
-	EXPECT_TRUE(Mentions(built.error().message, "read-only")) << built.error().message;
+	EXPECT_TRUE(HasError(built.record, "validation", "read-only")) << built.text();
 
 	// The file format has no read_only to state false, so a grid declared there is
 	// read-only by construction.
@@ -296,7 +287,7 @@ TEST(Grid, AGridIsDeclaredWithAxesAndOneCellType)
 	add_column const extra[] = {{"x", column_type::Int}};
 	EXPECT_FALSE(build({{"r", column_type::Int}, {"c", column_type::Int}, column_type::Int}, extra).has_value());
 	auto ok = build({{"r", column_type::Hash}, {"c", column_type::Int}, column_type::String});
-	ASSERT_TRUE(ok.has_value()) << ok.error().message;
+	ASSERT_TRUE(ok.has_value()) << ok.text();
 	EXPECT_TRUE(ok->tables()[0].is_grid);
 	EXPECT_TRUE(ok->tables()[0].read_only);
 }

@@ -1425,17 +1425,21 @@ tl::expected<schema, ErrorContext> ReadTables(std::span<section const> sections,
 			std::span<uint32_t const>(lines.begin(), lines.size())};
 	}
 
-	uint32_t refused = UINT32_MAX;
-	auto     built   = BuildSchema(commands, &refused);
+	load_record record;
+	auto        built = BuildSchema(commands, record);
 	if (!built)
 	{
-		// The builder numbers the table it refused; the header's line is where
+		ErrorContext error = EntriesError(record.validation);
+		// The first entry names the table it refused; the header's line is where
 		// the author finds it.
-		if (refused < headerLines.size())
+		for (uint32_t t = 0; t < headerLines.size() && !record.validation.empty(); ++t)
 		{
-			return tl::make_unexpected(std::move(built.error()).with(Place(label, headerLines[refused])));
+			if (record.validation.front().path.front() == SectionSegment(commands[t]))
+			{
+				return tl::make_unexpected(std::move(error).with(Place(label, headerLines[t])));
+			}
 		}
-		return tl::make_unexpected(std::move(built.error()).with(std::string(label)));
+		return tl::make_unexpected(std::move(error).with(std::string(label)));
 	}
 	return std::move(*built);
 }

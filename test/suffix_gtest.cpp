@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "tabular/document.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
@@ -10,6 +11,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 namespace
 {
@@ -243,20 +245,20 @@ TEST(SuffixStore, TheBuilderSurfaceIsShapeCheckedToo)
 	std::string_view const       bad[]      = {"((anim stand)"};
 	std::string const refused = [&]()
 	{
-		auto loaded = store.Load(load_rows{0, 1, 1, values, bad});
-		return loaded ? std::string() : loaded.error().format();
+		auto loaded = LoadRows(store, load_rows{0, 1, 1, values, bad});
+		return loaded ? std::string() : loaded.text();
 	}();
 	EXPECT_TRUE(Mentions(refused, "never closed")) << refused;
 	for (std::string_view const notOne : {"(a) (b)", "nop", "\"say\""})
 	{
 		std::string_view const texts[] = {notOne};
-		auto loaded = store.Load(load_rows{0, 1, 1, values, texts});
+		auto loaded = LoadRows(store, load_rows{0, 1, 1, values, texts});
 		ASSERT_FALSE(loaded.has_value()) << notOne;
-		EXPECT_TRUE(Mentions(loaded.error().format(), "is not one list")) << loaded.error().format();
+		EXPECT_TRUE(Mentions(loaded.text(), "is not one list")) << loaded.text();
 	}
 	std::string_view const good[] = {"((anim stand))"};
-	auto loaded = store.Load(load_rows{0, 1, 1, values, good});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	auto loaded = LoadRows(store, load_rows{0, 1, 1, values, good});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	EXPECT_EQ(CommandOf(store, 0), "((anim stand))") << "the builder writes the list as the store keeps it";
 }
 
@@ -319,7 +321,7 @@ TEST(SuffixSchema, TheBuilderTakesTheSameDeclaration)
 	create_table t{"table", columns};
 	t.suffix = "rest";
 	auto s = BuildSchema(std::span<create_table const>(&t, 1));
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	EXPECT_EQ(s->tables()[0].columns.size(), 2u);
 	EXPECT_EQ(s->tables()[0].columns[1].name, "rest");
 }
@@ -342,8 +344,8 @@ TEST(SuffixSchema, TheBuilderRefusesAGridWithASuffixTheReaderNeverPasses)
 	create_table            table{"array", {}, nullptr, true, {}, pick_policy::None, UINT32_MAX, nullptr, &shape, "command"};
 	auto                    s = BuildSchema(std::span<create_table const>(&table, 1));
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "grid 'array' has axes and cells")) << s.error().format();
-	EXPECT_TRUE(Mentions(s.error().format(), "suffix")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "grid 'array' has axes and cells")) << s.text();
+	EXPECT_TRUE(Mentions(s.text(), "suffix")) << s.text();
 }
 
 TEST(SuffixCsv, APivotedLoadIntoASuffixTableIsRefused)

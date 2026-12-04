@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "Support/counted_string.h"
 
@@ -7,6 +8,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 static bool Mentions(std::string const& message, std::string_view text)
 {
@@ -16,7 +18,7 @@ static bool Mentions(std::string const& message, std::string_view text)
 namespace
 {
 
-tl::expected<schema, ErrorContext> OneTable(std::span<add_column const> columns, order_by const* order,
+outcome<schema> OneTable(std::span<add_column const> columns, order_by const* order,
 	bool read_only)
 {
 	create_table const table{"t", columns, order, read_only};
@@ -37,10 +39,10 @@ TEST(RelationColumns, Vec2RoundTripsThroughLoad)
 {
 	add_column const columns[] = {{"id", column_type::Int, false}, {"at", column_type::Vec2, false}};
 	auto s = OneTable(columns, nullptr, true);
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	cell const values[] = {cell::Integer(1), cell::Vector(0.25f, 0.5f)};
-	ASSERT_TRUE(store.Load(load_rows{.table = 0, .owner = 1, .count = 1, .values = values}).has_value());
+	ASSERT_TRUE(LoadRows(store, load_rows{.table = 0, .owner = 1, .count = 1, .values = values}).has_value());
 	auto at = store.Value(0, 0, 1);
 	EXPECT_EQ(at.v[0], 0.25f);
 	EXPECT_EQ(at.v[1], 0.5f);
@@ -51,14 +53,14 @@ TEST(RelationColumns, Vec2IsNeitherAKeyNorInAnOrder)
 	add_column const keyed[] = {{"at", column_type::Vec2, true}};
 	auto asKey = OneTable(keyed, nullptr, false);
 	ASSERT_FALSE(asKey.has_value());
-	EXPECT_TRUE(Mentions(asKey.error().message, "vec2")) << asKey.error().message;
+	EXPECT_TRUE(HasError(asKey.record, "validation", "vec2")) << asKey.text();
 
 	add_column const plain[] = {{"at", column_type::Vec2, false}};
 	uint32_t const   first[] = {0};
 	order_by const   order{first, false};
 	auto inOrder = OneTable(plain, &order, false);
 	ASSERT_FALSE(inOrder.has_value());
-	EXPECT_TRUE(Mentions(inOrder.error().message, "cannot be in an order")) << inOrder.error().message;
+	EXPECT_TRUE(HasError(inOrder.record, "validation", "cannot be in an order")) << inOrder.text();
 }
 
 namespace
@@ -71,7 +73,7 @@ relation_store Places(bool read_only)
 	static uint32_t const   order[]   = {1};
 	static order_by const   ordering{order, false};
 	auto s = OneTable(columns, &ordering, read_only);
-	EXPECT_TRUE(s.has_value()) << s.error().message;
+	EXPECT_TRUE(s.has_value()) << s.text();
 	return relation_store(std::move(*s));
 }
 
@@ -90,7 +92,7 @@ TEST(RelationColumns, AStringOutlivesTheTextItWasLoadedFrom)
 	std::string text = "forest";
 	cell const      values[]  = {cell::Integer(1)};
 	string_in const strings[] = {std::string_view(text)};
-	ASSERT_TRUE(store.Load(load_rows{0, 1, 1, values, {}, nullptr, {}, strings}).has_value());
+	ASSERT_TRUE(LoadRows(store, load_rows{0, 1, 1, values, {}, {}, strings}).has_value());
 	text.assign("XXXXXX");
 	auto name = store.StringAt(0, 0, 0);
 	EXPECT_EQ(std::string_view(name), "forest");
@@ -103,7 +105,7 @@ TEST(RelationColumns, AStringKeyIsFoundByContent)
 	relation_store store = Places(true);
 	cell const      values[]  = {cell::Integer(1), cell::Integer(2)};
 	string_in const strings[] = {std::string_view("meadow"), std::string_view("moor")};
-	ASSERT_TRUE(store.Load(load_rows{0, 1, 2, values, {}, nullptr, {}, strings}).has_value());
+	ASSERT_TRUE(LoadRows(store, load_rows{0, 1, 2, values, {}, {}, strings}).has_value());
 	std::string probe = std::string("mo") + "or";
 	EXPECT_EQ(store.Find(0, 0, std::string_view(probe)), std::vector<size_t>{1});
 	EXPECT_EQ(store.Version(0)->Find(0, std::string_view("meadow")), std::vector<size_t>{0});
@@ -171,5 +173,5 @@ TEST(RelationColumns, AStringIsNotInAnOrder)
 	order_by const   order{first, false};
 	auto inOrder = OneTable(columns, &order, false);
 	ASSERT_FALSE(inOrder.has_value());
-	EXPECT_TRUE(Mentions(inOrder.error().message, "cannot be in an order")) << inOrder.error().message;
+	EXPECT_TRUE(HasError(inOrder.record, "validation", "cannot be in an order")) << inOrder.text();
 }

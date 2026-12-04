@@ -1,0 +1,139 @@
+#ifndef TABULAR_TEST_RECORD_MATCHERS_H
+#define TABULAR_TEST_RECORD_MATCHERS_H
+
+// What a test asks of a load_record: the entries, not the text a formatter makes of them.
+
+#include "Support/load_record.h"
+#include "tabular/relation.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace tabular_test
+{
+
+inline std::vector<load_entry> const& Section(load_record const& record, std::string_view section)
+{
+	return section == "reading" ? record.reading : record.validation;
+}
+
+// An Error in section ("reading" or "validation") whose text contains `contains`.
+inline bool HasError(load_record const& record, std::string_view section, std::string_view contains)
+{
+	for (load_entry const& entry : Section(record, section))
+	{
+		if (entry.severity == load_severity::Error && entry.text.find(contains) != std::string::npos)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// The same, at `line` (1-based).
+inline bool HasErrorAtLine(load_record const& record, std::string_view section, std::string_view contains, uint32_t line)
+{
+	for (load_entry const& entry : Section(record, section))
+	{
+		if (entry.severity == load_severity::Error && entry.line == line && entry.text.find(contains) != std::string::npos)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// The same, with `segment` among the entry's path segments ("table t", "[3]", a column's name).
+inline bool HasErrorAtSegment(load_record const& record, std::string_view section, std::string_view contains,
+	std::string_view segment)
+{
+	for (load_entry const& entry : Section(record, section))
+	{
+		if (entry.severity != load_severity::Error || entry.text.find(contains) == std::string::npos)
+		{
+			continue;
+		}
+		for (std::string const& part : entry.path)
+		{
+			if (part == segment)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// What a build or a load answered, kept with the record it filled: a test asks
+// has_value() whether it was accepted and HasError() what the entries say.
+template<typename T>
+struct outcome
+{
+	std::optional<T> value;
+	load_record      record;
+
+	bool has_value() const { return value.has_value(); }
+	explicit operator bool() const { return value.has_value(); }
+	T&       operator*() { return *value; }
+	T const& operator*() const { return *value; }
+	T*       operator->() { return &*value; }
+	T const* operator->() const { return &*value; }
+	// The entries as the loader's caller would print them, for a failure message.
+	std::string text() const { return FormatLoadRecord(record); }
+};
+
+using load_outcome = outcome<std::monostate>;
+
+// "(accepted)" or the entries printed, for a test that compares the whole answer.
+template<typename T>
+std::string RefusalOf(outcome<T> const& answer)
+{
+	return answer ? std::string("(accepted)") : answer.text();
+}
+
+inline outcome<tabular::schema> BuildSchema(std::span<tabular::create_table const> tables)
+{
+	outcome<tabular::schema> out;
+	out.value = tabular::BuildSchema(tables, out.record);
+	return out;
+}
+
+inline load_outcome LoadRows(tabular::relation_store& store, tabular::load_rows const& command)
+{
+	load_outcome out;
+	if (store.Load(command, out.record))
+	{
+		out.value = std::monostate{};
+	}
+	return out;
+}
+
+inline load_outcome LoadGrid(tabular::relation_store& store, tabular::load_grid const& command)
+{
+	load_outcome out;
+	if (store.LoadGrid(command, out.record))
+	{
+		out.value = std::monostate{};
+	}
+	return out;
+}
+
+inline size_t ErrorCount(load_record const& record, std::string_view section)
+{
+	size_t count = 0;
+	for (load_entry const& entry : Section(record, section))
+	{
+		count += entry.severity == load_severity::Error ? 1 : 0;
+	}
+	return count;
+}
+
+}
+
+#endif // TABULAR_TEST_RECORD_MATCHERS_H

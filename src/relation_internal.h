@@ -191,6 +191,13 @@ struct incoming_rows
 	bool                                    keepOwner = false;
 };
 
+enum class publish_result : uint8_t
+{
+	Refused,
+	Unchanged,
+	Published,
+};
+
 struct relation_store::Storage
 {
 	schema                  definition;
@@ -208,17 +215,20 @@ struct relation_store::Storage
 	void DomainOf(uint32_t table, table_rows const& rows, uint32_t changed, table_rows const* candidate,
 		detail::key_domains& out) const;
 	// Every best table whose domain comes from changed, checked against the
-	// domain candidate gives it; orphans appended to report. change names the
-	// change in a refusal.
-	tl::expected<void, ErrorContext> CheckDependents(uint32_t changed, table_rows const& candidate,
+	// domain candidate gives it; orphans appended to report. False when one is not
+	// total there, with an Error in errors for each run found. change names the
+	// change in those entries.
+	bool CheckDependents(uint32_t changed, table_rows const& candidate, std::vector<load_entry>& errors,
 		std::vector<run_note>* report, char const* change) const;
 	// The tables marked in touched, and every best table depending on one,
 	// surveyed in table order (a change that is never refused).
 	void Survey(std::vector<uint8_t> const& touched, std::vector<run_note>& report) const;
 	// A versioned table's next version: the current one with in's rows merged
 	// in by order, owner and index, checked when in brings rows, then put in
-	// place. False when nothing changed.
-	tl::expected<bool, ErrorContext> Publish(uint32_t table, incoming_rows const& in, load_refusal* refusal,
+	// place. Refused leaves an Error in errors for every clash, run that is not
+	// total and dead row found, and publishes nothing; Unchanged is a change that
+	// brought and took no rows.
+	publish_result Publish(uint32_t table, incoming_rows const& in, std::vector<load_entry>& errors,
 		std::vector<run_note>* report, char const* noun, char const* change);
 
 	static counted_ptr<GridVersion const> NewGrid(GridVersion::Data&& data)

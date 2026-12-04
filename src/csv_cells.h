@@ -3,9 +3,12 @@
 
 // Cell readers shared by the CSV front ends. Not a public header.
 
+#include "load_entries.h"
 #include "tabular/rows_csv.h"
 
 #include <charconv>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -72,26 +75,46 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 tl::expected<cell, ErrorContext> ReadCell(table_def const& def, uint32_t column, std::string_view text,
 	hash_names& names, uint32_t line);
 
-// A refused Load, told in the file's terms: the lines of the rows it names,
-// as lineOf(row) gives them, and the label alone when it names none. The
-// rows and pivoted front ends both map Load's row indexes back this way.
-template<typename LineOf>
-ErrorContext LocateRefusal(ErrorContext error, load_refusal const& refusal, size_t count, std::string_view label,
-	LineOf const& lineOf)
+// The row a refused load's entry or its text names after marker (kCoveredBy,
+// kSameKeyAs), or SIZE_MAX when it names none.
+inline size_t RowAfter(std::string const& text, char const* marker)
 {
-	if (refusal.earlier < count)
+	size_t const at = text.rfind(marker);
+	return at == std::string::npos ? SIZE_MAX : std::strtoull(text.c_str() + at + std::strlen(marker), nullptr, 10);
+}
+
+// A refused Load, told in the file's terms: each entry's text after the label
+// and line of the row it names (the path's second segment), the rows it names
+// in its text as the lines lineOf(row) gives them, and the label alone when it
+// names none. The rows and pivoted front ends both map Load's row indexes back
+// this way.
+template<typename LineOf>
+ErrorContext LocateRefusal(load_record const& record, size_t count, std::string_view label, LineOf const& lineOf)
+{
+	std::string text;
+	for (load_entry const& entry : record.validation)
 	{
-		error = std::move(error).with("same key as line ", lineOf(refusal.earlier));
+		std::string what = entry.text;
+		for (char const* marker : {kCoveredBy, kSameKeyAs})
+		{
+			size_t const other = RowAfter(what, marker);
+			if (other < count)
+			{
+				what = cc(what.substr(0, what.rfind(marker)), std::string(marker).replace(std::string(marker).rfind("row"), 3, "line"), lineOf(other));
+			}
+		}
+		std::string where(label);
+		if (entry.path.size() > 1 && entry.path[1].size() > 2 && entry.path[1].front() == '[')
+		{
+			size_t const row = std::strtoull(entry.path[1].c_str() + 1, nullptr, 10);
+			if (row < count)
+			{
+				where = cc(where, ":", lineOf(row));
+			}
+		}
+		text = cc(text, text.empty() ? "" : "; ", where, ": ", what);
 	}
-	if (refusal.covered_by < count)
-	{
-		error = std::move(error).with("covered by line ", lineOf(refusal.covered_by));
-	}
-	if (refusal.row < count)
-	{
-		return std::move(error).with(cc(std::string(), label, ":", lineOf(refusal.row)));
-	}
-	return std::move(error).with(std::string(label));
+	return ErrorContext(ErrorCode::InvalidArgument, text);
 }
 
 tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows const& command);

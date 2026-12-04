@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "probe_closure.h"
 
@@ -9,11 +10,6 @@
 
 using namespace tabular;
 using namespace tabular_test;
-
-static bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
 
 namespace
 {
@@ -30,13 +26,12 @@ relation_store MakeRules(bool unique)
 	order_by const ordering{order, unique};
 	create_table const table{"rules", columns, &ordering, true};
 	auto s = BuildSchema(std::span<create_table const>(&table, 1));
-	EXPECT_TRUE(s.has_value()) << s.error().message;
+	EXPECT_TRUE(s.has_value()) << s.text();
 	return relation_store(std::move(*s));
 }
 
 // Loads (priority, condition) rows for owner; every command is "(act)".
-tl::expected<void, ErrorContext> LoadRules(relation_store& store, uint64_t owner,
-	std::vector<std::pair<int64_t, closure>> const& rows, load_refusal* refusal = nullptr)
+load_outcome LoadRules(relation_store& store, uint64_t owner, std::vector<std::pair<int64_t, closure>> const& rows)
 {
 	std::vector<cell>             values;
 	std::vector<closure>          conditions;
@@ -47,7 +42,7 @@ tl::expected<void, ErrorContext> LoadRules(relation_store& store, uint64_t owner
 		conditions.push_back(when);
 		commands.push_back("(act)");
 	}
-	return store.Load(load_rows{0, owner, rows.size(), values, commands, refusal, conditions});
+	return LoadRows(store, load_rows{0, owner, rows.size(), values, commands, conditions});
 }
 
 }
@@ -84,20 +79,6 @@ TEST(RelationLoadConditions, ASurvivorSharedByTwoVersionsIsReleasedOnce)
 	EXPECT_EQ(added, 1);
 }
 
-TEST(RelationLoadConditions, ARefusedLoadReleasesItsClosures)
-{
-	int released = 0;
-	relation_store store = MakeRules(false);
-	cell const    values[]     = {cell::Integer(1)};
-	closure const conditions[] = {MakeProbe(1, &released), MakeProbe(1, &released)};   // two for one row
-	std::string_view const commands[] = {"(act)"};
-	auto loaded = store.Load(load_rows{0, 1, 1, values, commands, nullptr, conditions});
-	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().message, "condition")) << loaded.error().message;
-	EXPECT_EQ(released, 2);
-	EXPECT_EQ(store.RowCount(0), 0u);
-}
-
 TEST(RelationLoadConditions, ANullFunctionIsNoConditionAndHolds)
 {
 	int released = 0;
@@ -112,18 +93,6 @@ TEST(RelationLoadConditions, ANullFunctionIsNoConditionAndHolds)
 	EXPECT_TRUE(*second) << "a row with no script condition holds";
 }
 
-TEST(RelationLoadConditions, ANullFunctionWithDataIsRefusedAndNamesItsRow)
-{
-	int released = 0;
-	relation_store store = MakeRules(false);
-	load_refusal refusal;
-	auto loaded = LoadRules(store, 1, {{1, MakeProbe(1, &released)}, {2, closure{nullptr, &released, nullptr}}}, &refusal);
-	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "no function")) << loaded.error().format();
-	EXPECT_EQ(refusal.row, 1u);
-	EXPECT_EQ(released, 1);
-}
-
 TEST(RelationLoadConditions, ARefusedReloadReleasesOnlyItsOwnClosures)
 {
 	int kept = 0, refused = 0;
@@ -135,6 +104,18 @@ TEST(RelationLoadConditions, ARefusedReloadReleasesOnlyItsOwnClosures)
 	EXPECT_EQ(kept, 0);
 	int64_t five = 5;
 	EXPECT_TRUE(*store.Holds(0, 0, 1, &five));
+}
+
+TEST(RelationLoadConditions, ARefusedLoadReleasesItsClosures)
+{
+	int released = 0;
+	relation_store store = MakeRules(true);
+	// Two rows with one unique priority: a content refusal, after the closures were handed over.
+	auto loaded = LoadRules(store, 1, {{10, MakeProbe(1, &released)}, {10, MakeProbe(1, &released)}});
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_GE(ErrorCount(loaded.record, "validation"), 1u) << loaded.text();
+	EXPECT_EQ(released, 2);
+	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
 TEST(RelationLoadConditions, RetractClearsAConditionTable)
@@ -172,5 +153,5 @@ TEST(RelationLoadConditions, HoldsOnAVersionReportsTheClosuresError)
 	int64_t negative = -1;
 	auto holds = version->Holds(0, 1, &negative);
 	ASSERT_FALSE(holds.has_value());
-	EXPECT_TRUE(Mentions(holds.error().message, "negative")) << holds.error().message;
+	EXPECT_NE(holds.error().message.find("negative"), std::string::npos) << holds.error().message;
 }

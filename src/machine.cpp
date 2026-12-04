@@ -1,6 +1,7 @@
 #include "tabular/machine.h"
 
 #include "float_text.h"
+#include "load_entries.h"
 #include "machine_internal.h"
 #include "relation_internal.h"
 #include "version_checks.h"
@@ -1203,10 +1204,10 @@ tl::expected<detail::prepared_clause, ErrorContext> ProveClause(machine_def cons
 	if (t.pick == pick_policy::Best)
 	{
 		detail::kept_runs kept;
-		auto proved = detail::CheckBest(subject, domains, nullptr, report, &kept);
-		if (!proved)
+		std::vector<load_entry> refused;
+		if (!detail::CheckBest(subject, domains, refused, report, &kept))
 		{
-			return tl::make_unexpected(std::move(proved.error()));
+			return tl::make_unexpected(EntriesError(refused));
 		}
 		// Proof only: a step reads cuts, groups and lists, never closed or
 		// listed, and the vectors grew by appending, so they hold up to twice
@@ -1227,10 +1228,10 @@ tl::expected<detail::prepared_clause, ErrorContext> ProveClause(machine_def cons
 		// and 0 when none hold, so a tuple with no run is an empty run. A
 		// weighted draw needs a row; Load proved every run's weights draw.
 		std::vector<detail::row_span> runs;
-		auto proved = detail::CheckRuns(subject, domains, t.pick == pick_policy::Weighted, report, runs);
-		if (!proved)
+		std::vector<load_entry> refused;
+		if (!detail::CheckRuns(subject, domains, t.pick == pick_policy::Weighted, refused, report, runs))
 		{
-			return tl::make_unexpected(std::move(proved.error()));
+			return tl::make_unexpected(EntriesError(refused));
 		}
 		out.rowRuns = immutable_array<detail::row_span>::FromArray(runs.data(), runs.size());
 	}

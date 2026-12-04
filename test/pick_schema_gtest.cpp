@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 
@@ -8,6 +9,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 static bool Mentions(std::string const& message, std::string_view text)
 {
@@ -33,7 +35,7 @@ std::vector<add_column> Columns()
 uint32_t const kByLabel[] = {0};
 order_by const kOrder{kByLabel, false};
 
-tl::expected<schema, ErrorContext> Build(std::vector<add_column> const& declared,
+outcome<schema> Build(std::vector<add_column> const& declared,
 	std::span<add_input const> inputs = kInputs, pick_policy pick = pick_policy::Best,
 	uint32_t output = UINT32_MAX, order_by const* order = &kOrder, bool read_only = true)
 {
@@ -51,9 +53,15 @@ tl::expected<schema, ErrorContext> Build(std::vector<add_column> const& declared
 	return BuildSchema(std::span<create_table const>(&t, 1));
 }
 
-std::string Refusal(tl::expected<schema, ErrorContext> const& s)
+std::string Refusal(outcome<schema> const& s)
 {
-	return s ? std::string() : s.error().message;
+	return s ? std::string() : s.text();
+}
+
+// The build was refused and an entry says `text`.
+bool Refused(outcome<schema> const& s, std::string_view text)
+{
+	return !s && HasError(s.record, "validation", text);
 }
 
 }
@@ -61,7 +69,7 @@ std::string Refusal(tl::expected<schema, ErrorContext> const& s)
 TEST(PickSchema, APickedTableResolvesItsShape)
 {
 	auto s = Build(Columns());
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	table_def const& def = s->tables()[0];
 	EXPECT_EQ(def.pick, pick_policy::Best);
 	EXPECT_EQ(def.ranking, 1u);
@@ -75,40 +83,40 @@ TEST(PickSchema, APickedTableResolvesItsShape)
 TEST(PickSchema, InputsAreNamedOnceAndAreDoublesOrFlags)
 {
 	add_input const twice[] = {{"mode", column_type::Flags}, {"mode", column_type::Double}};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), twice)), "input 'mode' twice")) << Refusal(Build(Columns(), twice));
+	EXPECT_TRUE(Refused(Build(Columns(), twice), "input 'mode' twice")) << Refusal(Build(Columns(), twice));
 	add_input const wrong[] = {{"mode", column_type::Flags}, {"t", column_type::Int}};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), wrong)), "a double or a flag set")) << Refusal(Build(Columns(), wrong));
+	EXPECT_TRUE(Refused(Build(Columns(), wrong), "a double or a flag set")) << Refusal(Build(Columns(), wrong));
 }
 
 TEST(PickSchema, AColumnReadsAnInputOfItsKind)
 {
 	auto columns = Columns();
 	columns[2].input = UINT32_MAX;
-	EXPECT_TRUE(Mentions(Refusal(Build(columns)), "names the double input")) << Refusal(Build(columns));
+	EXPECT_TRUE(Refused(Build(columns), "names the double input")) << Refusal(Build(columns));
 
 	columns = Columns();
 	columns[2].input = 0;   // a band over the flags input
-	EXPECT_TRUE(Mentions(Refusal(Build(columns)), "reads input 'mode'")) << Refusal(Build(columns));
+	EXPECT_TRUE(Refused(Build(columns), "reads input 'mode'")) << Refusal(Build(columns));
 
 	columns = Columns();
 	columns[3].input = 1;   // an int column reading an input
-	EXPECT_TRUE(Mentions(Refusal(Build(columns)), "only a band or a flags column")) << Refusal(Build(columns));
+	EXPECT_TRUE(Refused(Build(columns), "only a band or a flags column")) << Refusal(Build(columns));
 
 	columns = Columns();
 	columns[1].input = 5;
-	EXPECT_TRUE(Mentions(Refusal(Build(columns)), "reads input 5")) << Refusal(Build(columns));
+	EXPECT_TRUE(Refused(Build(columns), "reads input 5")) << Refusal(Build(columns));
 }
 
 TEST(PickSchema, OneRankingColumnAndOneScriptCondition)
 {
 	auto columns = Columns();
 	columns.push_back({"also", column_type::Flags, false, 0});
-	EXPECT_TRUE(Mentions(Refusal(Build(columns)), "ranks by two")) << Refusal(Build(columns));
+	EXPECT_TRUE(Refused(Build(columns), "ranks by two")) << Refusal(Build(columns));
 
 	columns = Columns();
 	columns.push_back({"when", column_type::Condition});
 	columns.push_back({"unless", column_type::Condition});
-	EXPECT_TRUE(Mentions(Refusal(Build(columns)), "one script condition")) << Refusal(Build(columns));
+	EXPECT_TRUE(Refused(Build(columns), "one script condition")) << Refusal(Build(columns));
 }
 
 TEST(PickSchema, OnlyABestTableMayBeMutableAndAPickIsOrderedByItsKeys)
@@ -118,13 +126,13 @@ TEST(PickSchema, OnlyABestTableMayBeMutableAndAPickIsOrderedByItsKeys)
 	EXPECT_EQ(Refusal(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, &kOrder, false)), "");
 	auto unranked = Columns();
 	unranked[1].input = UINT32_MAX;
-	EXPECT_TRUE(Mentions(Refusal(Build(unranked, kInputs, pick_policy::All, UINT32_MAX, &kOrder, false)),
+	EXPECT_TRUE(Refused(Build(unranked, kInputs, pick_policy::All, UINT32_MAX, &kOrder, false),
 		"read-only")) << Refusal(Build(unranked, kInputs, pick_policy::All, UINT32_MAX, &kOrder, false));
 	uint32_t const byClip[] = {3};
 	order_by const clipOrder{byClip, false};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, &clipOrder)),
+	EXPECT_TRUE(Refused(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, &clipOrder),
 		"starts with its keys")) << Refusal(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, &clipOrder));
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, nullptr)),
+	EXPECT_TRUE(Refused(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, nullptr),
 		"starts with its keys"));
 }
 
@@ -133,27 +141,27 @@ TEST(PickSchema, AnOrTableNamesAFlagsOutput)
 	auto columns = Columns();
 	columns[1].input = UINT32_MAX;   // req becomes a plain flags value: the output
 	EXPECT_TRUE(Build(columns, kInputs, pick_policy::Or, 1).has_value());
-	EXPECT_TRUE(Mentions(Refusal(Build(columns, kInputs, pick_policy::Or)), "names its output"));
-	EXPECT_TRUE(Mentions(Refusal(Build(columns, kInputs, pick_policy::Or, 3)), "output 'clip' is not a flag set"));
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), kInputs, pick_policy::Best, 1)), "only an or table"));
+	EXPECT_TRUE(Refused(Build(columns, kInputs, pick_policy::Or), "names its output"));
+	EXPECT_TRUE(Refused(Build(columns, kInputs, pick_policy::Or, 3), "output 'clip' is not a flag set"));
+	EXPECT_TRUE(Refused(Build(Columns(), kInputs, pick_policy::Best, 1), "only an or table"));
 }
 
 TEST(PickSchema, ABandIsAConditionNotAValue)
 {
 	auto columns = Columns();
 	columns[2].key = true;
-	EXPECT_TRUE(Mentions(Refusal(Build(columns)), "cannot be a key"));
+	EXPECT_TRUE(Refused(Build(columns), "cannot be a key"));
 
 	uint32_t const byBand[] = {0, 2};
 	order_by const bandOrder{byBand, false};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, &bandOrder)),
+	EXPECT_TRUE(Refused(Build(Columns(), kInputs, pick_policy::Best, UINT32_MAX, &bandOrder),
 		"cannot be in an order"));
 
 	auto s = Build(Columns());
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	cell const row[] = {cell::Integer(1), cell::Integer(0), cell::Vector(0.0f, 1.0f), cell::Integer(7)};
-	ASSERT_TRUE(store.Load(load_rows{0, 1, 1, row}).has_value());
+	ASSERT_TRUE(LoadRows(store, load_rows{0, 1, 1, row}).has_value());
 	auto ranking = store.Value(0, 0, 1);
 	EXPECT_EQ(ranking.i, 0) << "the ranking column is still a value";
 }
@@ -161,7 +169,7 @@ TEST(PickSchema, ABandIsAConditionNotAValue)
 TEST(PickSchema, ABandCellIsWrittenAsARange)
 {
 	auto s = Build(Columns());
-	ASSERT_TRUE(s.has_value()) << s.error().message;
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	EXPECT_TRUE(LoadCsv(store, csv_rows{0, 1, "label,req,window,clip\n1,0,0..1,7\n", "l.csv"}).has_value());
 	auto bad = LoadCsv(store, csv_rows{0, 1, "label,req,window,clip\n1,0,0.25,7\n", "l.csv"});
@@ -172,7 +180,7 @@ TEST(PickSchema, ABandCellIsWrittenAsARange)
 TEST(PickSchema, ABestTablesBandInputDeclaresARange)
 {
 	add_input const unranged[] = {{"mode", column_type::Flags}, {"t", column_type::Double}};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), unranged)), "declares no range")) << Refusal(Build(Columns(), unranged));
+	EXPECT_TRUE(Refused(Build(Columns(), unranged), "declares no range")) << Refusal(Build(Columns(), unranged));
 	auto columns = Columns();
 	columns[1].input = UINT32_MAX;   // an all table does not rank
 	EXPECT_EQ(Refusal(Build(columns, unranged, pick_policy::All)), "") << "only a best table needs one";
@@ -181,34 +189,34 @@ TEST(PickSchema, ABestTablesBandInputDeclaresARange)
 TEST(PickSchema, ARangeIsOnADoubleAndRunsLowToHigh)
 {
 	add_input const onFlags[] = {{"mode", column_type::Flags, true, 0.0f, 1.0f}, {"t", column_type::Double, true, 0.0f, 1.0f}};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), onFlags)), "only a double has a range"));
+	EXPECT_TRUE(Refused(Build(Columns(), onFlags), "only a double has a range"));
 	add_input const backwards[] = {{"mode", column_type::Flags}, {"t", column_type::Double, true, 1.0f, 0.0f}};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), backwards)), "lo < hi"));
+	EXPECT_TRUE(Refused(Build(Columns(), backwards), "lo < hi"));
 	add_input const infinite[] = {{"mode", column_type::Flags}, {"t", column_type::Double, true, 0.0f, INFINITY}};
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), infinite)), "lo < hi"));
+	EXPECT_TRUE(Refused(Build(Columns(), infinite), "lo < hi"));
 }
 
 // Declarations the builder used to accept and ignore: each looked like
 // behaviour and did nothing.
 TEST(PickSchema, ABandOrInputOnATableWithNoPickIsRefused)
 {
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), kInputs, pick_policy::None)), "has no pick"))
+	EXPECT_TRUE(Refused(Build(Columns(), kInputs, pick_policy::None), "has no pick"))
 		<< Refusal(Build(Columns(), kInputs, pick_policy::None));
 
 	// Inputs alone, with no column reading them, are just as unread.
 	auto none = Columns();
 	none[1] = {"req", column_type::Flags};
 	none[2] = {"window", column_type::Int};
-	EXPECT_TRUE(Mentions(Refusal(Build(none, kInputs, pick_policy::None)), "has no pick"))
+	EXPECT_TRUE(Refused(Build(none, kInputs, pick_policy::None), "has no pick"))
 		<< Refusal(Build(none, kInputs, pick_policy::None));
 
 	// Without inputs, a column that reads one has nothing to name.
-	EXPECT_TRUE(Mentions(Refusal(Build(Columns(), {}, pick_policy::None)), "reads input"))
+	EXPECT_TRUE(Refused(Build(Columns(), {}, pick_policy::None), "reads input"))
 		<< Refusal(Build(Columns(), {}, pick_policy::None));
 	auto bandOnly = Columns();
 	bandOnly[1] = {"req", column_type::Flags};
 	bandOnly[2].input = UINT32_MAX;
-	EXPECT_TRUE(Mentions(Refusal(Build(bandOnly, {}, pick_policy::None)), "names the double input"))
+	EXPECT_TRUE(Refused(Build(bandOnly, {}, pick_policy::None), "names the double input"))
 		<< Refusal(Build(bandOnly, {}, pick_policy::None));
 
 	EXPECT_EQ(Refusal(Build(none, {}, pick_policy::None)), "") << "a table that reads no input has no pick to need";
@@ -217,12 +225,12 @@ TEST(PickSchema, ABandOrInputOnATableWithNoPickIsRefused)
 TEST(PickSchema, ARankingColumnOnAnAllOrOrTableIsRefused)
 {
 	auto all = Columns();
-	EXPECT_TRUE(Mentions(Refusal(Build(all, kInputs, pick_policy::All)), "only a best table ranks"))
+	EXPECT_TRUE(Refused(Build(all, kInputs, pick_policy::All), "only a best table ranks"))
 		<< Refusal(Build(all, kInputs, pick_policy::All));
 
 	auto ord = Columns();
 	ord.push_back({"bits", column_type::Flags});
-	EXPECT_TRUE(Mentions(Refusal(Build(ord, kInputs, pick_policy::Or, 4)), "only a best table ranks"))
+	EXPECT_TRUE(Refused(Build(ord, kInputs, pick_policy::Or, 4), "only a best table ranks"))
 		<< Refusal(Build(ord, kInputs, pick_policy::Or, 4));
 
 	ord[1].input = UINT32_MAX;

@@ -4,8 +4,7 @@
 // Internal to Tabular: what a best table's version must be before it is
 // published, read off the run layout. Not a public header.
 
-#include "Errors/errorcontext.h"
-#include <expected/include/tl/expected.hpp>
+#include "Support/load_record.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +16,6 @@ namespace tabular
 {
 
 struct domain_def;
-struct load_refusal;
 struct run_note;
 struct table_def;
 struct table_rows;
@@ -104,23 +102,26 @@ struct check_subject
 };
 
 // Every key tuple in the domain has a total run; in those runs no two owners'
-// rows with equal flags overlap and no row is dead. The first failure in key
-// order is refused; refusal, if given, names the fresh rows at fault. A run
-// outside the domain is an orphan, appended to report if given; a survey
-// appends every run that is not total too, and refuses nothing. Load and a
-// machine's Prepare differ only in the domain they pass: keep, if given,
-// receives every in-domain run's layout, one per tuple in domain order, with
-// the rows named by their numbers in subject.rows.
-tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_domains const& domains,
-	load_refusal* refusal, std::vector<run_note>* report, kept_runs* keep = nullptr);
+// rows with equal flags overlap and no row is dead. False when one does not:
+// errors gets an Error for each run that overlaps or is not total and for each
+// dead row, in key order, with the load's row at fault as the path's second
+// segment when the change brought one (a dead row's text ends "covered by row N"
+// when a fresh row covers it). A run outside the domain is an orphan, appended
+// to report if given; a survey appends every run that is not total too, and
+// refuses nothing. Load and a machine's Prepare differ only in the domain they
+// pass: keep, if given, receives every in-domain run's layout, one per tuple in
+// domain order, with the rows named by their numbers in subject.rows.
+bool CheckBest(check_subject const& subject, key_domains const& domains, std::vector<load_entry>& errors,
+	std::vector<run_note>* report, kept_runs* keep = nullptr);
 
 // A table picked without a layout (an or or a weighted table), over a
 // machine clause's domain: runs receives each in-domain run's version rows,
 // one per tuple in domain order, a tuple no run has as an empty span. A run
 // outside the domain is an orphan, appended to report if given. With
-// everyTuple (a weighted draw needs a row) a tuple no run has is refused.
-tl::expected<void, ErrorContext> CheckRuns(check_subject const& subject, key_domains const& domains, bool everyTuple,
-	std::vector<run_note>* report, std::vector<row_span>& runs);
+// everyTuple (a weighted draw needs a row) a tuple no run has is refused: false,
+// with an Error in errors for each such tuple.
+bool CheckRuns(check_subject const& subject, key_domains const& domains, bool everyTuple,
+	std::vector<load_entry>& errors, std::vector<run_note>* report, std::vector<row_span>& runs);
 
 }
 

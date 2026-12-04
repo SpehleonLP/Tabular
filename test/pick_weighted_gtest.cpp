@@ -2,6 +2,7 @@
 #include "tabular/document.h"
 #include "tabular/draw.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 
@@ -14,6 +15,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 namespace
 {
@@ -58,8 +60,7 @@ struct loot_row
 	int64_t item;
 };
 
-tl::expected<void, ErrorContext> LoadLoot(relation_store& store, std::vector<loot_row> const& rows, uint64_t owner = 1,
-	load_refusal* refusal = nullptr)
+load_outcome LoadLoot(relation_store& store, std::vector<loot_row> const& rows, uint64_t owner = 1)
 {
 	std::vector<cell> values;
 	for (loot_row const& r : rows)
@@ -68,7 +69,7 @@ tl::expected<void, ErrorContext> LoadLoot(relation_store& store, std::vector<loo
 		values.push_back(cell::Real(r.weight));
 		values.push_back(cell::Integer(r.item));
 	}
-	return store.Load(load_rows{0, owner, rows.size(), values, {}, refusal});
+	return LoadRows(store, load_rows{0, owner, rows.size(), values});
 }
 
 // The item drawn for a kind at (seed, site); -1 for no run.
@@ -163,7 +164,7 @@ TEST(PickWeighted, ATableWithNoKeysIsOneDistribution)
 {
 	relation_store store = StoreFrom(kKeyless);
 	std::vector<cell> values = {cell::Real(1), cell::Integer(0), cell::Real(3), cell::Integer(1)};
-	ASSERT_EQ(RefusalOf(store.Load(load_rows{0, 1, 2, values})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadRows(store, load_rows{0, 1, 2, values})), "(accepted)");
 	int heads = 0;
 	for (uint64_t site = 0; site < 8000; ++site)
 	{
@@ -237,10 +238,10 @@ TEST(PickWeightedLoad, AZeroNegativeOrNonFiniteWeightIsRefusedNamingItsRow)
 	for (double weight : bad)
 	{
 		relation_store store = StoreFrom(kLoot);
-		load_refusal   refusal;
-		std::string const refused = RefusalOf(LoadLoot(store, {{1, 1, 10}, {1, weight, 20}}, 1, &refusal));
+		auto refusedLoad = LoadLoot(store, {{1, 1, 10}, {1, weight, 20}}, 1);
+		std::string const refused = RefusalOf(refusedLoad);
 		EXPECT_TRUE(Mentions(refused, "weight 'w'")) << weight << ": " << refused;
-		EXPECT_EQ(refusal.row, 1u) << weight;
+		EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(1))) << weight;
 		EXPECT_EQ(store.RowCount(0), 0u) << "all or none";
 	}
 }
@@ -264,21 +265,21 @@ TEST(PickWeightedLoad, ARunWhoseTotalOverflowsIsRefused)
 	double const huge = std::numeric_limits<double>::max();
 	{
 		relation_store store = StoreFrom(kLoot);
-		load_refusal   refusal;
-		std::string const refused = RefusalOf(LoadLoot(store, {{1, huge, 10}, {2, 1, 20}, {1, huge, 11}}, 1, &refusal));
+		auto refusedLoad = LoadLoot(store, {{1, huge, 10}, {2, 1, 20}, {1, huge, 11}}, 1);
+		std::string const refused = RefusalOf(refusedLoad);
 		EXPECT_TRUE(Mentions(refused, "total")) << refused;
 		EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
-		EXPECT_EQ(refusal.row, 2u);
+		EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(2)));
 		EXPECT_EQ(store.RowCount(0), 0u);
 	}
 	{
 		// The run is made of two owners' rows; neither load alone overflows.
 		relation_store store = StoreFrom(kLoot);
 		ASSERT_EQ(RefusalOf(LoadLoot(store, {{1, huge, 10}}, 1)), "(accepted)");
-		load_refusal refusal;
-		std::string const refused = RefusalOf(LoadLoot(store, {{1, huge, 11}}, 2, &refusal));
+		auto refusedLoad = LoadLoot(store, {{1, huge, 11}}, 2);
+		std::string const refused = RefusalOf(refusedLoad);
 		EXPECT_TRUE(Mentions(refused, "total")) << refused;
-		EXPECT_EQ(refusal.row, 0u);
+		EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0)));
 		EXPECT_EQ(store.RowCount(0), 1u);
 	}
 }
@@ -326,7 +327,7 @@ std::string SchemaRefusal(std::string_view source)
 std::string BuildRefusal(create_table const& table)
 {
 	auto s = BuildSchema(std::span<create_table const>(&table, 1));
-	return s ? std::string("(accepted)") : s.error().format();
+	return s ? std::string("(accepted)") : s.text();
 }
 
 }
@@ -486,5 +487,5 @@ TEST(PickWeightedSchema, AGridCannotNameAWeight)
 	t.weight = 0;
 	auto s = BuildSchema(std::span<create_table const>(&t, 1));
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().message, "grid")) << s.error().message;
+	EXPECT_TRUE(Mentions(s.text(), "grid")) << s.text();
 }

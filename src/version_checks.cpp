@@ -2,6 +2,7 @@
 
 #include "float_text.h"
 #include "layout.h"
+#include "load_entries.h"
 #include "relation_internal.h"
 
 #include "Support/strings.h"
@@ -57,11 +58,9 @@ size_t SortTuples(std::vector<int64_t>& tuples, size_t width, size_t count, bool
 // Calls onRun(first, last, tuple, inDomain) for every key run, and with
 // first == last for every tuple of the domain no run has, in key order, which
 // is row order: the keys lead the order. A run that sorts before the next
-// tuple matched none of the earlier ones, so it is outside the domain. Stops
-// at the first error a callback returns.
+// tuple matched none of the earlier ones, so it is outside the domain.
 template<typename OnRun>
-tl::expected<void, ErrorContext> WalkDomain(table_rows const& rows, uint32_t keys, key_domains const& domains,
-	OnRun&& onRun)
+void WalkDomain(table_rows const& rows, uint32_t keys, key_domains const& domains, OnRun&& onRun)
 {
 	size_t const n = rows.RowCount();
 	auto keyAt = [&](size_t r, uint32_t k) { return rows.cells[r * rows.valueCount + rows.orderSlots[k]].i; };
@@ -96,16 +95,15 @@ tl::expected<void, ErrorContext> WalkDomain(table_rows const& rows, uint32_t key
 	};
 	std::vector<int64_t> runKey(keys);
 	size_t               r = 0;
-	auto orphan = [&]() -> tl::expected<void, ErrorContext>
+	auto orphan = [&]()
 	{
 		size_t const e = runEnd(r);
 		for (uint32_t k = 0; k < keys; ++k)
 		{
 			runKey[k] = keyAt(r, k);
 		}
-		auto ok = onRun(r, e, std::span<int64_t const>(runKey), false);
+		onRun(r, e, std::span<int64_t const>(runKey), false);
 		r = e;
-		return ok;
 	};
 
 	for (size_t t = 0; t < domains.count; ++t)
@@ -113,29 +111,16 @@ tl::expected<void, ErrorContext> WalkDomain(table_rows const& rows, uint32_t key
 		std::span<int64_t const> const tuple(domains.tuples.data() + t * keys, keys);
 		while (r < n && compareRun(r, tuple) < 0)
 		{
-			auto ok = orphan();
-			if (!ok)
-			{
-				return ok;
-			}
+			orphan();
 		}
-		size_t const e  = r < n && compareRun(r, tuple) == 0 ? runEnd(r) : r;
-		auto         ok = onRun(r, e, tuple, true);
-		if (!ok)
-		{
-			return ok;
-		}
+		size_t const e = r < n && compareRun(r, tuple) == 0 ? runEnd(r) : r;
+		onRun(r, e, tuple, true);
 		r = e;
 	}
 	while (r < n)
 	{
-		auto ok = orphan();
-		if (!ok)
-		{
-			return ok;
-		}
+		orphan();
 	}
-	return {};
 }
 
 std::string TupleText(std::span<int64_t const> tuple)
@@ -369,18 +354,17 @@ public:
 
 	// A dependent's gap may be older than the change that found it, so its
 	// refusal says the dependent is not total, not that the change broke it.
-	ErrorContext NotTotal(std::string const& key, std::optional<std::vector<float>> const& hole,
+	std::string NotTotal(std::string const& key, std::optional<std::vector<float>> const& hole,
 		std::string const& why, std::string_view source) const
 	{
-		ErrorContext error = _axes.empty()
-			? ErrorContext(ErrorCode::DataCorrupt, "table '", _def.name, "' key (", key, ") has ", NoDefault(), why)
-			: ErrorContext(ErrorCode::DataCorrupt, "table '", _def.name, "' key (", key, "): ", WhereText(*hole), " has ", NoDefault(), why);
+		std::string text = _axes.empty()
+			? cc(std::string("table '"), _def.name, "' key (", key, ") has ", NoDefault(), why)
+			: cc(std::string("table '"), _def.name, "' key (", key, "): ", WhereText(*hole), " has ", NoDefault(), why);
 		if (source.empty())
 		{
-			return error;
+			return text;
 		}
-		return std::move(error).with("table '", _def.name, "' takes a key domain from table '", source,
-			"', and is not total");
+		return cc(std::string("table '"), _def.name, "' takes a key domain from table '", source, "', and is not total: ", text);
 	}
 
 private:
@@ -602,32 +586,36 @@ void ResolveDomain(table_rows const& rows, key_domains& domains)
 	domains.count = SortTuples(domains.tuples, keys, count + added, true);
 }
 
-tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_domains const& domains,
-	load_refusal* refusal, std::vector<run_note>* report, kept_runs* keep)
+bool CheckBest(check_subject const& subject, key_domains const& domains, std::vector<load_entry>& errors,
+	std::vector<run_note>* report, kept_runs* keep)
 {
 	table_def const&  def  = subject.def;
 	table_rows const& rows = subject.rows;
 	run_reader        reader(def, rows, keep);
 	size_t const      dims = reader.Dims();
+	bool              ok   = true;
 
 	auto isFresh = [&](size_t r) { return subject.fresh[r] != SIZE_MAX; };
 	auto label = [&](size_t r)
 	{
 		return isFresh(r) ? cc(std::string(subject.noun), " ", subject.fresh[r]) : reader.SurvivorText(r);
 	};
-	auto refuseRow = [&](size_t row, size_t coveredBy)
+	// A refusal names the load's row at fault when the change brought one; a run
+	// it brings no row to is the table's.
+	auto refuse = [&](size_t freshRow, std::string&& text)
 	{
-		if (refusal)
+		ok = false;
+		std::vector<std::string> path{SectionSegment(def)};
+		if (freshRow != SIZE_MAX)
 		{
-			refusal->row        = row;
-			refusal->covered_by = coveredBy;
+			path.push_back(IndexSegment(freshRow));
 		}
+		PushEntry(errors, load_severity::Error, path, 0, 0, std::move(text));
 	};
 
 	// An in-domain tuple no run has is a run of no rows: its layout has no
 	// groups, so its hole is the low corner of the band inputs.
 	auto onRun = [&](size_t start, size_t end, std::span<int64_t const> key, bool inDomain)
-		-> tl::expected<void, ErrorContext>
 	{
 		if (!inDomain)
 		{
@@ -635,7 +623,7 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 			{
 				report->push_back(run_note{subject.table, run_status::Orphan, KeyCells(key), start});
 			}
-			return {};
+			return;
 		}
 		reader.Lay(start, end);
 		if (subject.survey)
@@ -644,7 +632,7 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 			{
 				report->push_back(run_note{subject.table, run_status::NotTotal, KeyCells(key), start < end ? start : SIZE_MAX});
 			}
-			return {};
+			return;
 		}
 		size_t firstFresh = SIZE_MAX;
 		for (size_t i = start; i < end && firstFresh == SIZE_MAX; ++i)
@@ -658,7 +646,9 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 		// among owners. Checked before the dead rows, which would report the
 		// same pair as a shadowed row. One owner's rows overlapping is
 		// priority by row order. Every row counts, conditional or not, and every
-		// pair: a run that just entered the domain was never checked before.
+		// pair: a run that just entered the domain was never checked before. The
+		// run's first overlap is the one named; its other rows are not read
+		// further, since a run that overlaps is not a layout to total.
 		for (size_t b = start + 1; b < end; ++b)
 		{
 			for (size_t a = start; a < b; ++a)
@@ -668,16 +658,17 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 				{
 					continue;
 				}
-				refuseRow(isFresh(b) ? subject.fresh[b] : subject.fresh[a], SIZE_MAX);
 				auto claimant = [&](size_t s)
 				{
 					return isFresh(s) ? cc(std::string("owner "), rows.owners[s], "'s ", subject.noun, " ", subject.fresh[s])
 					                  : reader.SurvivorText(s);
 				};
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", reader.KeyText(start), "): ",
-					claimant(a), " and ", claimant(b), reader.Ranked() ? " have equal flags and overlap" : " overlap",
-					"; two owners may not claim the same inputs",
-					reader.HasEdge(a) || reader.HasEdge(b) ? "; an edge holds wherever a crossing into it can end" : ""));
+				refuse(isFresh(b) ? subject.fresh[b] : subject.fresh[a],
+					cc(std::string("table '"), def.name, "' key (", reader.KeyText(start), "): ",
+						claimant(a), " and ", claimant(b), reader.Ranked() ? " have equal flags and overlap" : " overlap",
+						"; two owners may not claim the same inputs",
+						reader.HasEdge(a) || reader.HasEdge(b) ? "; an edge holds wherever a crossing into it can end" : ""));
+				return;
 			}
 		}
 
@@ -687,7 +678,6 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 		auto hole = reader.Hole();
 		if (hole)
 		{
-			refuseRow(firstFresh, SIZE_MAX);
 			// A run the change brings no rows to was stranded by an earlier bare
 			// retract, or by this change vacating the owner's own rows from it,
 			// or it has just entered the domain; name a survivor so the author
@@ -707,7 +697,8 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 					" brings the key no row, and the version it would publish is not total (its first row is ",
 					reader.SurvivorText(start), ")");
 			}
-			return tl::make_unexpected(reader.NotTotal(TupleText(key), hole, why, subject.source));
+			refuse(firstFresh, reader.NotTotal(TupleText(key), hole, why, subject.source));
+			return;
 		}
 
 		// Dead rows: a row in no list of its group is never tried before a row
@@ -715,14 +706,16 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 		// row order (owner id, then index within the owner's change); across
 		// groups the input flags decide, but a row's own flags make it a full
 		// match outranking every other group, so only its own group can
-		// shadow it.
+		// shadow it. Every dead row of the run is named.
 		run_layout const& layout = reader.Layout();
+		bool              dead   = false;
 		for (size_t b = start; b < end; ++b)
 		{
 			if (layout.listed[b - start])
 			{
 				continue;
 			}
+			dead = true;
 			interval const* own = &boxes[(b - start) * dims];
 			bool emptyBox = false;
 			for (size_t a = 0; a < dims; ++a)
@@ -731,9 +724,9 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 			}
 			if (emptyBox)
 			{
-				refuseRow(subject.fresh[b], SIZE_MAX);
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", reader.KeyText(b), "): ",
+				refuse(subject.fresh[b], cc(std::string("table '"), def.name, "' key (", reader.KeyText(b), "): ",
 					label(b), " is never picked; its bands hold for no input"));
+				continue;
 			}
 			// The rows that take its place: those tried before it, with no script
 			// and the same flags, whose box meets its own. A row tried earlier on
@@ -747,7 +740,6 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 					covering.push_back(a);
 				}
 			}
-			refuseRow(subject.fresh[b], covering.empty() ? SIZE_MAX : subject.fresh[covering.back()]);
 			bool const one      = covering.size() == 1;
 			bool       allFresh = true;
 			std::string names;
@@ -762,26 +754,33 @@ tl::expected<void, ErrorContext> CheckBest(check_subject const& subject, key_dom
 			std::string const by = allFresh
 				? cc(std::string(subject.noun), one ? " " : "s ", names, one ? " covers it" : " cover it")
 				: cc(names, one ? " covers it" : " cover it");
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", reader.KeyText(b), "): ",
-				label(b), " is never picked; ", by));
+			std::string text = cc(std::string("table '"), def.name, "' key (", reader.KeyText(b), "): ",
+				label(b), " is never picked; ", by);
+			// The load row that tried just before it and covers it, in the load's own
+			// numbering (kCoveredBy), for a reader that names lines.
+			if (!covering.empty() && isFresh(covering.back()))
+			{
+				text = cc(text, "; ", kCoveredBy, subject.fresh[covering.back()]);
+			}
+			refuse(subject.fresh[b], std::move(text));
 		}
-		if (keep)
+		if (keep && !dead)
 		{
 			keep->runs.push_back(reader.Span());
 		}
-		return {};
 	};
 
-	return WalkDomain(rows, def.key_count, domains, onRun);
+	WalkDomain(rows, def.key_count, domains, onRun);
+	return ok;
 }
 
-tl::expected<void, ErrorContext> CheckRuns(check_subject const& subject, key_domains const& domains, bool everyTuple,
-	std::vector<run_note>* report, std::vector<row_span>& runs)
+bool CheckRuns(check_subject const& subject, key_domains const& domains, bool everyTuple,
+	std::vector<load_entry>& errors, std::vector<run_note>* report, std::vector<row_span>& runs)
 {
 	table_def const& def = subject.def;
+	bool             ok  = true;
 	runs.clear();
 	auto onRun = [&](size_t start, size_t end, std::span<int64_t const> key, bool inDomain)
-		-> tl::expected<void, ErrorContext>
 	{
 		if (!inDomain)
 		{
@@ -789,17 +788,19 @@ tl::expected<void, ErrorContext> CheckRuns(check_subject const& subject, key_dom
 			{
 				report->push_back(run_note{subject.table, run_status::Orphan, KeyCells(key), start});
 			}
-			return {};
+			return;
 		}
 		if (start == end && everyTuple)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "table '", def.name, "' key (", TupleText(key),
+			ok = false;
+			Refuse(errors, {SectionSegment(def)}, cc(std::string("table '"), def.name, "' key (", TupleText(key),
 				") has no row to draw; no row has this key, and the key is in ", subject.domain));
+			return;
 		}
 		runs.push_back(row_span{static_cast<uint32_t>(start), static_cast<uint32_t>(end - start)});
-		return {};
 	};
-	return WalkDomain(subject.rows, def.key_count, domains, onRun);
+	WalkDomain(subject.rows, def.key_count, domains, onRun);
+	return ok;
 }
 
 }

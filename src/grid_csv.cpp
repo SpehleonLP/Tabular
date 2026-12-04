@@ -1,6 +1,8 @@
 #include "command_text.h"
 #include "csv_cells.h"
 #include "csv_text.h"
+#include "load_entries.h"
+#include <cstdlib>
 
 #include <string>
 #include <vector>
@@ -114,20 +116,28 @@ tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid con
 		}
 	}
 
-	grid_refusal refusal;
-	auto loaded = store.LoadGrid(load_grid{command.table, command.owner, rowKeys, columnKeys, values, strings, &refusal});
-	if (!loaded)
+	load_record record;
+	if (!store.LoadGrid(load_grid{command.table, command.owner, rowKeys, columnKeys, values, strings}, record))
 	{
-		ErrorContext error = std::move(loaded.error());
-		if (refusal.row < lineOf.size())
+		ErrorContext error = EntriesError(record.validation);
+		// A clash is named by its entry's axis and index, and its text names the key it repeats.
+		for (load_entry const& entry : record.validation)
 		{
-			return tl::make_unexpected(std::move(error).with("same key as line ", lineOf[refusal.earlier_row])
-				.with(label(lineOf[refusal.row])));
-		}
-		if (refusal.column < columnKeys.size())
-		{
-			return tl::make_unexpected(std::move(error).with("header '", file.cell(refusal.column + 1, 0),
-				"' repeats header ", refusal.earlier_column + 2).with(label(headerLine)));
+			if (entry.path.size() < 3)
+			{
+				continue;
+			}
+			size_t const at      = std::strtoull(entry.path[2].c_str() + 1, nullptr, 10);
+			size_t const earlier = detail::RowAfter(entry.text, kSameKeyAs);
+			if (entry.path[1] == "rows" && at < lineOf.size() && earlier < lineOf.size())
+			{
+				return tl::make_unexpected(std::move(error).with("same key as line ", lineOf[earlier]).with(label(lineOf[at])));
+			}
+			if (entry.path[1] == "columns" && at < columnKeys.size() && earlier < columnKeys.size())
+			{
+				return tl::make_unexpected(std::move(error).with("header '", file.cell(at + 1, 0), "' repeats header ", earlier + 2)
+					.with(label(headerLine)));
+			}
 		}
 		return tl::make_unexpected(std::move(error).with(std::string(command.label)));
 	}

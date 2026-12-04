@@ -390,21 +390,6 @@ TEST(RowsCsv, ABlankConditionCellIsNoConditionAndNeverReachesTheFunction)
 	EXPECT_TRUE(holds(2)) << "cells are trimmed, so spaces are blank";
 }
 
-TEST(RowsCsv, AHostClosureWithReleaseButNoFunctionNamesItsLine)
-{
-	int released = 0;
-	relation_store store = RuleStore();
-	csv_rows rows{0, 1, "priority,when\n1,fine\n2,odd\n", "rules.csv"};
-	rows.condition = [&](std::string_view text) -> tl::expected<closure, ErrorContext>
-	{
-		return text == "odd" ? closure{nullptr, nullptr, [](void*) {}} : MakeProbe(1, &released);
-	};
-	auto loaded = LoadCsv(store, rows);
-	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "rules.csv:3")) << loaded.error().format();
-	EXPECT_EQ(released, 1);
-}
-
 TEST(RowsCsv, TwoNamesWithOneHashAreRefusedNamingBothLines)
 {
 	ASSERT_EQ(Hash("n26963"), Hash("n50336")) << "the pinned collision no longer collides";

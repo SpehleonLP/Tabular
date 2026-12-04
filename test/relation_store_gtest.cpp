@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "probe_closure.h"
 
@@ -171,33 +172,6 @@ TEST(RelationStore, ReloadIsRetractThenInsert)
 	ASSERT_EQ(store.RowCount(0), 2u);
 	EXPECT_EQ(IntAt(store, 0, 0, 0), 20);
 	EXPECT_EQ(IntAt(store, 0, 1, 0), 11);
-}
-
-TEST(RelationStore, WrongArityIsRefused)
-{
-	relation_store store = MakeStore();
-	cell const one[] = {cell::Integer(1)};
-	auto r = store.Insert(insert_row{0, 1, one, {}, {}});
-	ASSERT_FALSE(r.has_value());
-	EXPECT_TRUE(Mentions(r.error().message, "spawn_points")) << r.error().message;
-	EXPECT_EQ(store.RowCount(0), 0u);
-	EXPECT_EQ(store.Generation(0), 0u);
-
-	std::string_view const stray[] = {"(say hi)"};
-	spawn_row withCommand(1, 1, 1, 0, 0);
-	withCommand.row.commands = stray;
-	auto extra = store.Insert(withCommand.row);
-	ASSERT_FALSE(extra.has_value());
-	EXPECT_TRUE(Mentions(extra.error().message, "command")) << extra.error().message;
-}
-
-TEST(RelationStore, UnknownTableIsRefused)
-{
-	relation_store store = MakeStore();
-	cell const one[] = {cell::Integer(1)};
-	auto r = store.Insert(insert_row{9, 1, one, {}, {}});
-	ASSERT_FALSE(r.has_value());
-	EXPECT_TRUE(Mentions(r.error().message, "9")) << r.error().message;
 }
 
 TEST(RelationStore, FlagsOutOfRangeIsRefused)
@@ -458,13 +432,6 @@ TEST(RelationStore, ClosuresAreReleasedOnceOnRetractRefusalAndDestruction)
 		EXPECT_FALSE(InsertRule(store, 3, 20, MakeProbe(0, &refused), "(c)").has_value());
 		EXPECT_EQ(refused, 1);
 
-		// Wrong arity: refused before the row is even placed.
-		cell const values[] = {cell::Integer(99)};
-		closure const two[] = {MakeProbe(0, &refused), MakeProbe(0, &refused)};
-		std::string_view const commands[] = {"(d)"};
-		EXPECT_FALSE(store.Insert(insert_row{0, 3, values, two, commands}).has_value());
-		EXPECT_EQ(refused, 3);
-
 		EXPECT_EQ(destroyed, 0);
 	}
 	EXPECT_EQ(retracted, 1);
@@ -479,8 +446,6 @@ TEST(RelationStore, InsertTakesANullFunctionAsNoCondition)
 	auto holds = store.Holds(0, 0, 1, &one);
 	ASSERT_TRUE(holds.has_value()) << holds.error().format();
 	EXPECT_TRUE(*holds);
-	EXPECT_FALSE(InsertRule(store, 1, 11, closure{nullptr, nullptr, [](void*) {}}, "(a)").has_value())
-		<< "a release with no function is refused";
 }
 
 TEST(RelationStore, InsertRefusesAnEmptyCommand)

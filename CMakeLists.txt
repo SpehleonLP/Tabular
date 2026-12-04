@@ -74,12 +74,14 @@ set(TABULAR_HEADERS
 	src/machine_internal.h
 	src/pick_internal.h
 	src/relation_internal.h
+	src/load_entries.h
 	src/table_layout.h
 	src/version_checks.h
 )
 
 set(TABULAR_TEST_HEADERS
 	test/probe_closure.h
+	test/record_matchers.h
 	bench/budgets.h
 )
 

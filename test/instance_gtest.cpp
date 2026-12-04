@@ -6,6 +6,7 @@
 #include "tabular/instance.h"
 #include "tabular/machine.h"
 #include "tabular/pick.h"
+#include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
@@ -24,6 +25,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // Binding, instances and Step: a prepared machine bound to a host's getters,
 // an instance holding its current and next state vectors, and the step that

@@ -364,13 +364,11 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 		}
 	}
 
-	load_refusal refusal;
+	load_record record;
 	conditions.handedOver = true;   // Load adopts them, whatever it decides
-	auto loaded = store.Load(load_rows{command.table, command.owner, count, values, commands, &refusal,
-		conditions.list, strings, command.report});
-	if (!loaded)
+	if (!store.Load(load_rows{command.table, command.owner, count, values, commands, conditions.list, strings, command.report}, record))
 	{
-		return tl::make_unexpected(detail::LocateRefusal(std::move(loaded.error()), refusal, count, command.label,
+		return tl::make_unexpected(detail::LocateRefusal(record, count, command.label,
 			[&](size_t row) { return file.line_of_row(row + 1); }));
 	}
 	return {};

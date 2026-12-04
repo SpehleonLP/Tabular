@@ -257,12 +257,10 @@ tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows 
 		}
 	}
 
-	load_refusal refusal;
-	auto loaded = store.Load(load_rows{command.table, command.owner, lineOf.size(), values, {}, &refusal, {},
-		strings, command.report});
-	if (!loaded)
+	load_record record;
+	if (!store.Load(load_rows{command.table, command.owner, lineOf.size(), values, {}, {}, strings, command.report}, record))
 	{
-		return tl::make_unexpected(LocateRefusal(std::move(loaded.error()), refusal, lineOf.size(), command.label,
+		return tl::make_unexpected(LocateRefusal(record, lineOf.size(), command.label,
 			[&](size_t row) { return lineOf[row]; }));
 	}
 	// Only now: a refused load changes nothing, the caller's names included.

@@ -4,6 +4,7 @@
 #include "Errors/errorcontext.h"
 #include "Support/counted_ptr.hpp"
 #include "Support/counted_string.h"
+#include "Support/load_record.h"
 #include "Support/shared_array.hpp"
 #include <expected/include/tl/expected.hpp>
 
@@ -285,15 +286,18 @@ public:
 
 private:
 	explicit schema(immutable_array<table_def>&& tables) : _tables(std::move(tables)) {}
-	friend tl::expected<schema, ErrorContext> BuildSchema(std::span<create_table const> tables, uint32_t* refused_table);
+	friend std::optional<schema> BuildSchema(std::span<create_table const> tables, load_record& record);
 
 	immutable_array<table_def> _tables;
 };
 
-// refused_table, if given, is set to the number of the table whose definition
-// was refused (for a domain cycle, the first table of the loop), and otherwise
-// left alone, so a front end can name the table's place in its source.
-tl::expected<schema, ErrorContext> BuildSchema(std::span<create_table const> tables, uint32_t* refused_table = nullptr);
+// The schema the commands describe, or nullopt with every problem found in
+// record.validation. Each Error's path starts with the table ("table <name>",
+// "grid <name>" for a grid), then the column, input or key it names. Every
+// table and column is checked: a table that is refused does not stop the
+// others, a refused table's key domains are not checked, and a table whose key
+// domain names a refused table adds no entry of its own.
+std::optional<schema> BuildSchema(std::span<create_table const> tables, load_record& record);
 
 // ---- Row commands -----------------------------------------------------------
 // Every row records the owner that contributed it. Reloading a contributor is
@@ -352,22 +356,12 @@ struct retract_owner
 	std::vector<run_note>* report = nullptr;   // if given, see relation_store
 };
 
-// Which rows of a refused load were at fault, as indices into the load, so a
-// front end can name the lines its author wrote. SIZE_MAX when not a row's
-// fault; earlier is set when two rows of the load clash with each other, and
-// covered_by when row is a best table's dead row: the loaded row tried just
-// before it that covers it.
-struct load_refusal
-{
-	size_t row        = SIZE_MAX;
-	size_t earlier    = SIZE_MAX;
-	size_t covered_by = SIZE_MAX;
-};
-
 // Replaces every row the owner has in one read-only table with count new
 // rows: a file reloaded is one load. Values, conditions and commands are
 // row-major, one row's columns of that kind after another. Load adopts every
 // closure it is given, succeed or fail: a refused load releases them.
+// Load's preconditions are the caller's: the table is a read-only row table of
+// the schema and the spans are as long as count and the table's columns say.
 struct load_rows
 {
 	uint32_t                          table  = 0;
@@ -375,19 +369,9 @@ struct load_rows
 	size_t                            count  = 0;
 	std::span<cell const>             values;     // count * value columns
 	std::span<std::string_view const> commands;   // count * Command columns
-	load_refusal*                     refusal = nullptr;   // filled on a refusal, if given
 	std::span<closure const>          conditions; // count * Condition columns
 	std::span<string_in const>        strings;    // count * String columns
 	std::vector<run_note>*            report = nullptr;   // if given, see relation_store
-};
-
-// Which keys of a refused grid load clash, as indices into the load's key spans.
-struct grid_refusal
-{
-	size_t row            = SIZE_MAX;
-	size_t earlier_row    = SIZE_MAX;
-	size_t column         = SIZE_MAX;
-	size_t earlier_column = SIZE_MAX;
 };
 
 // A whole grid from one contributor: a load replaces it. Cells are row-major,
@@ -401,7 +385,6 @@ struct load_grid
 	std::span<cell const>      column_keys;
 	std::span<cell const>      values;
 	std::span<string_in const> strings;
-	grid_refusal*              refusal = nullptr;
 };
 
 // Rows [first, last), in row order.
@@ -496,16 +479,25 @@ public:
 	schema const& definition() const;
 
 	// Adopts the row's closures whether or not it succeeds: a refused row's
-	// closures are released, so a caller never has to. Mutable tables only.
+	// closures are released, so a caller never has to. Mutable tables only, with
+	// the spans as long as the table's columns say (asserted). The refusal is
+	// about the row's content, so it is the entries' text, joined.
 	tl::expected<void, ErrorContext> Insert(insert_row const& command);
 	void                             Retract(retract_owner const& command);
 	// Builds the table's next version, checks it, and only then puts it in
-	// place; on refusal the current version is untouched. Read-only tables only.
-	tl::expected<void, ErrorContext> Load(load_rows const& command);
+	// place. False when the load is refused: the current version is untouched
+	// and record.validation holds an Error for every bad row, clashing key,
+	// run that is not total and dead row it found. A row's entries carry the row
+	// as the second path segment (IndexSegment of its index in the load), after
+	// "table <name>". Read-only tables only.
+	bool Load(load_rows const& command, load_record& record);
 
-	// A grid's whole next version, checked and then put in place; on refusal
-	// the current one is untouched. Grid tables only.
-	tl::expected<void, ErrorContext>                           LoadGrid(load_grid const& command);
+	// A grid's whole next version, checked and then put in place. False when
+	// refused: the current one is untouched and record.validation holds an Error
+	// for every key that does not fit or repeats and every cell that is not a
+	// command list, with "rows", "columns" or "cells" and then the index after
+	// "grid <name>". Grid tables only.
+	bool LoadGrid(load_grid const& command, load_record& record);
 	// A grid's current version; the table is a grid.
 	counted_ptr<GridVersion const> Grid(uint32_t table) const;
 
