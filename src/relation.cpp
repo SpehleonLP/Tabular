@@ -1073,16 +1073,16 @@ namespace
 // What one row must be, whichever change brings it: a value fits its type, a
 // command does something, a weight can be drawn, and a band is well formed and
 // inside its input's range. A property of the row alone, so Load and Insert
-// ask the same question. Every column at fault is an Error in errors, at
-// {table, row, column}; false when there is one.
+// ask the same question. Every column at fault is an Error in errors, at the
+// row (names says how) and the column; false when there is one.
 bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell const> values,
-	std::span<std::string_view const> commands, size_t row, std::vector<load_entry>& errors)
+	std::span<std::string_view const> commands, size_t row, fresh_row_names const& names, std::vector<load_entry>& errors)
 {
 	bool ok = true;
 	auto refuse = [&](column_def const& column, std::string&& text)
 	{
 		ok = false;
-		Refuse(errors, {SectionSegment(def), IndexSegment(row), column.name}, std::move(text));
+		names.Push(errors, SectionSegment(def), row, column.name, std::move(text));
 	};
 	for (uint32_t c = 0; c < def.columns.size(); ++c)
 	{
@@ -1193,7 +1193,7 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 	// What the row's content refuses is told as one error: the entries, joined.
 	std::vector<load_entry> errors;
 	auto                    refused = [&]() { return tl::make_unexpected(EntriesError(errors)); };
-	if (!CheckRow(def, rows, command.values, command.commands, 0, errors))
+	if (!CheckRow(def, rows, command.values, command.commands, 0, fresh_row_names{"inserted row"}, errors))
 	{
 		return refused();
 	}
@@ -1203,7 +1203,7 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 	if (_storage->versions[command.table])
 	{
 		incoming_rows const in{command.owner, 1, command.values, command.commands, held, command.strings, true};
-		if (_storage->Publish(command.table, in, errors, command.report, "inserted row", "this insert") == publish_result::Refused)
+		if (_storage->Publish(command.table, in, errors, command.report, fresh_row_names{"inserted row"}, "this insert") == publish_result::Refused)
 		{
 			if (command.report)
 			{
@@ -1303,7 +1303,7 @@ void relation_store::Retract(retract_owner const& command)
 			// A change that brings no rows is never checked, so this is never
 			// refused: crash recovery cannot fail.
 			std::vector<load_entry> none;
-			touched[t] = _storage->Publish(t, incoming_rows{command.owner}, none, nullptr, "", "") == publish_result::Published ? 1 : 0;
+			touched[t] = _storage->Publish(t, incoming_rows{command.owner}, none, nullptr, fresh_row_names{}, "") == publish_result::Published ? 1 : 0;
 			continue;
 		}
 		auto&  rows = _storage->tables[t];
@@ -1386,12 +1386,15 @@ bool relation_store::Load(load_rows const& command, load_record& record)
 		assert(!IsMalformed(condition));
 	}
 
+	// A front end that read rows from a file hands the line of each.
+	assert(command.lines.empty() || command.lines.size() == command.count);
+	fresh_row_names const names{"loaded row", command.lines};
 	// Every row is checked, so a file's author sees each bad one at once.
 	bool shaped = true;
 	for (size_t r = 0; r < command.count; ++r)
 	{
 		shaped = CheckRow(def, current, command.values.subspan(r * current.valueCount, current.valueCount),
-			command.commands.subspan(r * current.commandCount, current.commandCount), r, record.validation) && shaped;
+			command.commands.subspan(r * current.commandCount, current.commandCount), r, names, record.validation) && shaped;
 	}
 	if (!shaped)
 	{
@@ -1399,7 +1402,7 @@ bool relation_store::Load(load_rows const& command, load_record& record)
 	}
 
 	incoming_rows const in{command.owner, command.count, command.values, command.commands, held, command.strings, false};
-	publish_result const published = _storage->Publish(command.table, in, record.validation, command.report, "loaded row", "this load");
+	publish_result const published = _storage->Publish(command.table, in, record.validation, command.report, names, "this load");
 	if (published == publish_result::Refused)
 	{
 		if (command.report)
@@ -1457,7 +1460,7 @@ bool relation_store::Storage::CheckDependents(uint32_t changed, table_rows const
 		DomainOf(dependent, rows, changed, &candidate, domains);
 		std::vector<size_t> kept(rows.RowCount(), SIZE_MAX);
 		size_t const        first = errors.size();
-		if (!detail::CheckBest(detail::check_subject{dependent, defs[dependent], rows, kept, "row", change, defs[changed].name},
+		if (!detail::CheckBest(detail::check_subject{dependent, defs[dependent], rows, kept, {"row"}, change, defs[changed].name},
 				domains, errors, report))
 		{
 			whole = false;
@@ -1496,7 +1499,7 @@ void relation_store::Storage::Survey(std::vector<uint8_t> const& touched, std::v
 			continue;
 		}
 		DomainOf(t, RowsOf(t), UINT32_MAX, nullptr, domains);
-		detail::check_subject survey{t, defs[t], RowsOf(t), {}, "", "", "", true};
+		detail::check_subject survey{t, defs[t], RowsOf(t), {}, {}, "", "", true};
 		std::vector<load_entry> none;
 		[[maybe_unused]] bool const whole = detail::CheckBest(survey, domains, none, &report);
 		assert(whole);   // a survey refuses nothing
@@ -1504,7 +1507,7 @@ void relation_store::Storage::Survey(std::vector<uint8_t> const& touched, std::v
 }
 
 publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows const& in, std::vector<load_entry>& errors,
-	std::vector<run_note>* report, char const* noun, char const* change)
+	std::vector<run_note>* report, fresh_row_names const& names, char const* change)
 {
 	table_def const&  def     = definition.tables()[table];
 	table_rows const& current = version_access::Rows(*versions[table]);
@@ -1598,13 +1601,13 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 					key = cc(key, key.empty() ? "" : ", ", cellsOf(mine)[s].i);
 				}
 				std::string text = cc(std::string("table '"), def.name, "' has a unique order, and owner ", ownerOf(other),
-					" already has a row with key (", key, ") of ", noun, " ", mine.row);
+					" already has a row with key (", key, ") of ", names.Name(mine.row));
 				if (other.loaded)
 				{
-					text = cc(text, "; ", kSameKeyAs, other.row);
+					text = cc(text, "; same key as ", names.Name(other.row));
 				}
 				whole = false;
-				Refuse(errors, {SectionSegment(def), IndexSegment(mine.row)}, std::move(text));
+				names.Push(errors, SectionSegment(def), mine.row, {}, std::move(text));
 			}
 		}
 	}
@@ -1650,13 +1653,9 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 				{
 					key = cc(key, key.empty() ? "" : ", ", cellsOf(order[start])[current.orderSlots[k]].i);
 				}
-				std::vector<std::string> path{SectionSegment(def)};
-				if (lastLoaded != SIZE_MAX)
-				{
-					path.push_back(IndexSegment(lastLoaded));
-				}
 				whole = false;
-				Refuse(errors, std::span<const std::string>(path), cc(std::string("table '"), def.name, "' key (", key, "): the weights total more than a double holds"));
+				names.Push(errors, SectionSegment(def), lastLoaded, {},
+					cc(std::string("table '"), def.name, "' key (", key, "): the weights total more than a double holds"));
 			}
 			start = end;
 		}
@@ -1720,7 +1719,7 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 		{
 			detail::key_domains domains;
 			DomainOf(table, next, table, &next, domains);
-			total = detail::CheckBest(detail::check_subject{table, def, next, fresh, noun, change}, domains, errors, report);
+			total = detail::CheckBest(detail::check_subject{table, def, next, fresh, names, change}, domains, errors, report);
 		}
 		total = CheckDependents(table, next, errors, report, change) && total;
 		if (!total)

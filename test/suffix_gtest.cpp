@@ -42,8 +42,13 @@ relation_store Store()
 
 std::string Load(relation_store& store, std::string_view text, uint64_t owner = 1)
 {
-	auto loaded = LoadCsv(store, csv_rows{0, owner, text, "enter.csv"});
-	return loaded ? std::string() : loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, owner, text});
+	return loaded ? std::string() : loaded.text();
+}
+
+load_outcome Try(relation_store& store, std::string_view text, uint64_t owner = 1)
+{
+	return LoadCsv(store, csv_rows{0, owner, text});
 }
 
 std::string CommandOf(relation_store const& store, size_t row)
@@ -125,13 +130,13 @@ TEST(SuffixCsv, ACellOfSeveralItemsIsWrappedAndAWordStaysAWord)
 TEST(SuffixCsv, UnbalancedParenthesesAreRefusedNamingTheLine)
 {
 	relation_store store = Store();
-	std::string const open = Load(store, "mode,command\nidle,(anim stand)\neat,(anim chew\n");
-	EXPECT_TRUE(Mentions(open, "enter.csv:3")) << open;
-	EXPECT_TRUE(Mentions(open, "'(' that is never closed")) << open;
+	auto const open = Try(store, "mode,command\nidle,(anim stand)\neat,(anim chew\n");
+	EXPECT_TRUE(HasErrorAtLine(open.record, "validation", "", 3)) << open.text();
+	EXPECT_TRUE(HasError(open.record, "validation", "'(' that is never closed")) << open.text();
 	EXPECT_EQ(store.RowCount(0), 0u) << "all or none";
-	std::string const closed = Load(store, "mode,command\neat,(anim chew))\n");
-	EXPECT_TRUE(Mentions(closed, "enter.csv:2")) << closed;
-	EXPECT_TRUE(Mentions(closed, "')' that closes nothing")) << closed;
+	auto const closed = Try(store, "mode,command\neat,(anim chew))\n");
+	EXPECT_TRUE(HasErrorAtLine(closed.record, "validation", "", 2)) << closed.text();
+	EXPECT_TRUE(HasError(closed.record, "validation", "')' that closes nothing")) << closed.text();
 }
 
 // Wrapping a cell that is not whole by itself would guess where its
@@ -140,12 +145,12 @@ TEST(SuffixCsv, UnbalancedParenthesesAreRefusedNamingTheLine)
 TEST(SuffixCsv, ACellOfSeveralItemsThatIsNotWholeIsRefused)
 {
 	relation_store store = Store();
-	std::string const split = Load(store, "mode,command\neat,message food (say, \"\"\"hi\"\")\"\n");
-	EXPECT_TRUE(Mentions(split, "enter.csv:2")) << split;
-	EXPECT_TRUE(Mentions(split, "'message food (say' holds several items and is not whole")) << split;
-	std::string const inside = Load(store, "mode,command\neat,a) (b\n");
-	EXPECT_TRUE(Mentions(inside, "enter.csv:2")) << inside;
-	EXPECT_TRUE(Mentions(inside, "'a) (b' holds several items and is not whole")) << inside;
+	auto const split = Try(store, "mode,command\neat,message food (say, \"\"\"hi\"\")\"\n");
+	EXPECT_TRUE(HasErrorAtLine(split.record, "validation", "", 2)) << split.text();
+	EXPECT_TRUE(HasError(split.record, "validation", "'message food (say' holds several items and is not whole")) << split.text();
+	auto const inside = Try(store, "mode,command\neat,a) (b\n");
+	EXPECT_TRUE(HasErrorAtLine(inside.record, "validation", "", 2)) << inside.text();
+	EXPECT_TRUE(HasError(inside.record, "validation", "'a) (b' holds several items and is not whole")) << inside.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 	ASSERT_EQ(Load(store, "mode,command\neat,(message food (say, \"\"\"hi\"\"))\"\n"), "")
 		<< "a command that starts with '(' may run across cells";
@@ -157,9 +162,9 @@ TEST(SuffixCsv, ACellOfSeveralItemsThatIsNotWholeIsRefused)
 TEST(SuffixCsv, CellsThatJoinIntoTwoListsAreRefused)
 {
 	relation_store store = Store();
-	std::string const refused = Load(store, "mode,command\neat,a), (b\n");
-	EXPECT_TRUE(Mentions(refused, "enter.csv:2")) << refused;
-	EXPECT_TRUE(Mentions(refused, "is not one list")) << refused;
+	auto const refused = Try(store, "mode,command\neat,a), (b\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "", 2)) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "is not one list")) << refused.text();
 }
 
 // () is the explicit "do nothing", in a suffix as in a declared column, and
@@ -179,11 +184,11 @@ TEST(SuffixCsv, AnEmptyListCellAddsNothing)
 TEST(SuffixCsv, AStringOpenAtACellsEndIsRefusedNamingTheLine)
 {
 	relation_store store = Store();
-	std::string const unquoted = Load(store, "mode,command\nidle,(anim stand)\neat,(say \"hi, there\")\n");
-	EXPECT_TRUE(Mentions(unquoted, "enter.csv:3")) << "the reader refuses a quote in an unquoted cell: " << unquoted;
-	std::string const split = Load(store, "mode,command\neat,\"(say \"\"hi\",\" there\"\")\"\n");
-	EXPECT_TRUE(Mentions(split, "enter.csv:2")) << split;
-	EXPECT_TRUE(Mentions(split, "the cell '(say \"hi' has a string that is never closed within it")) << split;
+	auto const unquoted = Try(store, "mode,command\nidle,(anim stand)\neat,(say \"hi, there\")\n");
+	EXPECT_TRUE(HasErrorAtLine(unquoted.record, "reading", "", 3)) << "the reader refuses a quote in an unquoted cell: " << unquoted.text();
+	auto const split = Try(store, "mode,command\neat,\"(say \"\"hi\",\" there\"\")\"\n");
+	EXPECT_TRUE(HasErrorAtLine(split.record, "validation", "", 2)) << split.text();
+	EXPECT_TRUE(HasError(split.record, "validation", "the cell '(say \"hi' has a string that is never closed within it")) << split.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 	ASSERT_EQ(Load(store, "mode,command\neat,\"(say \"\"hi, there\"\")\"\n"), "") << "the quoted cell reads intact";
 	EXPECT_EQ(CommandOf(store, 0), "((say \"hi, there\"))");
@@ -192,9 +197,9 @@ TEST(SuffixCsv, AStringOpenAtACellsEndIsRefusedNamingTheLine)
 TEST(SuffixCsv, AnUnterminatedStringIsRefusedNamingTheLine)
 {
 	relation_store store = Store();
-	std::string const refused = Load(store, "mode,command\neat,\"(say \"\"hi)\"\n");
-	EXPECT_TRUE(Mentions(refused, "enter.csv:2")) << refused;
-	EXPECT_TRUE(Mentions(refused, "string that is never closed")) << refused;
+	auto const refused = Try(store, "mode,command\neat,\"(say \"\"hi)\"\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "", 2)) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "string that is never closed")) << refused.text();
 	ASSERT_EQ(Load(store, "mode,command\neat,\"(say \"\"a \\\"\"quoted\\\"\" \\\\ word\"\")\"\n"), "")
 		<< "\\\" and \\\\ are a string's escapes";
 	EXPECT_EQ(CommandOf(store, 0), "((say \"a \\\"quoted\\\" \\\\ word\"))");
@@ -228,9 +233,8 @@ from, phase, mode, to, steps: command
 		"from,    phase, mode, to,    steps\n"
 		"falling, hard,  _,    idle,  message this hard-land, :lock, hard-land, :unlock, stand-from-hard-land, idle\n"
 		"_,       _,     _,    eat,   HeadDown\n"
-		"eat,     _,     _,    chew,  HeadUp,     \"(message this \"\"chewed\"\")\"\n",
-		"bridge.csv"});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+		"eat,     _,     _,    chew,  HeadUp,     \"(message this \"\"chewed\"\")\"\n"});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	ASSERT_EQ(store.RowCount(0), 3u);
 	EXPECT_EQ(store.CommandAt(0, 0, 4), "((message this hard-land) :lock hard-land :unlock stand-from-hard-land idle)");
 	EXPECT_EQ(store.CommandAt(0, 1, 4), "(HeadDown)");
@@ -268,21 +272,21 @@ TEST(SuffixStore, TheBuilderSurfaceIsShapeCheckedToo)
 TEST(SuffixCsv, TheHeaderMustEndWithTheSuffixColumn)
 {
 	relation_store store = Store();
-	std::string const missing = Load(store, "mode\nidle, (a)\n");
-	EXPECT_TRUE(Mentions(missing, "command")) << missing;
-	EXPECT_TRUE(Mentions(missing, "enter.csv:1")) << missing;
+	auto const missing = Try(store, "mode\nidle, (a)\n");
+	EXPECT_TRUE(HasError(missing.record, "validation", "command")) << missing.text();
+	EXPECT_TRUE(HasErrorAtLine(missing.record, "validation", "", 1)) << missing.text();
 
-	std::string const first = Load(store, "command, mode\n(a), idle\n");
-	EXPECT_TRUE(Mentions(first, "last")) << first;
-	EXPECT_TRUE(Mentions(first, "enter.csv:1")) << first;
+	auto const first = Try(store, "command, mode\n(a), idle\n");
+	EXPECT_TRUE(HasError(first.record, "validation", "last")) << first.text();
+	EXPECT_TRUE(HasErrorAtLine(first.record, "validation", "", 1)) << first.text();
 }
 
 TEST(SuffixCsv, AHeaderNamingAnExtraColumnIsRefused)
 {
 	relation_store store = Store();
-	std::string const refused = Load(store, "mode, command, extra\nidle, (a), 5\n");
-	EXPECT_TRUE(Mentions(refused, "enter.csv:1")) << refused;
-	EXPECT_TRUE(Mentions(refused, "extra")) << refused;
+	auto const refused = Try(store, "mode, command, extra\nidle, (a), 5\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "", 1)) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "extra")) << refused.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
@@ -296,8 +300,8 @@ id: int, speed: double, steps: command
 	auto s = ReadSchema(schema, "moves.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "speed, id, steps\n1.5, 7, (go, fast), (stop)\n", "moves.csv"});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "speed, id, steps\n1.5, 7, (go, fast), (stop)\n"});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	ASSERT_EQ(store.RowCount(0), 1u);
 	EXPECT_EQ(store.Value(0, 0, 0).i, 7);
 	EXPECT_EQ(store.Value(0, 0, 1).d, 1.5);
@@ -348,16 +352,6 @@ TEST(SuffixSchema, TheBuilderRefusesAGridWithASuffixTheReaderNeverPasses)
 	EXPECT_TRUE(Mentions(s.text(), "suffix")) << s.text();
 }
 
-TEST(SuffixCsv, APivotedLoadIntoASuffixTableIsRefused)
-{
-	relation_store store = Store();
-	csv_rows       command{0, 1, "mode, command\nidle, (a)\n", "enter.csv"};
-	command.pivoted = true;
-	auto loaded = LoadCsv(store, command);
-	ASSERT_FALSE(loaded.has_value());
-	EXPECT_EQ(store.RowCount(0), 0u);
-}
-
 // Every command column holds a list of commands, so a declared one reads its
 // one cell by the suffix's rule: a host never has to ask which kind of column
 // a result came from.
@@ -371,9 +365,8 @@ on_spawn: command, id: int
 	auto s = ReadSchema(schema, "plain.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, anim chew\n2, (anim chew)\n3, ()\n4, idle\n",
-		"plain.csv"});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, anim chew\n2, (anim chew)\n3, ()\n4, idle\n"});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	std::vector<std::string> got;
 	for (size_t r = 0; r < 4; ++r)
 	{
@@ -381,11 +374,11 @@ on_spawn: command, id: int
 		got.push_back(std::string(command));
 	}
 	EXPECT_EQ(got, (std::vector<std::string>{"((anim chew))", "((anim chew))", "()", "(idle)"}));
-	auto blank = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1,\n", "plain.csv"});
+	auto blank = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1,\n"});
 	ASSERT_FALSE(blank.has_value()) << "a declared command cell left blank is still a slip; () does nothing";
-	auto split = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, a) (b\n", "plain.csv"});
+	auto split = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, a) (b\n"});
 	ASSERT_FALSE(split.has_value());
-	EXPECT_TRUE(Mentions(split.error().format(), "plain.csv:2")) << split.error().format();
+	EXPECT_TRUE(HasErrorAtLine(split.record, "validation", "'on_spawn'", 2)) << split.text();
 }
 
 TEST(SuffixCsv, ATableWithoutASuffixStillTakesACommaAsACellBoundary)
@@ -398,7 +391,7 @@ on_spawn: command, id: int
 	auto s = ReadSchema(schema, "plain.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, (a), (b)\n", "plain.csv"});
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, (a), (b)\n"});
 	ASSERT_FALSE(loaded.has_value()) << "unquoted, the comma is a cell boundary and the extra cell a width error";
-	EXPECT_TRUE(Mentions(loaded.error().format(), "plain.csv:2")) << loaded.error().format();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "cells", 2)) << loaded.text();
 }

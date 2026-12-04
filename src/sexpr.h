@@ -32,8 +32,8 @@ struct sexpr
 };
 
 // Exactly one list, `(` ... `)`, from text. line is the source line text starts on.
-// An error carries no position in its message; its context is `<label>:<line>`, as
-// csv_text writes it. A '#' at a token's start comments out the rest of the line,
+// An error carries no position in its message; its context is `<label>:<line>`.
+// A '#' at a token's start comments out the rest of the line,
 // strings escape only \" and \\, and lists nest at most 64 deep.
 // The result views into text.
 tl::expected<sexpr, ErrorContext> ParseList(std::string_view text, uint32_t line, std::string_view label);

@@ -15,7 +15,9 @@
 
 #include "tabular/cell_rows.h"
 
+#include <optional>
 #include <span>
+#include <string>
 
 namespace tabular::detail
 {
@@ -25,18 +27,21 @@ namespace tabular::detail
 class csv_text : public cell_rows
 {
 public:
-	// Refused, naming label and a line: an unterminated quote (the line it
-	// opened on), a '"' inside an unquoted cell (a spreadsheet never writes
-	// one), or text after a cell's closing quote. first_line is the source
-	// line text starts on, so a CSV body inside a larger file reports lines
-	// the author can find.
-	static tl::expected<csv_text, ErrorContext> Read(std::string_view text, std::string_view label,
-		uint32_t first_line = 1);
-	// The same, except that record i (blank and comment rows are not records)
-	// starts on record_lines[i]: text compiled from a file names the lines the
-	// author wrote. Refused when the text has another number of records.
-	static tl::expected<csv_text, ErrorContext> Read(std::string_view text, std::string_view label,
-		std::span<uint32_t const> record_lines);
+	// Every syntax problem is an Error in record.reading, at `path` (the section
+	// that holds the text), the line and the column: a '"' inside an unquoted cell
+	// (a spreadsheet never writes one) and text after a cell's closing quote end
+	// that cell and the reading goes on to the next; an unterminated quote loses
+	// the cells after it, so the entry says so and the reading stops. Nothing when
+	// there was one. first_line is the source line text starts on, so a CSV body
+	// inside a larger file reports lines the author can find.
+	//
+	// When record_lines is not empty, record i (blank and comment rows are not
+	// records) starts on source line record_lines[i], and first_line is not read:
+	// text compiled from a file names the lines the author wrote. The text has
+	// as many records as lines (asserted), and a syntax problem names the line of
+	// the record in progress.
+	static std::optional<csv_text> Read(std::string_view text, uint32_t first_line,
+		std::span<uint32_t const> record_lines, load_record& record, std::span<std::string const> path);
 };
 
 }

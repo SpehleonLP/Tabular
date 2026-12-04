@@ -7,8 +7,7 @@
 #include "tabular/rows_csv.h"
 
 #include <charconv>
-#include <cstdlib>
-#include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -45,12 +44,14 @@ bool ParseRange(std::string_view text, float& start, float& end);
 // condition", a pivoted table's blank cell is no row, and a fall-through
 // key's blank cell is the blank run's (see the table_def ReadCell); all are accepted
 // before asking. A command or string column holds text and no cell value, so
-// its caller asks this instead of ReadCell and keeps the text.
-tl::expected<void, ErrorContext> RefuseBlank(column_def const& column, std::string_view text);
+// its caller asks this instead of ReadCell and keeps the text. False, with
+// what is wrong in why, when the cell is blank.
+bool RequirePresent(column_def const& column, std::string_view text, std::string& why);
 
-// A cell of column's type, refusing a blank one through RefuseBlank. A command
-// or string column holds no value, so it is refused here too.
-tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_view text);
+// A cell of column's type, refusing a blank one through RequirePresent. A command
+// or string column holds no value, so it is refused here too. Nothing, with what
+// is wrong in why, when the text is not a cell of the type.
+std::optional<cell> ReadCell(column_def const& column, std::string_view text, std::string& why);
 
 // Every text one CSV load hashed, in any column, so two names with one hash,
 // or a name hashing to 0, are refused: a script looking either name up would
@@ -58,66 +59,31 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 class hash_names
 {
 public:
-	tl::expected<void, ErrorContext> Note(std::string_view text, int64_t hash, uint32_t line);
+	// False, with what is wrong in why, when the text may not have this hash.
+	bool Note(std::string_view text, int64_t hash, uint32_t line, std::string& why);
 
 private:
 	std::unordered_map<int64_t, std::pair<std::string, uint32_t>> _seen;
 };
 
 // ReadCell, recording a hash cell's text in names.
-tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_view text, hash_names& names,
-	uint32_t line);
+std::optional<cell> ReadCell(column_def const& column, std::string_view text, hash_names& names, uint32_t line,
+	std::string& why);
 
 // A cell of def's column as ReadCell reads it, except that a blank cell in a
 // fall-through key is the blank, hash 0: the one blank a value column takes
 // and the one place a hash may be 0. Any text there is a value, and hashing
 // to 0 is refused for it as for every name.
-tl::expected<cell, ErrorContext> ReadCell(table_def const& def, uint32_t column, std::string_view text,
-	hash_names& names, uint32_t line);
+std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_view text, hash_names& names,
+	uint32_t line, std::string& why);
 
-// The row a refused load's entry or its text names after marker (kCoveredBy,
-// kSameKeyAs), or SIZE_MAX when it names none.
-inline size_t RowAfter(std::string const& text, char const* marker)
-{
-	size_t const at = text.rfind(marker);
-	return at == std::string::npos ? SIZE_MAX : std::strtoull(text.c_str() + at + std::strlen(marker), nullptr, 10);
-}
+// Appends an Error at {section, column} on `line` to record.validation: a cell the
+// front end could not read. `column` is empty for a row or a key.
+void RecordCell(load_record& record, std::string const& section, std::string_view column, uint32_t line,
+	std::string&& why);
 
-// A refused Load, told in the file's terms: each entry's text after the label
-// and line of the row it names (the path's second segment), the rows it names
-// in its text as the lines lineOf(row) gives them, and the label alone when it
-// names none. The rows and pivoted front ends both map Load's row indexes back
-// this way.
-template<typename LineOf>
-ErrorContext LocateRefusal(load_record const& record, size_t count, std::string_view label, LineOf const& lineOf)
-{
-	std::string text;
-	for (load_entry const& entry : record.validation)
-	{
-		std::string what = entry.text;
-		for (char const* marker : {kCoveredBy, kSameKeyAs})
-		{
-			size_t const other = RowAfter(what, marker);
-			if (other < count)
-			{
-				what = cc(what.substr(0, what.rfind(marker)), std::string(marker).replace(std::string(marker).rfind("row"), 3, "line"), lineOf(other));
-			}
-		}
-		std::string where(label);
-		if (entry.path.size() > 1 && entry.path[1].size() > 2 && entry.path[1].front() == '[')
-		{
-			size_t const row = std::strtoull(entry.path[1].c_str() + 1, nullptr, 10);
-			if (row < count)
-			{
-				where = cc(where, ":", lineOf(row));
-			}
-		}
-		text = cc(text, text.empty() ? "" : "; ", where, ": ", what);
-	}
-	return ErrorContext(ErrorCode::InvalidArgument, text);
-}
-
-tl::expected<void, ErrorContext> LoadPivotedCsv(relation_store& store, csv_rows const& command);
+// The pivoted front end of LoadCsv (the table has a pivot).
+bool LoadPivotedCsv(relation_store& store, csv_rows const& command, load_record& record);
 
 }
 

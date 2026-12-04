@@ -154,7 +154,7 @@ bool Panicky(void*, void const* self, ErrorContext* error_out)
 	return !Host(self).cornered;
 }
 
-tl::expected<closure, ErrorContext> Conditions(std::string_view text)
+std::optional<closure> Conditions(std::string_view text, std::string& why)
 {
 	if (text == "cornered")
 	{
@@ -164,7 +164,8 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&Panicky, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
+	why = cc(std::string("no condition '"), text, "'");
+	return std::nullopt;
 }
 
 // A document's tables in a store, with the rows given per table in table
@@ -190,7 +191,6 @@ struct machine_fixture
 			load.table     = t;
 			load.owner     = 1;
 			load.text      = rows[t];
-			load.label     = "rows.csv";
 			load.condition = &Conditions;
 			EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << t;
 		}
@@ -460,7 +460,6 @@ TEST(GrazerStep, TheInstanceKeepsItsBindingAndMachineForStaleness)
 	csv_rows reload;
 	reload.table     = 1;
 	reload.owner     = 1;
-	reload.label     = "rows.csv";
 	reload.condition = &Conditions;
 	std::string const changed = Replace(kGrazerBrainRows, "fight,  0..1,   0.3..1, ,         fight",
 		"fight,  0..1,   0.3..1, ,         flee");

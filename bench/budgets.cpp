@@ -141,7 +141,7 @@ bool Panicky(void*, void const* self, ErrorContext*)
 	return !Host(self).cornered;
 }
 
-tl::expected<closure, ErrorContext> Conditions(std::string_view text)
+std::optional<closure> Conditions(std::string_view text, std::string& why)
 {
 	if (text == "cornered")
 	{
@@ -151,7 +151,8 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&Panicky, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
+	why = cc(std::string("no condition '"), text, "'");
+	return std::nullopt;
 }
 
 host_binding BenchHost()
@@ -332,11 +333,11 @@ tl::expected<std::unique_ptr<Workload>, ErrorContext> Build(std::string_view sou
 		load.table     = t;
 		load.owner     = 1;
 		load.text      = rows[t];
-		load.label     = "budget.csv";
 		load.condition = &Conditions;
-		if (auto loaded = LoadCsv(built->store, load); !loaded)
+		load_record record;
+		if (!LoadCsv(built->store, load, record))
 		{
-			return tl::make_unexpected(std::move(loaded.error()).with("table ", t));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(record)).with("table ", t));
 		}
 		built->rows += size_t(std::count(rows[t].begin(), rows[t].end(), '\n')) - 1;
 	}

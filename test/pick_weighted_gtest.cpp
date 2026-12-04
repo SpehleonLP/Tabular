@@ -287,14 +287,14 @@ TEST(PickWeightedLoad, ARunWhoseTotalOverflowsIsRefused)
 TEST(PickWeightedLoad, CsvNamesTheLineOfABadWeight)
 {
 	relation_store store = StoreFrom(kLoot);
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "kind, w, item\n1, 2, 10\n1, 0, 20\n", "loot.csv"});
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "kind, w, item\n1, 2, 10\n1, 0, 20\n"});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "loot.csv:3")) << loaded.error().format();
-	auto nan = LoadCsv(store, csv_rows{0, 1, "kind, w, item\n1, nan, 10\n", "loot.csv"});
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "weight", 3)) << loaded.text();
+	auto nan = LoadCsv(store, csv_rows{0, 1, "kind, w, item\n1, nan, 10\n"});
 	ASSERT_FALSE(nan.has_value());
-	EXPECT_TRUE(Mentions(nan.error().format(), "loot.csv:2")) << nan.error().format();
-	auto fine = LoadCsv(store, csv_rows{0, 1, "kind, w, item\n1, 2, 10\n1, 6, 20\n", "loot.csv"});
-	ASSERT_TRUE(fine.has_value()) << fine.error().format();
+	EXPECT_TRUE(HasErrorAtLine(nan.record, "validation", "", 2)) << nan.text();
+	auto fine = LoadCsv(store, csv_rows{0, 1, "kind, w, item\n1, 2, 10\n1, 6, 20\n"});
+	ASSERT_TRUE(fine.has_value()) << fine.text();
 	EXPECT_EQ(store.RowCount(0), 2u);
 }
 

@@ -2,51 +2,51 @@
 #include "csv_cells.h"
 #include "csv_text.h"
 #include "load_entries.h"
-#include <cstdlib>
 
+#include <cassert>
 #include <string>
 #include <vector>
 
 namespace tabular
 {
 
-tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid const& command)
+bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& record)
 {
-	auto label = [&](uint32_t line) { return cc(std::string(), command.label, ":", line); };
-	auto defs  = store.definition().tables();
-	if (command.table >= defs.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "no table ", command.table).with(std::string(command.label)));
-	}
+	auto defs = store.definition().tables();
+	assert(command.table < defs.size());
 	table_def const& def = defs[command.table];
-	if (!def.is_grid)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", def.name, "' is not a grid").with(std::string(command.label)));
-	}
+	assert(def.is_grid);
+	std::string const section = SectionSegment(def);
 
-	auto read = detail::csv_text::Read(command.text, command.label, command.first_line);
+	std::vector<std::string> const path{section};
+	auto read = detail::csv_text::Read(command.text, command.first_line, {}, record, path);
 	if (!read)
 	{
-		return tl::make_unexpected(std::move(read.error()));
+		return false;
 	}
 	detail::csv_text const& file = *read;
 	if (file.rows() == 0 || file.used_width(0) < 2)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "grid '", def.name, "' needs a header row naming its ",
-			def.grid_columns.name, " keys").with(std::string(command.label)));
+		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(command.first_line), 0,
+			cc(std::string("grid '"), def.name, "' needs a header row naming its ", def.grid_columns.name, " keys"));
+		return false;
 	}
 	// Trailing empty header cells are a spreadsheet's padding.
 	size_t const   width      = file.used_width(0);
 	uint32_t const headerLine = file.line_of_row(0);
+	bool           cellsOk    = true;
 
 	std::vector<cell> columnKeys;
 	detail::hash_names names;
 	for (size_t h = 1; h < width; ++h)
 	{
-		auto key = detail::ReadCell(def.grid_columns, file.cell(h, 0), names, headerLine);
+		std::string why;
+		auto        key = detail::ReadCell(def.grid_columns, file.cell(h, 0), names, headerLine, why);
 		if (!key)
 		{
-			return tl::make_unexpected(std::move(key.error()).with(label(headerLine)));
+			cellsOk = false;
+			detail::RecordCell(record, section, {}, headerLine, std::move(why));
+			continue;
 		}
 		columnKeys.push_back(*key);
 	}
@@ -66,27 +66,39 @@ tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid con
 		// trailing empties past the header say nothing.
 		if (file.width(r) < width || file.used_width(r) > width)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "row has ", file.used_width(r), " cells, but the header has ", width)
-				.with(label(line)));
+			cellsOk = false;
+			detail::RecordCell(record, section, {}, line, cc(std::string("row has "), file.used_width(r), " cells, but the header has ", width));
+			continue;
 		}
-		auto key = detail::ReadCell(def.grid_rows, file.cell(0, r), names, line);
+		std::string keyWhy;
+		auto        key = detail::ReadCell(def.grid_rows, file.cell(0, r), names, line, keyWhy);
 		if (!key)
 		{
-			return tl::make_unexpected(std::move(key.error()).with(label(line)));
+			cellsOk = false;
+			detail::RecordCell(record, section, {}, line, std::move(keyWhy));
 		}
-		rowKeys.push_back(*key);
-		lineOf.push_back(line);
+		else
+		{
+			rowKeys.push_back(*key);
+			lineOf.push_back(line);
+		}
 		for (size_t h = 1; h < width; ++h)
 		{
 			std::string_view const cellText = file.cell(h, r);
 			// The header names the column, so an error points at the cell.
 			column_def const column{std::string(file.cell(h, 0)), def.grid_cells};
+			std::string why;
+			auto        bad = [&]()
+			{
+				cellsOk = false;
+				detail::RecordCell(record, section, column.name, line, std::move(why));
+			};
 			if (text_cells)
 			{
-				auto present = detail::RefuseBlank(column, cellText);
-				if (!present)
+				if (!detail::RequirePresent(column, cellText, why))
 				{
-					return tl::make_unexpected(std::move(present.error()).with(label(line)));
+					bad();
+					continue;
 				}
 				if (def.grid_cells == column_type::Command)
 				{
@@ -96,8 +108,9 @@ tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid con
 					auto list = detail::CommandList(cells);
 					if (!list)
 					{
-						return tl::make_unexpected(std::move(list.error()).with("column '", column.name, "'")
-							.with(label(line)));
+						why = cc(std::string("column '"), column.name, "': ", list.error().message);
+						bad();
+						continue;
 					}
 					std::string& kept = lists[(r - 1) * (width - 1) + (h - 1)];
 					kept = std::move(*list);
@@ -107,41 +120,21 @@ tl::expected<void, ErrorContext> LoadGridCsv(relation_store& store, csv_grid con
 				strings.emplace_back(cellText);
 				continue;
 			}
-			auto value = detail::ReadCell(column, cellText, names, line);
+			auto value = detail::ReadCell(column, cellText, names, line, why);
 			if (!value)
 			{
-				return tl::make_unexpected(std::move(value.error()).with(label(line)));
+				bad();
+				continue;
 			}
 			values.push_back(*value);
 		}
 	}
-
-	load_record record;
-	if (!store.LoadGrid(load_grid{command.table, command.owner, rowKeys, columnKeys, values, strings}, record))
+	if (!cellsOk)
 	{
-		ErrorContext error = EntriesError(record.validation);
-		// A clash is named by its entry's axis and index, and its text names the key it repeats.
-		for (load_entry const& entry : record.validation)
-		{
-			if (entry.path.size() < 3)
-			{
-				continue;
-			}
-			size_t const at      = std::strtoull(entry.path[2].c_str() + 1, nullptr, 10);
-			size_t const earlier = detail::RowAfter(entry.text, kSameKeyAs);
-			if (entry.path[1] == "rows" && at < lineOf.size() && earlier < lineOf.size())
-			{
-				return tl::make_unexpected(std::move(error).with("same key as line ", lineOf[earlier]).with(label(lineOf[at])));
-			}
-			if (entry.path[1] == "columns" && at < columnKeys.size() && earlier < columnKeys.size())
-			{
-				return tl::make_unexpected(std::move(error).with("header '", file.cell(at + 1, 0), "' repeats header ", earlier + 2)
-					.with(label(headerLine)));
-			}
-		}
-		return tl::make_unexpected(std::move(error).with(std::string(command.label)));
+		return false;
 	}
-	return {};
+
+	return store.LoadGrid(load_grid{command.table, command.owner, rowKeys, columnKeys, values, strings, lineOf, headerLine}, record);
 }
 
 }

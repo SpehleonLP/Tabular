@@ -78,7 +78,7 @@ relation_store StoreFrom(std::string_view name, std::span<add_input const> input
 	return relation_store(s ? std::move(*s) : schema{});
 }
 
-tl::expected<void, ErrorContext> LoadText(relation_store& store, uint32_t table, std::string_view text, uint64_t owner = 1,
+load_outcome LoadText(relation_store& store, uint32_t table, std::string_view text, uint64_t owner = 1,
 	bool pivoted = false)
 {
 	std::vector<std::string> names;
@@ -86,7 +86,6 @@ tl::expected<void, ErrorContext> LoadText(relation_store& store, uint32_t table,
 	load.table      = table;
 	load.owner      = owner;
 	load.text       = text;
-	load.label      = "rows.csv";
 	load.pivoted    = pivoted;
 	load.flag_names = pivoted ? &names : nullptr;
 	return LoadCsv(store, load);
@@ -201,7 +200,7 @@ TEST(EdgeLayout, AnEdgeRowBeforeACatchAllIsNotDeadAndOneAfterItIs)
 	relation_store late = StoreFrom(kZone);
 	std::string const refused = RefusalOf(LoadText(late, 0, "label,zone,clip\n1,,11\n1,0.3..0.5,10\n"));
 	EXPECT_TRUE(Mentions(refused, "is never picked")) << refused;
-	EXPECT_TRUE(Mentions(refused, "covered by line 2")) << refused;
+	EXPECT_TRUE(Mentions(refused, "line 2 covers it")) << refused;
 }
 
 TEST(EdgeLayout, AnEdgeNoInputCanCrossIntoIsDead)

@@ -171,10 +171,10 @@ TEST(PickSchema, ABandCellIsWrittenAsARange)
 	auto s = Build(Columns());
 	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
-	EXPECT_TRUE(LoadCsv(store, csv_rows{0, 1, "label,req,window,clip\n1,0,0..1,7\n", "l.csv"}).has_value());
-	auto bad = LoadCsv(store, csv_rows{0, 1, "label,req,window,clip\n1,0,0.25,7\n", "l.csv"});
+	EXPECT_TRUE(LoadCsv(store, csv_rows{0, 1, "label,req,window,clip\n1,0,0..1,7\n"}).has_value());
+	auto bad = LoadCsv(store, csv_rows{0, 1, "label,req,window,clip\n1,0,0.25,7\n"});
 	ASSERT_FALSE(bad.has_value());
-	EXPECT_TRUE(Mentions(bad.error().format(), "is a band, written a..b")) << bad.error().format();
+	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "is a band, written a..b", 2)) << bad.text();
 }
 
 TEST(PickSchema, ABestTablesBandInputDeclaresARange)

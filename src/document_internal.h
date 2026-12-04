@@ -6,6 +6,7 @@
 
 #include "tabular/document.h"
 #include "tabular/machine.h"
+#include "csv_cells.h"
 #include "csv_text.h"
 #include "document_sections.h"
 #include "Support/shared_array.hpp"
@@ -72,8 +73,34 @@ inline bool IsAtom(sexpr const& item, std::string_view text)
 	return item.what == sexpr::kind::Atom && item.text == text;
 }
 
-// An error whose message says what is wrong and whose context says where, as
-// csv_text writes it.
+// The document layer reads bodies and cells one at a time and answers an
+// ErrorContext for the first problem; these two turn what the CSV layer found
+// into that one error, so the conversion is in one place.
+inline tl::expected<csv_text, ErrorContext> ReadBody(std::string_view text, std::string_view label, uint32_t first_line)
+{
+	load_record record;
+	auto        read = csv_text::Read(text, first_line, {}, record, {});
+	if (!read)
+	{
+		load_entry const& entry = record.reading.front();
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, entry.text).with(Place(label, entry.line)));
+	}
+	return std::move(*read);
+}
+
+inline tl::expected<cell, ErrorContext> ReadCellValue(column_def const& column, std::string_view text, hash_names& names,
+	uint32_t line)
+{
+	std::string why;
+	auto        value = ReadCell(column, text, names, line, why);
+	if (!value)
+	{
+		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, std::move(why)));
+	}
+	return *value;
+}
+
+// An error whose message says what is wrong and whose context says where.
 template<typename... Args>
 tl::unexpected<ErrorContext> Refuse(std::string_view label, uint32_t line, Args const&... message)
 {

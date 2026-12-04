@@ -5,6 +5,7 @@
 
 #include "Support/load_record.h"
 #include "tabular/relation.h"
+#include "tabular/rows_csv.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -118,6 +119,26 @@ inline load_outcome LoadGrid(tabular::relation_store& store, tabular::load_grid 
 {
 	load_outcome out;
 	if (store.LoadGrid(command, out.record))
+	{
+		out.value = std::monostate{};
+	}
+	return out;
+}
+
+inline load_outcome LoadCsv(tabular::relation_store& store, tabular::csv_rows const& command)
+{
+	load_outcome out;
+	if (tabular::LoadCsv(store, command, out.record))
+	{
+		out.value = std::monostate{};
+	}
+	return out;
+}
+
+inline load_outcome LoadGridCsv(tabular::relation_store& store, tabular::csv_grid const& command)
+{
+	load_outcome out;
+	if (tabular::LoadGridCsv(store, command, out.record))
 	{
 		out.value = std::monostate{};
 	}

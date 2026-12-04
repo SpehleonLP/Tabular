@@ -393,12 +393,11 @@ TEST(PickOr, ABandWrittenInCsvIsWellFormed)
 	relation_store store = StoreFrom(kPhase);
 	for (char const* band : {"0.5..0.2", "nan..1", "0..inf", "0.5..0.5"})
 	{
-		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string("clip,bits,window\n1,1,") + band + "\n", "phase.csv"});
+		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string("clip,bits,window\n1,1,") + band + "\n"});
 		ASSERT_FALSE(loaded.has_value()) << band;
-		EXPECT_TRUE(Mentions(loaded.error().format(), "a band runs low to high")) << loaded.error().format();
-		EXPECT_TRUE(Mentions(loaded.error().format(), "phase.csv:2")) << loaded.error().format();
+		EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "a band runs low to high", 2)) << loaded.text();
 	}
-	EXPECT_TRUE(LoadCsv(store, csv_rows{0, 1, "clip,bits,window\n1,1,0.1..0.2\n", "phase.csv"}).has_value());
+	EXPECT_TRUE(LoadCsv(store, csv_rows{0, 1, "clip,bits,window\n1,1,0.1..0.2\n"}).has_value());
 }
 
 TEST(PickOr, EdgesAreHalfOpenAndNanHoldsNothing)
@@ -870,7 +869,6 @@ TEST(PickBest, ARowEarlierRowsCoverIsRefusedNamingThem)
 	EXPECT_TRUE(Mentions(error, "loaded row 2 is never picked")) << error;
 	EXPECT_TRUE(Mentions(error, "loaded rows 0, 1 cover it")) << error;
 	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
-	EXPECT_TRUE(HasError(loaded.record, "validation", "covered by row 1"));
 }
 
 TEST(PickBest, AScriptedEarlierRowShadowsNothing)
@@ -911,7 +909,6 @@ TEST(PickBest, SameFlagsShadowInTieOrder)
 	EXPECT_TRUE(HasError(loaded.record, "validation", "loaded row 2 is never picked; loaded row 1 covers it"))
 		<< loaded.text();
 	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
-	EXPECT_TRUE(HasError(loaded.record, "validation", "covered by row 1"));
 }
 
 TEST(PickBest, TwoBandsOnOneInputIntersect)
@@ -953,7 +950,6 @@ TEST(PickBest, ADeadRowNamesOnlyTheRowsThatMeetIt)
 	std::string const error = loaded.text();
 	EXPECT_TRUE(Mentions(error, "loaded row 2 is never picked; loaded row 0 covers it")) << error;
 	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
-	EXPECT_TRUE(HasError(loaded.record, "validation", "covered by row 0")) << "row 1 is 0..0.5 and never takes row 2's place";
 }
 
 TEST(PickBest, AnOverlapWithAnOrderColumnPastTheKeysIsRefusedAsAnOverlap)

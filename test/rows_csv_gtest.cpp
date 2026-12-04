@@ -3,6 +3,7 @@
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
 #include "probe_closure.h"
+#include "record_matchers.h"
 
 #include <string>
 #include <string_view>
@@ -40,10 +41,11 @@ int64_t Hash(std::string_view name)
 	return static_cast<int64_t>(CityHash32(name.data(), name.size()));
 }
 
+// "" when accepted, else every entry printed, so a test can still ask what a refusal says.
 std::string Load(relation_store& store, std::string_view text, uint64_t owner = 1, uint32_t firstLine = 1)
 {
-	auto loaded = LoadCsv(store, csv_rows{0, owner, text, "spawn.csv", firstLine});
-	return loaded ? std::string() : loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, owner, text, firstLine});
+	return loaded ? std::string() : loaded.text();
 }
 
 }
@@ -94,9 +96,10 @@ TEST(RowsCsv, BadCellsNameTheLineAndColumn)
 	};
 	for (bad const& b : cases)
 	{
-		std::string error = Load(store, std::string(header) + "# a comment line\n" + std::string(b.row) + "\n", 1, 10);
-		EXPECT_TRUE(Mentions(error, b.mentions)) << b.row << " -> " << error;
-		EXPECT_TRUE(Mentions(error, "spawn.csv:12")) << b.row << " -> " << error;
+		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string(header) + "# a comment line\n" + std::string(b.row) + "\n", 10});
+		EXPECT_FALSE(loaded.has_value()) << b.row;
+		EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", b.mentions, 12)) << b.row << " -> " << loaded.text();
+		EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", b.mentions, "table spawn_points")) << loaded.text();
 		EXPECT_EQ(store.RowCount(0), 0u) << b.row;
 	}
 }
@@ -107,10 +110,8 @@ TEST(RowsCsv, BadCellsNameTheLineAndColumn)
 TEST(RowsCsv, ABlankCommandCellIsRefused)
 {
 	relation_store store = Store();
-	std::string error = Load(store, "package,section,mask,x,on_spawn\na,1,0,0,\n");
-	EXPECT_TRUE(Mentions(error, "'on_spawn'")) << error;
-	EXPECT_TRUE(Mentions(error, "is empty")) << error;
-	EXPECT_TRUE(Mentions(error, "spawn.csv:2")) << error;
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "package,section,mask,x,on_spawn\na,1,0,0,\n"});
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'on_spawn' is empty", 2)) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 	EXPECT_TRUE(Mentions(Load(store, "package,section,mask,x,on_spawn\na,1,0,0,   \n"), "'on_spawn'"))
 		<< "a cell of spaces trims to empty";
@@ -119,9 +120,8 @@ TEST(RowsCsv, ABlankCommandCellIsRefused)
 TEST(RowsCsv, RaggedRowsNameTheirLine)
 {
 	relation_store store = Store();
-	std::string error = Load(store, "package,section,mask,x,on_spawn\na,1,0,0,()\n\na,2,0\n");
-	EXPECT_TRUE(Mentions(error, "spawn.csv:4")) << error;
-	EXPECT_TRUE(Mentions(error, "3 cells")) << error;
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "package,section,mask,x,on_spawn\na,1,0,0,()\n\na,2,0\n"});
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "3 cells", 4)) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
@@ -142,29 +142,22 @@ TEST(RowsCsv, AHeaderWithNoRowsEmptiesTheOwner)
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
-TEST(RowsCsv, UniqueClashNamesTheFile)
-{
-	relation_store store = Store();
-	std::string error = Load(store, "package,section,mask,x,on_spawn\na,1,0,0,()\na,1,0,0,()\n");
-	EXPECT_TRUE(Mentions(error, "spawn.csv")) << error;
-	EXPECT_TRUE(Mentions(error, "unique")) << error;
-}
-
 TEST(RowsCsv, TablesWithConditionsAreRefused)
 {
 	relation_store store = Store();
-	auto loaded = LoadCsv(store, csv_rows{1, 1, "when\nx\n", "rules.csv"});
+	auto loaded = LoadCsv(store, csv_rows{1, 1, "when\nx\n"});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "'when'")) << loaded.error().format();
-	EXPECT_TRUE(Mentions(loaded.error().format(), "condition function")) << loaded.error().format();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "condition function", "when")) << loaded.text();
 }
 
 TEST(RowsCsv, AUniqueClashNamesBothLines)
 {
 	relation_store store = Store();
-	std::string error = Load(store, "package,section,mask,x,on_spawn\nmeadow,3,0,0,()\nmoor,1,0,0,()\nmeadow,3,0,0,()\n");
-	EXPECT_TRUE(Mentions(error, "spawn.csv:4")) << error;
-	EXPECT_TRUE(Mentions(error, "line 2")) << error;
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "package,section,mask,x,on_spawn\nmeadow,3,0,0,()\nmoor,1,0,0,()\nmeadow,3,0,0,()\n"});
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "unique order", 4)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "same key as line 2", 4)) << loaded.text();
+	EXPECT_EQ(ErrorCount(loaded.record, "validation"), 1u);
 }
 
 TEST(RowsCsv, AByteOrderMarkIsNotPartOfTheHeader)
@@ -202,8 +195,8 @@ relation_store VecStore()
 
 std::string LoadMarks(relation_store& store, std::string_view text)
 {
-	auto loaded = LoadCsv(store, csv_rows{0, 1, text, "marks.csv"});
-	return loaded ? std::string() : loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, 1, text});
+	return loaded ? std::string() : loaded.text();
 }
 
 }
@@ -221,9 +214,8 @@ TEST(RowsCsv, MalformedVec2IsRefusedNamingTheColumn)
 	for (std::string_view bad : {"1..", "..2", "1..2..3", "1;2", "a..b", "1...2", "1.0...2"})
 	{
 		relation_store store = VecStore();
-		std::string error = LoadMarks(store, std::string("id,at\n1,") + std::string(bad) + "\n");
-		EXPECT_TRUE(Mentions(error, "'at'")) << bad << ": " << error;
-		EXPECT_TRUE(Mentions(error, "marks.csv:2")) << bad << ": " << error;
+		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string("id,at\n1,") + std::string(bad) + "\n"});
+		EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'at'", 2)) << bad << ": " << loaded.text();
 	}
 }
 
@@ -243,8 +235,8 @@ TEST(RowsCsv, AStringCellIsItsTrimmedText)
 		"[table places (pick none)]\n>name: string, id: int\n", "places.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "id,name\n1,  north meadow \n", "places.csv"});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "id,name\n1,  north meadow \n"});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "north meadow");
 	EXPECT_EQ(store.Find(0, 0, std::string_view("north meadow")), std::vector<size_t>{0});
 }
@@ -254,9 +246,8 @@ TEST(RowsCsv, AnEmptyStringCellIsRefused)
 	auto s = ReadSchema("[table places (pick none)]\nname: string, id: int\n", "places.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "name,id\n,1\n", "places.csv"});
-	std::string error = loaded ? std::string() : loaded.error().format();
-	EXPECT_TRUE(Mentions(error, "'name'")) << error;
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "name,id\n,1\n"});
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "'name'", "name")) << loaded.text();
 }
 
 // Padding around a cell is the editor's, not the string's; spaces inside it are the string's.
@@ -266,16 +257,14 @@ TEST(RowsCsv, StringCellsAreTrimmedButKeepInnerSpaces)
 	auto s = ReadSchema("[table places (pick none)]\n>name: string, id: int\n", "places.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "name,id\n  forest  edge \t,1\n", "places.csv"});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "name,id\n  forest  edge \t,1\n"});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "forest  edge");
 	EXPECT_EQ(store.Find(0, 0, std::string_view("forest  edge")), std::vector<size_t>{0});
 
 	relation_store blank(ReadSchema("[table places (pick none)]\nname: string, id: int\n", "places.tabular").value());
-	auto refused = LoadCsv(blank, csv_rows{0, 1, "name,id\n \t ,1\n", "places.csv"});
-	std::string error = refused ? std::string() : refused.error().format();
-	EXPECT_TRUE(Mentions(error, "'name'")) << error;
-	EXPECT_TRUE(Mentions(error, "places.csv:2")) << error;
+	auto refused = LoadCsv(blank, csv_rows{0, 1, "name,id\n \t ,1\n"});
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "'name'", 2)) << refused.text();
 }
 
 namespace
@@ -302,14 +291,14 @@ TEST(RowsCsv, ConditionCellsGoThroughTheFunction)
 	std::vector<std::string> seen;
 	{
 		relation_store store = RuleStore();
-		csv_rows rows{0, 1, "priority,when\n1, hp < 5 \n2,always\n", "rules.csv"};
-		rows.condition = [&](std::string_view text) -> tl::expected<closure, ErrorContext>
+		csv_rows rows{0, 1, "priority,when\n1, hp < 5 \n2,always\n"};
+		rows.condition = [&](std::string_view text, std::string&) -> std::optional<closure>
 		{
 			seen.emplace_back(text);
 			return MakeProbe(static_cast<int64_t>(seen.size()) * 10, &released);
 		};
 		auto loaded = LoadCsv(store, rows);
-		ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+		ASSERT_TRUE(loaded.has_value()) << loaded.text();
 		int64_t fifteen = 15;
 		EXPECT_TRUE(*store.Holds(0, 0, 1, &fifteen));
 		EXPECT_FALSE(*store.Holds(0, 1, 1, &fifteen));
@@ -322,20 +311,20 @@ TEST(RowsCsv, AFailingConditionNamesTheLineAndReleasesEarlierCells)
 {
 	int released = 0;
 	relation_store store = RuleStore();
-	csv_rows rows{0, 1, "priority,when\n1,fine\n2,broken\n", "rules.csv"};
-	rows.condition = [&](std::string_view text) -> tl::expected<closure, ErrorContext>
+	csv_rows rows{0, 1, "priority,when\n1,fine\n2,broken\n"};
+	rows.condition = [&](std::string_view text, std::string& why) -> std::optional<closure>
 	{
 		if (text == "broken")
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "does not compile"));
+			why = "does not compile";
+			return std::nullopt;
 		}
 		return MakeProbe(1, &released);
 	};
 	auto loaded = LoadCsv(store, rows);
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.error().format();
-	EXPECT_TRUE(Mentions(error, "rules.csv:3")) << error;
-	EXPECT_TRUE(Mentions(error, "does not compile")) << error;
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "does not compile", 3)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "does not compile", "when")) << loaded.text();
 	EXPECT_EQ(released, 1);
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
@@ -343,9 +332,9 @@ TEST(RowsCsv, AFailingConditionNamesTheLineAndReleasesEarlierCells)
 TEST(RowsCsv, AConditionTableWithNoFunctionIsRefused)
 {
 	relation_store store = RuleStore();
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "priority,when\n1,fine\n", "rules.csv"});
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "priority,when\n1,fine\n"});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "condition function")) << loaded.error().format();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "condition function", 2)) << loaded.text();
 }
 
 // The function is Tabular's part in compiling conditions, and a table whose
@@ -353,14 +342,13 @@ TEST(RowsCsv, AConditionTableWithNoFunctionIsRefused)
 TEST(RowsCsv, ABlankConditionColumnNeedsNoFunction)
 {
 	relation_store store = RuleStore();
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "priority,when\n1,\n2,   \n", "rules.csv"});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "priority,when\n1,\n2,   \n"});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 2u);
-	auto refused = LoadCsv(store, csv_rows{0, 1, "priority,when\n1,\n2,fine\n", "rules.csv"});
+	auto refused = LoadCsv(store, csv_rows{0, 1, "priority,when\n1,\n2,fine\n"});
 	ASSERT_FALSE(refused.has_value());
-	EXPECT_TRUE(Mentions(refused.error().format(), "condition function")) << refused.error().format();
-	EXPECT_TRUE(Mentions(refused.error().format(), "'when'")) << refused.error().format();
-	EXPECT_TRUE(Mentions(refused.error().format(), "rules.csv:3")) << refused.error().format();
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "condition function", 3)) << refused.text();
+	EXPECT_TRUE(HasErrorAtSegment(refused.record, "validation", "condition function", "when")) << refused.text();
 	EXPECT_EQ(store.RowCount(0), 2u) << "the refused load changes nothing";
 }
 
@@ -369,14 +357,14 @@ TEST(RowsCsv, ABlankConditionCellIsNoConditionAndNeverReachesTheFunction)
 	int released = 0;
 	std::vector<std::string> seen;
 	relation_store store = RuleStore();
-	csv_rows rows{0, 1, "priority,when\n1,fine\n2,\n3,   \n", "rules.csv"};
-	rows.condition = [&](std::string_view text) -> tl::expected<closure, ErrorContext>
+	csv_rows rows{0, 1, "priority,when\n1,fine\n2,\n3,   \n"};
+	rows.condition = [&](std::string_view text, std::string& why) -> std::optional<closure>
 	{
 		seen.emplace_back(text);
 		return MakeProbe(100, &released);
 	};
 	auto loaded = LoadCsv(store, rows);
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	EXPECT_EQ(seen, (std::vector<std::string>{"fine"}));
 	int64_t one = 1;
 	auto holds = [&](size_t row)
@@ -394,12 +382,9 @@ TEST(RowsCsv, TwoNamesWithOneHashAreRefusedNamingBothLines)
 {
 	ASSERT_EQ(Hash("n26963"), Hash("n50336")) << "the pinned collision no longer collides";
 	relation_store store = Store();
-	std::string error = Load(store,
-		"package,section,mask,x,on_spawn\nn26963,1,0,0,(a)\nother,2,0,0,(b)\nn50336,3,0,0,(c)\n");
-	EXPECT_TRUE(Mentions(error, "'n50336'")) << error;
-	EXPECT_TRUE(Mentions(error, "'n26963'")) << error;
-	EXPECT_TRUE(Mentions(error, "line 2")) << error;
-	EXPECT_TRUE(Mentions(error, "spawn.csv:4")) << error;
+	auto loaded = LoadCsv(store, csv_rows{0, 1,
+		"package,section,mask,x,on_spawn\nn26963,1,0,0,(a)\nother,2,0,0,(b)\nn50336,3,0,0,(c)\n"});
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'n50336' has the same hash as 'n26963' on line 2", 4)) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
@@ -418,9 +403,9 @@ from, to
 )", "links.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto loaded = LoadCsv(store, csv_rows{0, 1, "from,to\nn26963,a\nb,n50336\n", "links.csv"});
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "from,to\nn26963,a\nb,n50336\n"});
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "links.csv:3")) << loaded.error().format();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "same hash", 3)) << loaded.text();
 }
 
 TEST(RowsCsv, ADeadRowNamesTheLineThatCoversIt)
@@ -434,17 +419,15 @@ TEST(RowsCsv, ADeadRowNamesTheLineThatCoversIt)
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1,
-		"stimulus,energy,reaction\npredator,0..1,flee\npredator,0.2..1,fight\n", "reaction.csv"});
+		"stimulus,energy,reaction\npredator,0..1,flee\npredator,0.2..1,fight\n"});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.error().format();
-	EXPECT_TRUE(Mentions(error, "reaction.csv:3")) << error;
-	EXPECT_TRUE(Mentions(error, "covered by line 2")) << error;
-	EXPECT_FALSE(Mentions(error, "same key as")) << error;
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "line 3 is never picked; line 2 covers it", 3)) << loaded.text();
+	EXPECT_FALSE(HasError(loaded.record, "validation", "same key as")) << loaded.text();
 }
 
 // A run another owner's bare retract stranded names no loaded row, so the
-// refusal carries the file's label and no line number that is not the author's.
-TEST(RowsCsv, AStrandedRunIsRefusedNamingTheFileAndNoLine)
+// refusal carries no line that is not the author's.
+TEST(RowsCsv, AStrandedRunIsRefusedAtNoLine)
 {
 	auto s = ReadSchema(R"(
 [table lookup
@@ -454,18 +437,16 @@ TEST(RowsCsv, AStrandedRunIsRefusedNamingTheFileAndNoLine)
 )", "lookup.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	ASSERT_TRUE(LoadCsv(store, csv_rows{0, 1, "label,req,clip\n1,0,base\n", "one.csv"}).has_value());
-	ASSERT_TRUE(LoadCsv(store, csv_rows{0, 3, "label,req,clip\n1,1,flagged\n", "three.csv"}).has_value());
+	ASSERT_TRUE(LoadCsv(store, csv_rows{0, 1, "label,req,clip\n1,0,base\n"}).has_value());
+	ASSERT_TRUE(LoadCsv(store, csv_rows{0, 3, "label,req,clip\n1,1,flagged\n"}).has_value());
 	store.Retract(retract_owner{1});   // key 1 now has no row with no flags
-	auto loaded = LoadCsv(store, csv_rows{0, 2, "label,req,clip\n2,0,other\n", "two.csv"});
+	auto loaded = LoadCsv(store, csv_rows{0, 2, "label,req,clip\n2,0,other\n"});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.error().format();
-	EXPECT_TRUE(Mentions(error, "two.csv")) << error;
-	for (char digit = '0'; digit <= '9'; ++digit)
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "owner 3's row with key (1), flags 1", 0)) << loaded.text();
+	for (load_entry const& entry : loaded.record.validation)
 	{
-		EXPECT_FALSE(Mentions(error, std::string("two.csv:") + digit)) << "no loaded row is at fault: " << error;
+		EXPECT_EQ(entry.line, 0u) << "no loaded row is at fault: " << loaded.text();
 	}
-	EXPECT_TRUE(Mentions(error, "owner 3's row with key (1), flags 1")) << error;
 }
 
 TEST(RowsCsv, ALoadFillsTheReportWithItsOrphans)
@@ -479,10 +460,10 @@ TEST(RowsCsv, ALoadFillsTheReportWithItsOrphans)
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store        store(std::move(*s));
 	std::vector<run_note> report;
-	csv_rows rows{0, 1, "label,clip\n1,10\n2,20\n", "lookup.csv"};
+	csv_rows rows{0, 1, "label,clip\n1,10\n2,20\n"};
 	rows.report = &report;
 	auto loaded = LoadCsv(store, rows);
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	ASSERT_EQ(report.size(), 1u);
 	EXPECT_EQ(report[0].status, run_status::Orphan);
 	ASSERT_EQ(report[0].key.size(), 1u);
@@ -490,7 +471,7 @@ TEST(RowsCsv, ALoadFillsTheReportWithItsOrphans)
 	EXPECT_EQ(report[0].row, 1u) << "the run of key 2 starts after key 1's row";
 
 	report.push_back(run_note{});
-	csv_rows bad{0, 1, "label,clip\n1,x\n", "lookup.csv"};
+	csv_rows bad{0, 1, "label,clip\n1,x\n"};
 	bad.report = &report;
 	EXPECT_FALSE(LoadCsv(store, bad).has_value());
 	EXPECT_TRUE(report.empty()) << "a refused load, refused before the store sees it, leaves the report empty too";
@@ -503,23 +484,87 @@ TEST(RowsCsv, RecordLinesNameTheSourceLineOfARefusedRow)
 	csv_rows rows{0, 1,
 		"package,section,mask,x,on_spawn\n"
 		"a,1,0,0,()\n"
-		"b,notanumber,0,0,()\n", "spawn.csv"};
+		"b,notanumber,0,0,()\n"};
 	rows.record_lines = lines;
 	auto loaded = LoadCsv(store, rows);
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "spawn.csv:41")) << loaded.error().format();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'section'", 41)) << loaded.text();
 }
 
-TEST(RowsCsv, RecordLinesOfTheWrongCountAreRefused)
+TEST(RowsCsv, RecordLinesNameThePartnerRowOfAClashByItsLine)
 {
 	relation_store store = Store();
-	uint32_t const lines[] = {10, 40};
+	uint32_t const lines[] = {10, 40, 41};
 	csv_rows rows{0, 1,
 		"package,section,mask,x,on_spawn\n"
 		"a,1,0,0,()\n"
-		"b,2,0,0,()\n", "spawn.csv"};
+		"a,1,0,0,()\n"};
 	rows.record_lines = lines;
 	auto loaded = LoadCsv(store, rows);
 	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "same key as line 40", 41)) << loaded.text();
+}
+
+// Every bad cell and every bad row is an entry of its own, so an author fixes the file in one pass.
+TEST(RowsCsv, EveryBadCellAndRowIsNamed)
+{
+	relation_store store = Store();
+	auto loaded = LoadCsv(store, csv_rows{0, 1,
+		"package,section,mask,x,on_spawn\n"
+		"a,12abc,0,0,()\n"          // line 2: one bad cell
+		"a,1,0,0,()\n"              // line 3: fine
+		"b,2,-1,1.5.2,()\n"         // line 4: two bad cells
+		"c,3,0\n"});                // line 5: a ragged row
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'section'", 2)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'mask'", 4)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'x'", 4)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "3 cells", 5)) << loaded.text();
+	EXPECT_EQ(ErrorCount(loaded.record, "validation"), 4u);
 	EXPECT_EQ(store.RowCount(0), 0u);
+}
+
+// A header problem is each named, and the rows are not read without it.
+TEST(RowsCsv, EveryHeaderProblemIsNamed)
+{
+	relation_store store = Store();
+	auto loaded = LoadCsv(store, csv_rows{0, 1, "package,package,extra,x\na,a,1,2\n"});
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'package' twice", 1)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "no column 'extra'", 1)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "does not name column 'section'", 1)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "does not name column 'mask'", 1)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "does not name column 'on_spawn'", 1)) << loaded.text();
+}
+
+// Quoting is the bytes' syntax: a problem is a `reading` entry with its line and column, and one that
+// leaves the cells after it readable does not stop the reading.
+TEST(RowsCsv, ASyntaxProblemIsAReadingEntryWithItsPosition)
+{
+	relation_store store = Store();
+	auto loaded = LoadCsv(store, csv_rows{0, 1,
+		"package,section,mask,x,on_spawn\n"
+		"a,1,0,\"0\"x,()\n"        // line 2: text after a closing quote
+		"b,2,0,0\"0,()\n"});       // line 3: a quote inside an unquoted cell
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_EQ(ErrorCount(loaded.record, "reading"), 2u) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "reading", "text follows the closing quote", 2)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "reading", "not quoted holds", 3)) << loaded.text();
+	EXPECT_EQ(loaded.record.reading[0].column, 10u) << "the 'x' after the closing quote";
+	EXPECT_EQ(loaded.record.reading[1].column, 8u) << "the quote inside the cell";
+	EXPECT_TRUE(loaded.record.validation.empty()) << "a body that did not read is not validated";
+}
+
+TEST(RowsCsv, AnUnclosedQuoteStopsTheReadingAndSaysSo)
+{
+	relation_store store = Store();
+	auto loaded = LoadCsv(store, csv_rows{0, 1,
+		"package,section,mask,x,on_spawn\n"
+		"a,1,0,0,\"(never closed\n"
+		"b,2,0,0,()\n"});
+	ASSERT_FALSE(loaded.has_value());
+	ASSERT_EQ(loaded.record.reading.size(), 1u) << loaded.text();
+	EXPECT_EQ(loaded.record.reading[0].line, 2u);
+	EXPECT_EQ(loaded.record.reading[0].column, 9u);
+	EXPECT_TRUE(HasError(loaded.record, "reading", "cannot be read in step")) << loaded.text();
 }

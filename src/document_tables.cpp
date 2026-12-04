@@ -174,7 +174,7 @@ struct reader
 				members.push_back(cell::Integer(0));
 				continue;
 			}
-			auto value = ReadCell(asColumn, *text, names, items[m].line);
+			auto value = ReadCellValue(asColumn, *text, names, items[m].line);
 			if (!value)
 			{
 				return tl::make_unexpected(std::move(value.error()).with("member ", m, " of the domain of column '",
@@ -1050,7 +1050,7 @@ tl::expected<void, ErrorContext> ReadFragment(section const& section, std::deque
 		}
 	}
 
-	auto read = csv_text::Read(section.body, label, section.body_line);
+	auto read = ReadBody(section.body, label, section.body_line);
 	if (!read)
 	{
 		return tl::make_unexpected(std::move(read.error()));
@@ -1358,7 +1358,7 @@ tl::expected<schema, ErrorContext> ReadTables(std::span<section const> sections,
 		}
 		if (!isGrid)
 		{
-			auto read = csv_text::Read(section.body, label, section.body_line);
+			auto read = ReadBody(section.body, label, section.body_line);
 			if (!read)
 			{
 				return tl::make_unexpected(std::move(read.error()));

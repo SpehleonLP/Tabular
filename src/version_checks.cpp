@@ -598,19 +598,14 @@ bool CheckBest(check_subject const& subject, key_domains const& domains, std::ve
 	auto isFresh = [&](size_t r) { return subject.fresh[r] != SIZE_MAX; };
 	auto label = [&](size_t r)
 	{
-		return isFresh(r) ? cc(std::string(subject.noun), " ", subject.fresh[r]) : reader.SurvivorText(r);
+		return isFresh(r) ? subject.names.Name(subject.fresh[r]) : reader.SurvivorText(r);
 	};
 	// A refusal names the load's row at fault when the change brought one; a run
 	// it brings no row to is the table's.
 	auto refuse = [&](size_t freshRow, std::string&& text)
 	{
 		ok = false;
-		std::vector<std::string> path{SectionSegment(def)};
-		if (freshRow != SIZE_MAX)
-		{
-			path.push_back(IndexSegment(freshRow));
-		}
-		PushEntry(errors, load_severity::Error, path, 0, 0, std::move(text));
+		subject.names.Push(errors, SectionSegment(def), freshRow, {}, std::move(text));
 	};
 
 	// An in-domain tuple no run has is a run of no rows: its layout has no
@@ -660,7 +655,7 @@ bool CheckBest(check_subject const& subject, key_domains const& domains, std::ve
 				}
 				auto claimant = [&](size_t s)
 				{
-					return isFresh(s) ? cc(std::string("owner "), rows.owners[s], "'s ", subject.noun, " ", subject.fresh[s])
+					return isFresh(s) ? cc(std::string("owner "), rows.owners[s], "'s ", subject.names.Name(subject.fresh[s]))
 					                  : reader.SurvivorText(s);
 				};
 				refuse(isFresh(b) ? subject.fresh[b] : subject.fresh[a],
@@ -749,20 +744,13 @@ bool CheckBest(check_subject const& subject, key_domains const& domains, std::ve
 			}
 			for (size_t a : covering)
 			{
-				names = cc(names, names.empty() ? "" : ", ", allFresh ? cc(std::string(), subject.fresh[a]) : label(a));
+				names = cc(names, names.empty() ? "" : ", ", allFresh ? subject.names.Number(subject.fresh[a]) : label(a));
 			}
 			std::string const by = allFresh
-				? cc(std::string(subject.noun), one ? " " : "s ", names, one ? " covers it" : " cover it")
+				? cc(subject.names.Noun(one), " ", names, one ? " covers it" : " cover it")
 				: cc(names, one ? " covers it" : " cover it");
-			std::string text = cc(std::string("table '"), def.name, "' key (", reader.KeyText(b), "): ",
-				label(b), " is never picked; ", by);
-			// The load row that tried just before it and covers it, in the load's own
-			// numbering (kCoveredBy), for a reader that names lines.
-			if (!covering.empty() && isFresh(covering.back()))
-			{
-				text = cc(text, "; ", kCoveredBy, subject.fresh[covering.back()]);
-			}
-			refuse(subject.fresh[b], std::move(text));
+			refuse(subject.fresh[b], cc(std::string("table '"), def.name, "' key (", reader.KeyText(b), "): ",
+				label(b), " is never picked; ", by));
 		}
 		if (keep && !dead)
 		{

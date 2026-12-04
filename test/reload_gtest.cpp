@@ -127,13 +127,14 @@ bool Cornered(void*, void const* self, ErrorContext* error_out)
 	return true;
 }
 
-tl::expected<closure, ErrorContext> Conditions(std::string_view text)
+std::optional<closure> Conditions(std::string_view text, std::string& why)
 {
 	if (text == "cornered")
 	{
 		return closure{&Cornered, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
+	why = cc(std::string("no condition '"), text, "'");
+	return std::nullopt;
 }
 
 cell ReadAlarm(void*, void const* self, ErrorContext*)
@@ -289,7 +290,6 @@ struct reload_world
 		load.table = table;
 		load.owner = 1;
 		load.text  = rows;
-		load.label = "rows.csv";
 		load.condition = &Conditions;
 		EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << table;
 	}

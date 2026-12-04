@@ -4,6 +4,7 @@
 // How the store's validation entries name their place, and the join of their
 // texts for a caller that still answers an ErrorContext. Not a public header.
 
+#include "fresh_row_names.h"
 #include "tabular/relation.h"
 
 #include <span>
@@ -23,11 +24,6 @@ inline std::string SectionSegment(create_table const& declared)
 {
 	return cc(std::string(declared.grid ? "grid " : "table "), declared.name);
 }
-
-// A refused row or key names the row it clashes with or is covered by at the
-// end of its text, in the load's own numbering, for a reader that names lines.
-inline constexpr char kCoveredBy[] = "covered by row ";
-inline constexpr char kSameKeyAs[] = "same key as row ";
 
 // Every entry's text on one line, "; " between them.
 inline ErrorContext EntriesError(std::span<load_entry const> entries)

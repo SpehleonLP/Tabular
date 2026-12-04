@@ -1200,7 +1200,7 @@ tl::expected<detail::prepared_clause, ErrorContext> ProveClause(machine_def cons
 	// The load's own check, over the clause's domain: no row is fresh, and
 	// nothing is changing, so a gap names the run's first row.
 	std::vector<size_t> standing(rows.RowCount(), SIZE_MAX);
-	detail::check_subject const subject{clause.table, t, rows, standing, "row", "", "", false, "the clause's domain"};
+	detail::check_subject const subject{clause.table, t, rows, standing, {"row"}, "", "", false, "the clause's domain"};
 	if (t.pick == pick_policy::Best)
 	{
 		detail::kept_runs kept;

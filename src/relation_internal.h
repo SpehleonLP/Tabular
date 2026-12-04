@@ -6,6 +6,7 @@
 
 #include "tabular/relation.h"
 #include "tabular/grid.h"
+#include "fresh_row_names.h"
 #include "table_layout.h"
 
 #include <atomic>
@@ -229,7 +230,7 @@ struct relation_store::Storage
 	// total and dead row found, and publishes nothing; Unchanged is a change that
 	// brought and took no rows.
 	publish_result Publish(uint32_t table, incoming_rows const& in, std::vector<load_entry>& errors,
-		std::vector<run_note>* report, char const* noun, char const* change);
+		std::vector<run_note>* report, fresh_row_names const& names, char const* change);
 
 	static counted_ptr<GridVersion const> NewGrid(GridVersion::Data&& data)
 	{

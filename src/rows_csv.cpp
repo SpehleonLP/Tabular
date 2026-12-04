@@ -1,11 +1,14 @@
 #include "tabular/rows_csv.h"
 #include "csv_cells.h"
+#include "load_entries.h"
 #include "table_layout.h"
 #include "csv_text.h"
 #include "command_text.h"
 #include "cityhash/src/city.h"
 
+#include <cassert>
 #include <charconv>
+#include <optional>
 #include <type_traits>
 #include <string>
 #include <vector>
@@ -43,15 +46,21 @@ struct pending_conditions
 };
 
 // A suffix row's command: its cells from the first undeclared one on, as one
-// list (see CommandList).
-tl::expected<std::string, ErrorContext> SuffixList(detail::csv_text const& file, size_t row, size_t first)
+// list (see CommandList). Nothing, with what is wrong in why, when they are not.
+std::optional<std::string> SuffixList(detail::csv_text const& file, size_t row, size_t first, std::string& why)
 {
 	std::vector<std::string_view> cells;
 	for (size_t c = first; c < file.width(row); ++c)
 	{
 		cells.push_back(file.cell(c, row));
 	}
-	return detail::CommandList(cells);
+	auto list = detail::CommandList(cells);
+	if (!list)
+	{
+		why = list.error().message;
+		return std::nullopt;
+	}
+	return std::move(*list);
 }
 
 }
@@ -66,21 +75,21 @@ bool ParseRange(std::string_view text, float& start, float& end)
 		&& ParseWhole(text.substr(0, dots), start) && ParseWhole(text.substr(dots + 2), end);
 }
 
-tl::expected<void, ErrorContext> RefuseBlank(column_def const& column, std::string_view text)
+bool RequirePresent(column_def const& column, std::string_view text, std::string& why)
 {
 	if (text.empty())
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is empty"));
+		why = cc(std::string("column '"), column.name, "' is empty");
+		return false;
 	}
-	return {};
+	return true;
 }
 
-tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_view text)
+std::optional<cell> ReadCell(column_def const& column, std::string_view text, std::string& why)
 {
-	auto present = RefuseBlank(column, text);
-	if (!present)
+	if (!RequirePresent(column, text, why))
 	{
-		return tl::make_unexpected(std::move(present.error()));
+		return std::nullopt;
 	}
 	switch (column.type)
 	{
@@ -93,7 +102,8 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		bool     read = hex ? ParseWhole(text.substr(2), v, 16) : ParseWhole(text, v);
 		if (!read || v > UINT64_C(0xFFFFFFFF))
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is a flag set, unsigned decimal or 0x hex below 2^32; got '", text, "'"));
+			why = cc(std::string("column '"), column.name, "' is a flag set, unsigned decimal or 0x hex below 2^32; got '", text, "'");
+			return std::nullopt;
 		}
 		return cell::Integer(static_cast<int64_t>(v));
 	}
@@ -102,7 +112,8 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		int64_t v = 0;
 		if (!ParseWhole(text, v))
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is an integer; got '", text, "'"));
+			why = cc(std::string("column '"), column.name, "' is an integer; got '", text, "'");
+			return std::nullopt;
 		}
 		return cell::Integer(v);
 	}
@@ -111,7 +122,8 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		double v = 0;
 		if (!ParseWhole(text, v))
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is a number; got '", text, "'"));
+			why = cc(std::string("column '"), column.name, "' is a number; got '", text, "'");
+			return std::nullopt;
 		}
 		return cell::Real(v);
 	}
@@ -122,56 +134,55 @@ tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_
 		float y = 0;
 		if (!ParseRange(text, x, y))
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "column '", column.name, "' is a ",
-				column.type == column_type::Band ? "band" : "vec2", ", written a..b; got '", text, "'"));
+			why = cc(std::string("column '"), column.name, "' is a ", column.type == column_type::Band ? "band" : "vec2",
+				", written a..b; got '", text, "'");
+			return std::nullopt;
 		}
 		// A band's well-formedness is Load's to check, where every front end's
 		// rows enter a table and the refusal still maps to the CSV line.
 		return cell::Vector(x, y);
 	}
 	default:
-		return tl::make_unexpected(ErrorContext(ErrorCode::Unimplemented, "column '", column.name, "' holds no value"));
+		why = cc(std::string("column '"), column.name, "' holds no value");
+		return std::nullopt;
 	}
 }
 
-tl::expected<void, ErrorContext> hash_names::Note(std::string_view text, int64_t hash, uint32_t line)
+bool hash_names::Note(std::string_view text, int64_t hash, uint32_t line, std::string& why)
 {
 	if (hash == 0)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", text, "' hashes to 0, which no name may"));
+		why = cc(std::string("'"), text, "' hashes to 0, which no name may");
+		return false;
 	}
 	// Looked up first: a key repeats on many lines, and only its first copy is kept.
 	auto it = _seen.find(hash);
 	if (it == _seen.end())
 	{
 		_seen.emplace(hash, std::pair<std::string, uint32_t>(std::string(text), line));
-		return {};
+		return true;
 	}
 	if (it->second.first != text)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", text, "' has the same hash as '", it->second.first,
-			"' on line ", it->second.second));
+		why = cc(std::string("'"), text, "' has the same hash as '", it->second.first, "' on line ", it->second.second);
+		return false;
 	}
-	return {};
+	return true;
 }
 
-tl::expected<cell, ErrorContext> ReadCell(column_def const& column, std::string_view text, hash_names& names,
-	uint32_t line)
+std::optional<cell> ReadCell(column_def const& column, std::string_view text, hash_names& names, uint32_t line,
+	std::string& why)
 {
-	auto value = ReadCell(column, text);
-	if (value && column.type == column_type::Hash)
+	auto value = ReadCell(column, text, why);
+	if (value && column.type == column_type::Hash && !names.Note(text, value->i, line, why))
 	{
-		auto noted = names.Note(text, value->i, line);
-		if (!noted)
-		{
-			return tl::make_unexpected(std::move(noted.error()));
-		}
+		return std::nullopt;
 	}
 	return value;
 }
 
-tl::expected<cell, ErrorContext> ReadCell(table_def const& def, uint32_t column, std::string_view text,
-	hash_names& names, uint32_t line)
+std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_view text, hash_names& names,
+	uint32_t line, std::string& why)
 {
 	if (text.empty() && IsFallThroughKey(def, column))
 	{
@@ -182,12 +193,23 @@ tl::expected<cell, ErrorContext> ReadCell(table_def const& def, uint32_t column,
 	{
 		return NoEdge();
 	}
-	return ReadCell(def.columns[column], text, names, line);
+	return ReadCell(def.columns[column], text, names, line, why);
+}
+
+void RecordCell(load_record& record, std::string const& section, std::string_view column, uint32_t line,
+	std::string&& why)
+{
+	std::vector<std::string> path{section};
+	if (!column.empty())
+	{
+		path.emplace_back(column);
+	}
+	PushEntry(record.validation, load_severity::Error, path, static_cast<int>(line), 0, std::move(why));
 }
 
 }
 
-tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& command)
+bool LoadCsv(relation_store& store, csv_rows const& command, load_record& record)
 {
 	// A refusal leaves the report empty, and most refusals here come before
 	// the store sees the load.
@@ -195,17 +217,15 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	{
 		command.report->clear();
 	}
-	auto label = [&](uint32_t line) { return cc(std::string(), command.label, ":", line); };
-	auto defs  = store.definition().tables();
-	if (command.table >= defs.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", command.table).with(std::string(command.label)));
-	}
+	auto defs = store.definition().tables();
+	assert(command.table < defs.size());
 	table_def const& def = defs[command.table];
+	assert(!def.is_grid);
 	if (command.pivoted)
 	{
-		return detail::LoadPivotedCsv(store, command);
+		return detail::LoadPivotedCsv(store, command, record);
 	}
+	std::string const section = SectionSegment(def);
 
 	// Each column's position among the columns of its kind, as the store numbers them.
 	slot_layout const layout(def);
@@ -215,36 +235,46 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	uint32_t const stringCount    = layout.stringCount;
 	uint32_t const conditionCount = layout.conditionCount;
 
-	auto read = command.record_lines.empty() ? detail::csv_text::Read(command.text, command.label, command.first_line)
-		: detail::csv_text::Read(command.text, command.label, command.record_lines);
+	std::vector<std::string> const path{section};
+	auto read = detail::csv_text::Read(command.text, command.first_line, command.record_lines, record, path);
 	if (!read)
 	{
-		return tl::make_unexpected(std::move(read.error()));
+		return false;
 	}
 	detail::csv_text const& file = *read;
 	if (file.rows() == 0)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "no header row naming the columns of '", def.name, "'")
-			.with(std::string(command.label)));
+		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(command.first_line), 0,
+			cc(std::string("no header row naming the columns of '"), def.name, "'"));
+		return false;
 	}
 
-	// Header cell -> column.
+	// Header cell -> column. Every problem of the header is named, and then the
+	// rows are not read: without the header's columns they have no meaning.
 	// Trailing empty header cells are a spreadsheet's padding.
+	uint32_t const        headerLine = file.line_of_row(0);
 	size_t const          width = file.used_width(0);
 	std::vector<uint32_t> columnOf(width);
 	std::vector<bool>     named(def.columns.size(), false);
+	bool                  headerOk = true;
+	auto                  badHeader = [&](std::string&& why)
+	{
+		headerOk = false;
+		detail::RecordCell(record, section, {}, headerLine, std::move(why));
+	};
 	for (size_t h = 0; h < width; ++h)
 	{
 		std::string_view name  = file.cell(h, 0);
 		auto             found = store.definition().FindColumn(command.table, name);
 		if (!found)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "table '", def.name, "' has no column '", name, "'")
-				.with(label(file.line_of_row(0))));
+			badHeader(cc(std::string("table '"), def.name, "' has no column '", name, "'"));
+			continue;
 		}
 		if (named[*found])
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the header names column '", name, "' twice").with(label(file.line_of_row(0))));
+			badHeader(cc(std::string("the header names column '"), name, "' twice"));
+			continue;
 		}
 		named[*found] = true;
 		columnOf[h]   = *found;
@@ -253,17 +283,19 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	{
 		if (!named[c])
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the header does not name column '", def.columns[c].name, "'")
-				.with(label(file.line_of_row(0))));
+			badHeader(cc(std::string("the header does not name column '"), def.columns[c].name, "'"));
 		}
 	}
 	// The suffix is every cell from the header's last one on, so the suffix
-	// column must be that cell.
-	if (def.suffix && columnOf[width - 1] != def.columns.size() - 1)
+	// column must be that cell. With every column named once, columnOf is whole.
+	if (headerOk && def.suffix && columnOf[width - 1] != def.columns.size() - 1)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the suffix column '", def.columns.back().name,
-			"' must be the header's last cell, because it takes every cell from there to the end of the row")
-			.with(label(file.line_of_row(0))));
+		badHeader(cc(std::string("the suffix column '"), def.columns.back().name,
+			"' must be the header's last cell, because it takes every cell from there to the end of the row"));
+	}
+	if (!headerOk)
+	{
+		return false;
 	}
 	// Cells a row has beyond the declared ones: the suffix's, or else padding.
 	size_t const declared = def.suffix ? width - 1 : width;
@@ -274,29 +306,42 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 	std::vector<string_in>        strings(count * stringCount);
 	pending_conditions            conditions(count * conditionCount);
 	std::vector<std::string>      lists(count * commandCount);   // commands views them until Load
+	std::vector<uint32_t>         lines(count);
 	detail::hash_names            names;
+	bool                          cellsOk = true;
 	for (size_t r = 0; r < count; ++r)
 	{
-		uint32_t line = file.line_of_row(r + 1);
+		uint32_t const line = file.line_of_row(r + 1);
+		lines[r]            = line;
 		// A spreadsheet pads every row to its widest with empty cells, so
 		// trailing empties past the declared cells say nothing.
 		if (file.width(r + 1) < declared || (!def.suffix && file.used_width(r + 1) > width))
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "row has ", file.used_width(r + 1), " cells, but the header has ", width)
-				.with(label(line)));
+			cellsOk = false;
+			detail::RecordCell(record, section, {}, line,
+				cc(std::string("row has "), file.used_width(r + 1), " cells, but the header has ", width));
+			continue;
 		}
 		for (size_t h = 0; h < width; ++h)
 		{
 			column_def const& column = def.columns[columnOf[h]];
 			bool const        suffix = def.suffix && h == declared;
 			std::string_view  text   = file.cell(h, r + 1);
+			// Every bad cell of the row is named; what the cell's why says is the cell's.
+			std::string why;
+			auto        bad = [&]()
+			{
+				cellsOk = false;
+				detail::RecordCell(record, section, column.name, line, std::move(why));
+			};
 			if (suffix)
 			{
 				// An empty suffix is (), so it is never refused as blank.
-				auto list = SuffixList(file, r + 1, declared);
+				auto list = SuffixList(file, r + 1, declared, why);
 				if (!list)
 				{
-					return tl::make_unexpected(std::move(list.error()).with("column '", column.name, "'").with(label(line)));
+					bad();
+					continue;
 				}
 				std::string& kept = lists[r * commandCount + slot[columnOf[h]]];
 				kept = std::move(*list);
@@ -315,24 +360,26 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 				// Only a cell with text needs the function that compiles it.
 				if (!command.condition)
 				{
-					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "table '", def.name, "' has condition column '", column.name,
-						"', and no condition function was given").with(label(line)));
+					why = cc(std::string("table '"), def.name, "' has condition column '", column.name,
+						"', and no condition function was given");
+					bad();
+					continue;
 				}
-				auto built = command.condition(text);
+				auto built = command.condition(text, why);
 				if (!built)
 				{
-					return tl::make_unexpected(std::move(built.error())
-						.with("column '", column.name, "'").with(label(line)));
+					bad();
+					continue;
 				}
 				conditions.list[r * conditionCount + slot[columnOf[h]]] = *built;
 				continue;
 			}
 			if (column.type == column_type::Command || column.type == column_type::String)
 			{
-				auto present = detail::RefuseBlank(column, text);
-				if (!present)
+				if (!detail::RequirePresent(column, text, why))
 				{
-					return tl::make_unexpected(std::move(present.error()).with(label(line)));
+					bad();
+					continue;
 				}
 				if (column.type == column_type::Command)
 				{
@@ -342,8 +389,9 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 					auto list = detail::CommandList(cells);
 					if (!list)
 					{
-						return tl::make_unexpected(std::move(list.error()).with("column '", column.name, "'")
-							.with(label(line)));
+						why = cc(std::string("column '"), column.name, "': ", list.error().message);
+						bad();
+						continue;
 					}
 					std::string& kept = lists[r * commandCount + slot[columnOf[h]]];
 					kept = std::move(*list);
@@ -355,23 +403,22 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 				}
 				continue;
 			}
-			auto value = detail::ReadCell(def, columnOf[h], text, names, line);
+			auto value = detail::ReadCell(def, columnOf[h], text, names, line, why);
 			if (!value)
 			{
-				return tl::make_unexpected(std::move(value.error()).with(label(line)));
+				bad();
+				continue;
 			}
 			values[r * valueCount + slot[columnOf[h]]] = *value;
 		}
 	}
-
-	load_record record;
-	conditions.handedOver = true;   // Load adopts them, whatever it decides
-	if (!store.Load(load_rows{command.table, command.owner, count, values, commands, conditions.list, strings, command.report}, record))
+	if (!cellsOk)
 	{
-		return tl::make_unexpected(detail::LocateRefusal(record, count, command.label,
-			[&](size_t row) { return file.line_of_row(row + 1); }));
+		return false;
 	}
-	return {};
+
+	conditions.handedOver = true;   // Load adopts them, whatever it decides
+	return store.Load(load_rows{command.table, command.owner, count, values, commands, conditions.list, strings, command.report, lines}, record);
 }
 
 }

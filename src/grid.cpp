@@ -140,22 +140,34 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 	assert(rows <= UINT32_MAX && columns <= UINT32_MAX);
 
 	// Everything wrong with the keys and cells is named before the grid is refused.
+	assert(command.row_lines.empty() || command.row_lines.size() == rows);
 	std::vector<load_entry>& errors = record.validation;
 	bool                     whole  = true;
 	std::string const        grid   = SectionSegment(def);
-	auto refuse = [&](std::initializer_list<std::string> path, std::string&& what)
+	// An entry at `path`, on the line the front end read the key or cell from (0: none).
+	auto refuse = [&](std::initializer_list<std::string> path, uint32_t line, std::string&& what)
 	{
 		whole = false;
-		Refuse(errors, path, std::move(what));
+		PushEntry(errors, load_severity::Error, std::span(path.begin(), path.size()), static_cast<int>(line), 0, std::move(what));
 	};
-	for (auto const& [keys, axis, name] : {std::tuple{command.row_keys, &def.grid_rows, "rows"}, std::tuple{command.column_keys, &def.grid_columns, "columns"}})
+	auto rowLine = [&](size_t row) { return command.row_lines.empty() ? 0u : command.row_lines[row]; };
+	// The row key a text names a partner by: its line when the front end gave lines.
+	auto rowName = [&](size_t row)
 	{
-		for (size_t i = 0; i < keys.size(); ++i)
+		return command.row_lines.empty() ? cc(std::string("row "), row) : cc(std::string("line "), command.row_lines[row]);
+	};
+	for (size_t i = 0; i < rows; ++i)
+	{
+		if (auto bad = Check32(def.grid_rows, def, command.row_keys[i].i))
 		{
-			if (auto bad = Check32(*axis, def, keys[i].i))
-			{
-				refuse({grid, name, IndexSegment(i)}, std::move(*bad));
-			}
+			refuse({grid, "rows", IndexSegment(i)}, rowLine(i), std::move(*bad));
+		}
+	}
+	for (size_t i = 0; i < columns; ++i)
+	{
+		if (auto bad = Check32(def.grid_columns, def, command.column_keys[i].i))
+		{
+			refuse({grid, "columns", IndexSegment(i)}, command.column_line, std::move(*bad));
 		}
 	}
 	// Every command column is one list of commands, a grid's cells too,
@@ -167,7 +179,8 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 			auto shaped = detail::CheckCommandList(command.strings[i].text);
 			if (!shaped)
 			{
-				refuse({grid, "cells", IndexSegment(i)}, cc(std::string("grid '"), def.name, "': ", shaped.error().format()));
+				refuse({grid, "cells", IndexSegment(i)}, rowLine(i / columns),
+					cc(std::string("grid '"), def.name, "': ", shaped.error().format()));
 			}
 		}
 	}
@@ -178,21 +191,21 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 		{
 			if (auto bad = Check32(cells, def, command.values[i].i))
 			{
-				refuse({grid, "cells", IndexSegment(i)}, std::move(*bad));
+				refuse({grid, "cells", IndexSegment(i)}, rowLine(i / columns), std::move(*bad));
 			}
 		}
 	}
 	sorted_keys rowKeys = SortKeys(command.row_keys);
 	for (auto const& [clash, earlier] : rowKeys.clashes)
 	{
-		refuse({grid, "rows", IndexSegment(clash)}, cc(std::string("grid '"), def.name, "' has ", def.grid_rows.name, " ",
-			command.row_keys[clash].i, " twice; ", kSameKeyAs, earlier));
+		refuse({grid, "rows", IndexSegment(clash)}, rowLine(clash), cc(std::string("grid '"), def.name, "' has ", def.grid_rows.name, " ",
+			command.row_keys[clash].i, " twice; same key as ", rowName(earlier)));
 	}
 	sorted_keys columnKeys = SortKeys(command.column_keys);
 	for (auto const& [clash, earlier] : columnKeys.clashes)
 	{
-		refuse({grid, "columns", IndexSegment(clash)}, cc(std::string("grid '"), def.name, "' has ", def.grid_columns.name, " ",
-			command.column_keys[clash].i, " twice; ", kSameKeyAs, earlier));
+		refuse({grid, "columns", IndexSegment(clash)}, command.column_line, cc(std::string("grid '"), def.name, "' has ", def.grid_columns.name, " ",
+			command.column_keys[clash].i, " twice; same key as column ", earlier));
 	}
 
 	// A grid has one contributor: replacing another owner's would leave its
@@ -200,7 +213,7 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 	GridVersion::Data const& held = *_storage->grids[command.table]->_data;
 	if (held.owner != command.owner && (held.rows != 0 || held.columns != 0))
 	{
-		refuse({grid}, cc(std::string("grid '"), def.name, "' is owned by owner ", held.owner, ", and owner ", command.owner,
+		refuse({grid}, 0, cc(std::string("grid '"), def.name, "' is owned by owner ", held.owner, ", and owner ", command.owner,
 			" cannot replace it; a grid has one contributor"));
 	}
 	if (!whole)

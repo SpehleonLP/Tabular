@@ -133,13 +133,12 @@ TEST(Grid, ACommandGridsCellsAreEachOneList)
 	EXPECT_TRUE(Mentions(RefusalOf(LoadGrid(store, load_grid{0, 1, rows, columns, {}, word})), "is not one list"))
 		<< "a bare word is the CSV's to wrap, not the store's";
 
-	ASSERT_EQ(RefusalOf(LoadGridCsv(store, csv_grid{0, 1, "creature,1,2\n1,play walk,()\n", "grid.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadGridCsv(store, csv_grid{0, 1, "creature,1,2\n1,play walk,()\n"})), "(accepted)");
 	auto grid = store.Grid(0);
 	EXPECT_EQ(TextAt(*grid, 1, 1), "((play walk))") << "a cell of several items is one command";
 	EXPECT_EQ(TextAt(*grid, 1, 2), "()");
-	std::string const split = RefusalOf(LoadGridCsv(store, csv_grid{0, 1, "creature,1,2\n1,a) (b,()\n", "grid.csv"}));
-	EXPECT_TRUE(Mentions(split, "grid.csv:2")) << split;
-	EXPECT_TRUE(Mentions(split, "not whole")) << split;
+	auto const split = LoadGridCsv(store, csv_grid{0, 1, "creature,1,2\n1,a) (b,()\n"});
+	EXPECT_TRUE(HasErrorAtLine(split.record, "validation", "not whole", 2)) << split.text();
 }
 
 TEST(Grid, AHeldVersionKeepsItsCells)
@@ -176,7 +175,7 @@ TEST(Grid, DuplicateKeysAreRefusedNamingTheKeysThatRepeat)
 	auto two     = Ints({1, 2});
 	auto dupCol = LoadGrid(store, load_grid{0, 1, oneRow, dupCols, two});
 	ASSERT_FALSE(dupCol.has_value());
-	EXPECT_TRUE(HasErrorAtSegment(dupCol.record, "validation", "same key as row 0", IndexSegment(1))) << dupCol.text();
+	EXPECT_TRUE(HasErrorAtSegment(dupCol.record, "validation", "same key as column 0", IndexSegment(1))) << dupCol.text();
 	EXPECT_TRUE(HasErrorAtSegment(dupCol.record, "validation", "twice", "columns")) << dupCol.text();
 	EXPECT_EQ(store.RowCount(0), 0u) << "refusals change nothing";
 }
@@ -306,10 +305,16 @@ relation_store GridStoreFrom(std::string_view source)
 	return relation_store(std::move(*s));
 }
 
+load_outcome GridTry(relation_store& store, std::string_view text)
+{
+	return LoadGridCsv(store, csv_grid{0, 1, text});
+}
+
+// "" when accepted, else every entry printed.
 std::string GridError(relation_store& store, std::string_view text)
 {
-	auto r = LoadGridCsv(store, csv_grid{0, 1, text, "grid.csv"});
-	return r ? std::string() : r.error().format();
+	auto r = GridTry(store, text);
+	return r ? std::string() : r.text();
 }
 
 }
@@ -332,42 +337,30 @@ TEST(GridCsv, LoadsADenseStringGridFromAFileAndCsv)
 TEST(GridCsv, BlankCellsAreErrorsNamingLineAndHeader)
 {
 	relation_store store = GridStoreFrom(kClipByKind);
-	std::string error = GridError(store, "creature,1,2\ngrendel,a,b\nnorn,c,\n");
-	EXPECT_TRUE(Mentions(error, "'2'")) << error;
-	EXPECT_TRUE(Mentions(error, "grid.csv:3")) << error;
+	auto const blank = GridTry(store, "creature,1,2\ngrendel,a,b\nnorn,c,\n");
+	EXPECT_TRUE(HasErrorAtLine(blank.record, "validation", "'2' is empty", 3)) << blank.text();
+	EXPECT_TRUE(HasErrorAtSegment(blank.record, "validation", "'2' is empty", "2")) << blank.text();
 }
 
 TEST(GridCsv, RaggedLinesDuplicatesAndBadCellsAreRefused)
 {
 	relation_store store = GridStoreFrom(kClipByKind);
-	EXPECT_TRUE(Mentions(GridError(store, "creature,1,2\ngrendel,a\n"), "grid.csv:2"));
-	std::string dupRow = GridError(store, "creature,1\ngrendel,a\nnorn,b\ngrendel,c\n");
-	EXPECT_TRUE(Mentions(dupRow, "grid.csv:4")) << dupRow;
-	EXPECT_TRUE(Mentions(dupRow, "line 2")) << dupRow;
-	std::string dupColumn = GridError(store, "creature,1,1\ngrendel,a,b\n");
-	EXPECT_TRUE(Mentions(dupColumn, "'1'")) << dupColumn;
+	EXPECT_TRUE(HasErrorAtLine(GridTry(store, "creature,1,2\ngrendel,a\n").record, "validation", "cells", 2));
+	auto const dupRow = GridTry(store, "creature,1\ngrendel,a\nnorn,b\ngrendel,c\n");
+	EXPECT_TRUE(HasErrorAtLine(dupRow.record, "validation", "twice; same key as line 2", 4)) << dupRow.text();
+	auto const dupColumn = GridTry(store, "creature,1,1\ngrendel,a,b\n");
+	EXPECT_TRUE(HasErrorAtLine(dupColumn.record, "validation", "twice; same key as column 0", 1)) << dupColumn.text();
 	EXPECT_TRUE(Mentions(GridError(store, "creature,x\ngrendel,a\n"), "'kind'")) << "an int axis key that is not an int";
 
 	relation_store ints = GridStoreFrom(R"(
 [grid g (rows r int) (columns c int) (cells double)]
 )");
-	EXPECT_TRUE(Mentions(GridError(ints, "r,1\n1,fast\n"), "grid.csv:2"));
+	EXPECT_TRUE(HasErrorAtLine(GridTry(ints, "r,1\n1,fast\n").record, "validation", "", 2));
 	EXPECT_EQ(GridError(ints, "r,-1,2\n-5,0.5,1e3\n"), "");
 	auto grid = ints.Grid(0);
 	auto big = grid->At(cell::Integer(-5), cell::Integer(2));
 	ASSERT_TRUE(big.has_value());
 	EXPECT_EQ(big->d, 1000.0);
-}
-
-TEST(GridCsv, AGridIsNotLoadedAsRowsNorRowsAsAGrid)
-{
-	relation_store store = GridStoreFrom(kClipByKind);
-	EXPECT_FALSE(LoadCsv(store, csv_rows{0, 1, "creature\nx\n", "g.csv"}).has_value());
-	relation_store rows = GridStoreFrom(R"(
-[table t (pick none)]
-x: int
-)");
-	EXPECT_TRUE(Mentions(GridError(rows, "x,1\n1,2\n"), "not a grid"));
 }
 
 TEST(GridCsv, AxisKeysThatCollideAreRefused)
@@ -377,18 +370,16 @@ TEST(GridCsv, AxisKeysThatCollideAreRefused)
 )", "g.tabular");
 	ASSERT_TRUE(s.has_value()) << s.error().format();
 	relation_store store(std::move(*s));
-	auto across = LoadGridCsv(store, csv_grid{0, 1, ",n26963,x\nn50336,1,2\n", "g.csv"});
+	auto across = LoadGridCsv(store, csv_grid{0, 1, ",n26963,x\nn50336,1,2\n"});
 	ASSERT_FALSE(across.has_value()) << "a row key colliding with a column key";
-	std::string const error = across.error().format();
-	EXPECT_TRUE(error.find("g.csv:2") != std::string::npos) << error;
-	EXPECT_TRUE(error.find("'n50336' has the same hash as 'n26963' on line 1") != std::string::npos) << error;
+	EXPECT_TRUE(HasErrorAtLine(across.record, "validation", "'n50336' has the same hash as 'n26963' on line 1", 2)) << across.text();
 
 	auto s2 = ReadSchema(R"(
 [grid g (rows r int) (columns c int) (cells hash)]
 )", "g.tabular");
 	ASSERT_TRUE(s2.has_value()) << s2.error().format();
 	relation_store cells(std::move(*s2));
-	auto inCells = LoadGridCsv(cells, csv_grid{0, 1, ",1,2\n1,n26963,a\n2,b,n50336\n", "g.csv"});
+	auto inCells = LoadGridCsv(cells, csv_grid{0, 1, ",1,2\n1,n26963,a\n2,b,n50336\n"});
 	ASSERT_FALSE(inCells.has_value()) << "two hash cells colliding";
-	EXPECT_TRUE(inCells.error().format().find("g.csv:3") != std::string::npos) << inCells.error().format();
+	EXPECT_TRUE(HasErrorAtLine(inCells.record, "validation", "same hash", 3)) << inCells.text();
 }

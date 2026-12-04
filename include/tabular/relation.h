@@ -372,6 +372,10 @@ struct load_rows
 	std::span<closure const>          conditions; // count * Condition columns
 	std::span<string_in const>        strings;    // count * String columns
 	std::vector<run_note>*            report = nullptr;   // if given, see relation_store
+	// A front end that read the rows from a file gives the source line of each (count
+	// of them): a refusal then sits at the row's line and names a partner row by its
+	// line. Empty names a row by its index in the load.
+	std::span<uint32_t const>         lines;
 };
 
 // A whole grid from one contributor: a load replaces it. Cells are row-major,
@@ -385,6 +389,12 @@ struct load_grid
 	std::span<cell const>      column_keys;
 	std::span<cell const>      values;
 	std::span<string_in const> strings;
+	// A front end that read the keys from a file gives the source line of each row key
+	// (one per row_keys) and of the line the column keys are on (column_line, 0 for
+	// none): a refusal then sits at that line and names a partner row by its line.
+	// Empty names a key by its index.
+	std::span<uint32_t const>  row_lines;
+	uint32_t                   column_line = 0;
 };
 
 // Rows [first, last), in row order.
@@ -488,7 +498,8 @@ public:
 	// place. False when the load is refused: the current version is untouched
 	// and record.validation holds an Error for every bad row, clashing key,
 	// run that is not total and dead row it found. A row's entries carry the row
-	// as the second path segment (IndexSegment of its index in the load), after
+	// at its line when the load carries lines (load_rows::lines), else as the
+	// second path segment (IndexSegment of its index in the load), after
 	// "table <name>". Read-only tables only.
 	bool Load(load_rows const& command, load_record& record);
 

@@ -146,8 +146,8 @@ struct grazer_fixture
 	grazer_fixture(schema_document&& d, std::string_view brain, std::string_view enter)
 		: document(std::move(d)), store(std::move(document.tables))
 	{
-		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{Brain, 1, brain, "grazer_brain.csv"})), "(accepted)");
-		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{Enter, 1, enter, "grazer_enter.csv"})), "(accepted)");
+		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{Brain, 1, brain})), "(accepted)");
+		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{Enter, 1, enter})), "(accepted)");
 	}
 
 	// A refused document already failed the test; an empty definition is
@@ -234,7 +234,7 @@ TEST(GrazerMachine, LeavingOutPanicsCatchAllRowIsRefusedByTheLoad)
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
 	std::string const brain = Without(kBrainRows, "panic,     ,    0..1,    0,    ,            panic\n");
-	std::string const error = RefusalOf(LoadCsv(store, csv_rows{Brain, 1, brain, "grazer_brain.csv"}));
+	std::string const error = RefusalOf(LoadCsv(store, csv_rows{Brain, 1, brain}));
 	EXPECT_TRUE(Mentions(error, "table 'grazer_brain' key (" + H("panic")
 		+ ", 0): energy 0 has no row with no flags and no script condition; no row has this key, and the key is in the "
 		"table's domain")) << error;
@@ -250,7 +250,7 @@ TEST(GrazerMachine, LeavingOutPanicsCatchAllRowIsRefusedByTheLoadWhenTheTableClo
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
 	std::string const brain = Without(kBrainRows, "panic,     ,    0..1,    0,    ,            panic\n");
-	std::string const error = RefusalOf(LoadCsv(store, csv_rows{Brain, 1, brain, "grazer_brain.csv"}));
+	std::string const error = RefusalOf(LoadCsv(store, csv_rows{Brain, 1, brain}));
 	EXPECT_TRUE(Mentions(error, "table 'grazer_brain' key (" + H("panic") + ", " + std::string("0")
 		+ "): energy 0 has no row with no flags and no script condition; no row has this key, and the key is in the table's domain"))
 		<< error;
@@ -337,10 +337,9 @@ TEST(GrazerMachine, ChangingATableItReadsMakesTheMachineStale)
 	grazer_fixture f(Parsed(kGrazerTables, kGrazerMachine), kBrainRows, kEnterRows);
 	auto machine = Prepare(f.Definition(), f.store);
 	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
-	ASSERT_EQ(RefusalOf(LoadCsv(f.store, csv_rows{Tally, 1, "level,count\n0,1\n", "tally.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(f.store, csv_rows{Tally, 1, "level,count\n0,1\n"})), "(accepted)");
 	EXPECT_FALSE((*machine)->Stale(f.store)) << "a table the machine does not read";
-	ASSERT_EQ(RefusalOf(LoadCsv(f.store, csv_rows{Enter, 1, Replace(kEnterRows, "(anim stand)", "(anim sit)"),
-		"grazer_enter.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(f.store, csv_rows{Enter, 1, Replace(kEnterRows, "(anim stand)", "(anim sit)")})), "(accepted)");
 	EXPECT_TRUE((*machine)->Stale(f.store));
 }
 
@@ -369,9 +368,9 @@ TEST(MachinePrepare, AnEarlierClauseClosesAKeyByWhatItCanAnswer)
 	auto doc = Document(kChain, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,mood\ncalm,happy\nalert,tense\n", "mood_of.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,mood\ncalm,happy\nalert,tense\n"})), "(accepted)");
 	// bored is never answered, so its run is outside the clause's domain.
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mood,next\nhappy,calm\ntense,alert\nbored,calm\n", "react.csv"})),
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mood,next\nhappy,calm\ntense,alert\nbored,calm\n"})),
 		"(accepted)");
 	auto machine = Prepare(doc->machines()[0], store);
 	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
@@ -388,8 +387,8 @@ TEST(MachinePrepare, AValueAnEarlierClauseAnswersWithNoRunIsRefused)
 	auto doc = Document(kChain, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,mood\ncalm,happy\nalert,tense\n", "mood_of.csv"})), "(accepted)");
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mood,next\nhappy,calm\n", "react.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,mood\ncalm,happy\nalert,tense\n"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mood,next\nhappy,calm\n"})), "(accepted)");
 	std::string const error = RefusalOf(Prepare(doc->machines()[0], store));
 	EXPECT_TRUE(Mentions(error, "machine 'chain' step clause 1 (table 'react')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'react' key (" + H("tense")
@@ -410,7 +409,7 @@ step,tally,level=input.level,,,,
 )");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{Tally, 1, "level,count\n0,1\n2,5\n", "tally.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{Tally, 1, "level,count\n0,1\n2,5\n"})), "(accepted)");
 	auto byState = Prepare(doc->machines()[0], store);
 	auto byInput = Prepare(doc->machines()[1], store);
 	ASSERT_TRUE(byState.has_value()) << RefusalOf(byState);
@@ -447,7 +446,7 @@ TEST(MachinePrepare, AnInputKeyOverAForeignDomainWatchesThatTable)
 	add_clause const   step[]  = {{"reaction", where, {}, sets, {}}};
 	create_machine const watcher{"watcher", state, inputs, {}, {}, step, {}};
 	relation_store store(std::move(*schemaOf));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "kind,next\nx,b\n", "reaction.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "kind,next\nx,b\n"})), "(accepted)");
 	cell const x[] = {cell::Integer(Hash("x"))};
 	ASSERT_EQ(RefusalOf(store.Insert(insert_row{0, 7, x})), "(accepted)");
 	auto machine = Prepare(watcher, store);
@@ -716,9 +715,9 @@ TEST(MachinePrepare, AnEarlierClauseAnswersOnlyFromRowsItsDomainReaches)
 	auto doc = Document(kChain, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,mood\ncalm,happy\nalert,tense\nsleepy,bored\n", "mood_of.csv"})),
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,mood\ncalm,happy\nalert,tense\nsleepy,bored\n"})),
 		"(accepted)");
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mood,next\nhappy,calm\ntense,alert\n", "react.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mood,next\nhappy,calm\ntense,alert\n"})), "(accepted)");
 	auto machine = Prepare(doc->machines()[0], store);
 	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
 	EXPECT_EQ(Inside(*machine).lists[size_t(trigger::Step)][1].tupleCount, 2u);
@@ -744,7 +743,7 @@ step,greet,who=input.who mode=state.mode,,mode=next,,
 )", "greet.tabular");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "who,mode,next\na,x,x\nb,x,x\n", "greet.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "who,mode,next\na,x,x\nb,x,x\n"})), "(accepted)");
 	std::string const error = RefusalOf(Prepare(doc->machines()[0], store));
 	EXPECT_TRUE(Mentions(error, "table 'greet' key (" + H("c") + ", " + H("x")
 		+ ") has no row with no script condition; no row has this key, and the key is in the clause's domain")) << error;
@@ -834,8 +833,8 @@ struct chain_fixture
 	chain_fixture(std::string_view source, std::string_view phase, std::string_view lookup)
 		: document(Parsed(source, "")), store(std::move(document.tables))
 	{
-		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, phase, "phase.csv"})), "(accepted)");
-		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, lookup, "lookup.csv"})), "(accepted)");
+		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, phase})), "(accepted)");
+		EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, lookup})), "(accepted)");
 	}
 };
 
@@ -921,7 +920,7 @@ TEST(MachinePrepare, AWeightedClauseWithEveryTuplePrepares)
 	auto doc = Document(kWander, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,w,next\nidle,1,walk\nidle,3,idle\nwalk,1,idle\n", "w.csv"})),
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,w,next\nidle,1,walk\nidle,3,idle\nwalk,1,idle\n"})),
 		"(accepted)");
 	auto machine = Prepare(doc->machines()[0], store);
 	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
@@ -938,7 +937,7 @@ TEST(MachinePrepare, AWeightedClauseTupleWithNoRunIsRefused)
 	auto doc = Document(kWander, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,w,next\nidle,1,walk\nidle,3,idle\n", "w.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,w,next\nidle,1,walk\nidle,3,idle\n"})), "(accepted)");
 	std::string const error = RefusalOf(Prepare(doc->machines()[0], store));
 	EXPECT_TRUE(Mentions(error, "machine 'drift' step clause 0 (table 'wander')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'wander' key (" + H("walk")
@@ -950,7 +949,7 @@ TEST(MachinePrepare, AWeightedRowSettingANonMemberIsRefused)
 	auto doc = Document(kWander, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,w,next\nidle,1,walk\nwalk,1,sleep\n", "w.csv"})),
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,w,next\nidle,1,walk\nwalk,1,sleep\n"})),
 		"(accepted)");
 	std::string const error = RefusalOf(Prepare(doc->machines()[0], store));
 	EXPECT_TRUE(Mentions(error, "sets state column 'mode' from column 'next' to " + H("sleep")
@@ -986,7 +985,7 @@ TEST(Machine, AnIntInputFeedsABand)
 	auto doc = Document(kCounter, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "level,pending,command\n0,0..1,(anim none)\n0,1..1e9,(anim some)\n", "c.csv"})),
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "level,pending,command\n0,0..1,(anim none)\n0,1..1e9,(anim some)\n"})),
 		"(accepted)");
 	auto prepared = Prepare(doc->machines()[0], store);
 	ASSERT_TRUE(prepared.has_value()) << RefusalOf(prepared);
@@ -1022,7 +1021,7 @@ TEST(Machine, AnIntInputBeyondFloatPrecisionHasNoValueAndReportsOnce)
 	auto doc = Document(kCounter, "");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "level,pending,command\n0,0..1,(anim none)\n0,1..1e9,(anim some)\n", "c.csv"})),
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "level,pending,command\n0,0..1,(anim none)\n0,1..1e9,(anim some)\n"})),
 		"(accepted)");
 	auto prepared = Prepare(doc->machines()[0], store);
 	ASSERT_TRUE(prepared.has_value()) << RefusalOf(prepared);
@@ -1122,7 +1121,7 @@ struct exit_fixture
 		std::string_view const rows[] = {kExitGo, kExitSay, kExitLeave, kExitTick};
 		for (uint32_t t = 0; t < 4; ++t)
 		{
-			EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{t, 1, rows[t], "rows.csv"})), "(accepted)") << "table " << t;
+			EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{t, 1, rows[t]})), "(accepted)") << "table " << t;
 		}
 		auto prepared = Prepare(Definition(), store);
 		EXPECT_TRUE(prepared.has_value()) << RefusalOf(prepared);
@@ -1249,7 +1248,7 @@ struct table_machine
 	{
 		for (uint32_t t = 0; t < rows.size(); ++t)
 		{
-			EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{t, 1, rows[t], "rows.csv"})), "(accepted)") << "table " << t;
+			EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{t, 1, rows[t]})), "(accepted)") << "table " << t;
 		}
 		if (document.machines().empty())
 		{

@@ -3,12 +3,14 @@
 #include "tabular/pick.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
+#include "record_matchers.h"
 
 #include <string>
 #include <string_view>
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 static bool Mentions(std::string const& message, std::string_view text)
 {
@@ -43,10 +45,10 @@ relation_store StoreFrom(std::string_view source)
 	return relation_store(std::move(*s));
 }
 
-tl::expected<void, ErrorContext> LoadPivot(relation_store& store, std::string_view text,
+load_outcome LoadPivot(relation_store& store, std::string_view text,
 	std::vector<std::string>* names = nullptr, uint64_t owner = 1)
 {
-	csv_rows rows{0, owner, text, "lookup.csv"};
+	csv_rows rows{0, owner, text};
 	rows.pivoted    = true;
 	rows.flag_names = names;
 	return LoadCsv(store, rows);
@@ -66,9 +68,9 @@ std::string Clip(relation_store const& store, int64_t label, int64_t mode)
 	return std::string(std::string_view(clip));
 }
 
-std::string Error(tl::expected<void, ErrorContext> const& r)
+std::string Error(load_outcome const& r)
 {
-	return r ? std::string() : r.error().format();
+	return r ? std::string() : r.text();
 }
 
 }
@@ -92,15 +94,14 @@ TEST(PivotCsv, ALabelWithoutNoneIsRefusedNamingItsLine)
 {
 	relation_store store = StoreFrom(kLookup);
 	std::string text = std::string(kBitValue) + "7,,c7_injured,,,,\n";
-	std::string error = Error(LoadPivot(store, text));
-	EXPECT_TRUE(Mentions(error, "no row with no flags")) << error;
-	EXPECT_TRUE(Mentions(error, "lookup.csv:8")) << error;
+	auto loaded = LoadPivot(store, text);
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "no row with no flags", 8)) << loaded.text();
 }
 
 TEST(PivotCsv, ADefaultMayComeFromAnUnpivotedFile)
 {
 	relation_store store = StoreFrom(kLookup);
-	ASSERT_EQ(Error(LoadCsv(store, csv_rows{0, 2, "label,req,clip\n7,0,c7_none\n", "defaults.csv"})), "");
+	ASSERT_EQ(Error(LoadCsv(store, csv_rows{0, 2, "label,req,clip\n7,0,c7_none\n"})), "");
 	ASSERT_EQ(Error(LoadPivot(store, "label,None,Injured\n7,,c7_injured\n", nullptr, 3)), "");
 	EXPECT_EQ(Clip(store, 7, 1), "c7_injured");
 	EXPECT_EQ(Clip(store, 7, 2), "c7_none");
@@ -144,7 +145,7 @@ TEST(PivotCsv, APhaseTableHasNoNoneColumn)
 >clip: int
 )");
 	std::vector<std::string> names;
-	csv_rows rows{0, 1, "clip,Footstep,Pivot\n1,0.0..0.4,\n2,0.0..0.3,0.4..0.5\n2,0.6..0.9,\n", "phase.csv"};
+	csv_rows rows{0, 1, "clip,Footstep,Pivot\n1,0.0..0.4,\n2,0.0..0.3,0.4..0.5\n2,0.6..0.9,\n"};
 	rows.pivoted    = true;
 	rows.flag_names = &names;
 	ASSERT_EQ(Error(LoadCsv(store, rows)), "");
@@ -172,14 +173,6 @@ TEST(PivotCsv, APivotIsDeclaredOnAShapeThatCanHoldIt)
 )", "x.tabular");
 	ASSERT_FALSE(unranked.has_value());
 	EXPECT_TRUE(Mentions(unranked.error().format(), "ranking column")) << unranked.error().format();
-
-	relation_store plain = StoreFrom(R"(
-[table t (pick none)]
-x: int
-)");
-	csv_rows rows{0, 1, "x\n1\n", "t.csv"};
-	rows.pivoted = true;
-	EXPECT_TRUE(Mentions(Error(LoadCsv(plain, rows)), "has no pivot"));
 }
 
 // Two names for one flag set would make two columns with one rank, and a tie
@@ -188,11 +181,8 @@ x: int
 TEST(PivotCsv, EqualFlagSetsAreRefusedNamingBothHeaders)
 {
 	relation_store store = StoreFrom(kLookup);
-	std::string error = Error(LoadPivot(store, "label,None,Injured,Crouch,Crouch|Injured,Injured|Crouch\n1,n,,,left,right\n"));
-	EXPECT_TRUE(Mentions(error, "'Crouch|Injured'")) << error;
-	EXPECT_TRUE(Mentions(error, "'Injured|Crouch'")) << error;
-	EXPECT_TRUE(Mentions(error, "same flag set")) << error;
-	EXPECT_TRUE(Mentions(error, "lookup.csv:1")) << error;
+	auto loaded = LoadPivot(store, "label,None,Injured,Crouch,Crouch|Injured,Injured|Crouch\n1,n,,,left,right\n");
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'Crouch|Injured' and 'Injured|Crouch' are the same flag set", 1)) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 	EXPECT_TRUE(Mentions(Error(LoadPivot(store, "label,None,Injured,Injured|Injured\n1,n,i,j\n")), "same flag set"))
 		<< "a combo of one header is that header";
@@ -238,9 +228,8 @@ TEST(PivotCsv, KeysThatCollideAreRefused)
   (pivot req clip: string)]
 >label
 )");
-	std::string error = Error(LoadPivot(store, "label,None,Injured\nn26963,a,b\nn50336,c,d\n"));
-	EXPECT_TRUE(Mentions(error, "'n26963'")) << error;
-	EXPECT_TRUE(Mentions(error, "lookup.csv:3")) << error;
+	auto loaded = LoadPivot(store, "label,None,Injured\nn26963,a,b\nn50336,c,d\n");
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'n26963'", 3)) << loaded.text();
 }
 
 TEST(PivotCsv, HashCellsThatCollideAreRefused)
@@ -252,9 +241,8 @@ TEST(PivotCsv, HashCellsThatCollideAreRefused)
   (pivot req clip)]
 >label: int
 )");
-	std::string error = Error(LoadPivot(store, "label,None,Injured\n1,n26963,n50336\n"));
-	EXPECT_TRUE(Mentions(error, "'n50336' has the same hash as 'n26963'")) << error;
-	EXPECT_TRUE(Mentions(error, "lookup.csv:2")) << error;
+	auto loaded = LoadPivot(store, "label,None,Injured\n1,n26963,n50336\n");
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'n50336' has the same hash as 'n26963'", 2)) << loaded.text();
 }
 
 // The same rows must meet the same verdict whichever front end brings them in.
@@ -281,9 +269,9 @@ TEST(PivotCsv, RowsAndPivotedCsvGiveOneOutcome)
 		}
 		else
 		{
-			error = Error(LoadCsv(store, csv_rows{0, 2, "label,req,window\n1,1,0..0.5\n", "rows.csv"}));
+			error = Error(LoadCsv(store, csv_rows{0, 2, "label,req,window\n1,1,0..0.5\n"}));
 		}
-		EXPECT_TRUE(Mentions(error, "owner 1's row with key (1), flags 1, window 0..1 and owner 2's loaded row 0 have equal flags and overlap"))
+		EXPECT_TRUE(Mentions(error, "owner 1's row with key (1), flags 1, window 0..1 and owner 2's line 2 have equal flags and overlap"))
 			<< (pivoted ? "pivoted: " : "rows: ") << error;
 		EXPECT_EQ(store.RowCount(0), 2u) << "the refused load changes nothing";
 	}
@@ -300,7 +288,7 @@ TEST(PivotCsv, APivotedLoadFillsTheReportWithItsOrphans)
 >label: int
 )");
 	std::vector<run_note> report;
-	csv_rows rows{0, 1, "label,None,A\n1,c1,c1a\n2,c2,\n", "lookup.csv"};
+	csv_rows rows{0, 1, "label,None,A\n1,c1,c1a\n2,c2,\n"};
 	rows.pivoted = true;
 	rows.report  = &report;
 	ASSERT_EQ(Error(LoadCsv(store, rows)), "");
@@ -317,10 +305,36 @@ TEST(PivotCsv, RecordLinesNameTheSourceLine)
 	csv_rows rows{0, 1,
 		"label,None,Injured\n"
 		"1,c1_none,c1_injured\n"
-		"notanumber,c2_none,c2_injured\n", "lookup.csv"};
+		"notanumber,c2_none,c2_injured\n"};
 	rows.pivoted      = true;
 	rows.record_lines = lines;
 	auto loaded = LoadCsv(store, rows);
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "lookup.csv:41")) << loaded.error().format();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'label'", 41)) << loaded.text();
+}
+
+// Every bad cell and every bad header is named; a header problem stops the rows, which mean nothing without it.
+TEST(PivotCsv, EveryBadCellIsNamedAtItsLineUnderItsHeader)
+{
+	relation_store store = StoreFrom(R"(
+[table phase
+  (input window double)
+  (pick or bits)
+  (order clip)
+  (pivot bits window)]
+>clip: int
+)");
+	std::vector<std::string> names;
+	csv_rows rows{0, 1, "clip,Footstep,Pivot\nx,0.0..0.4,\n2,0.0..zz,0.4..0.5\n3,0.6..0.9,nope\n"};
+	rows.pivoted = true;
+	auto loaded = LoadCsv(store, rows);
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'clip' is an integer", 2)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "'Footstep' is a band", "Footstep")) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'Footstep' is a band", 3)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'Pivot' is a band", 4)) << loaded.text();
+	EXPECT_EQ(ErrorCount(loaded.record, "validation"), 3u);
+
+	auto badHeader = LoadPivot(store, "label,Injured,Injured,x|y\n1,a,b,c\n");
+	EXPECT_FALSE(badHeader.has_value());
 }

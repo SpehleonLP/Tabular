@@ -2,6 +2,9 @@
 
 #include "Support/strings.h"
 
+#include <algorithm>
+#include <cassert>
+
 namespace tabular::detail
 {
 
@@ -28,7 +31,8 @@ std::string_view Trim(std::string_view text)
 
 }
 
-tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::string_view label, uint32_t first_line)
+std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_line, std::span<uint32_t const> record_lines,
+	load_record& record, std::span<std::string const> path)
 {
 	// A BOM is the editor's, not the first column's name. Unicode is left as
 	// written: a Hash column must hash the bytes a script literal hashes.
@@ -36,12 +40,28 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 	{
 		text.remove_prefix(3);
 	}
-	auto at = [&](uint32_t line) { return cc(std::string(), label, ":", line); };
 
 	csv_text out;
 	out._text.reserve(text.size());
-	size_t   pos  = 0;
-	uint32_t line = first_line;
+	size_t   pos       = 0;
+	size_t   lineStart = 0;   // where the line `line` begins in text, for a problem's column
+	uint32_t line      = first_line;
+	bool     whole     = true;
+	// A problem at text[at]. Text compiled from a file has no columns of its own
+	// and names the record in progress by the line its author wrote.
+	auto problem = [&](uint32_t where, size_t atLine, size_t at, char const* what)
+	{
+		whole = false;
+		if (record_lines.empty())
+		{
+			PushEntry(record.reading, load_severity::Error, path, static_cast<int>(where), static_cast<int>(at - atLine + 1), std::string(what));
+		}
+		else
+		{
+			size_t const index = std::min(out._rows.size(), record_lines.size() - 1);
+			PushEntry(record.reading, load_severity::Error, path, static_cast<int>(record_lines[index]), 0, std::string(what));
+		}
+	};
 	while (pos < text.size())
 	{
 		uint32_t const rowLine  = line;
@@ -65,13 +85,17 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 			cell_span span{static_cast<uint32_t>(out._text.size()), 0};
 			if (!comment && pos < text.size() && text[pos] == '"')
 			{
-				uint32_t const opened = line;
+				uint32_t const opened      = line;
+				size_t const   openedAt    = pos;
+				size_t const   openedStart = lineStart;
 				++pos;
 				for (;;)
 				{
 					if (pos >= text.size())
 					{
-						return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a quoted cell is never closed").with(at(opened)));
+						// The reader cannot tell where the cells after the lost quote begin.
+						problem(opened, openedStart, openedAt, "a quoted cell is never closed; the text after its opening quote cannot be read in step, so nothing after it is read");
+						return std::nullopt;
 					}
 					char const c = text[pos++];
 					if (c == '"')
@@ -87,6 +111,7 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 					if (c == '\n')
 					{
 						++line;
+						lineStart = pos;
 					}
 					out._text.push_back(c);
 				}
@@ -96,8 +121,12 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 				}
 				if (pos < text.size() && text[pos] != ',' && text[pos] != '\n')
 				{
-					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "text follows the closing quote of a cell; a quote inside a quoted cell is written twice")
-						.with(at(line)));
+					problem(line, lineStart, pos, "text follows the closing quote of a cell; a quote inside a quoted cell is written twice");
+					// The cell ends at the next separator, so the cells after it are still read in step.
+					while (pos < text.size() && text[pos] != ',' && text[pos] != '\n')
+					{
+						++pos;
+					}
 				}
 			}
 			else
@@ -108,12 +137,12 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 					++end;
 				}
 				std::string_view const raw = Trim(text.substr(pos, end - pos));
-				pos = end;
 				if (!comment && raw.find('"') != std::string_view::npos)
 				{
-					return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a cell that is not quoted holds '\"'; a cell holding quotes is quoted whole, each quote inside written twice")
-						.with(at(line)));
+					problem(line, lineStart, static_cast<size_t>(raw.data() - text.data()) + raw.find('"'),
+						"a cell that is not quoted holds '\"'; a cell holding quotes is quoted whole, each quote inside written twice");
 				}
+				pos = end;
 				out._text.append(raw);
 			}
 			span.size = static_cast<uint32_t>(out._text.size()) - span.offset;
@@ -130,6 +159,7 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 			{
 				++pos;
 				++line;
+				lineStart = pos;
 			}
 			rowEnded = true;
 		}
@@ -143,27 +173,17 @@ tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::
 		}
 		out._rows.push_back(row_span{first, static_cast<uint32_t>(out._cells.size()) - first, rowLine});
 	}
-	return out;
-}
-
-tl::expected<csv_text, ErrorContext> csv_text::Read(std::string_view text, std::string_view label,
-	std::span<uint32_t const> record_lines)
-{
-	auto read = Read(text, label, uint32_t(1));
-	if (!read)
+	if (!whole)
 	{
-		return read;
+		return std::nullopt;
 	}
-	if (read->_rows.size() != record_lines.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the text has ", read->_rows.size(), " records and ", record_lines.size(),
-			" source lines for them").with(std::string(label)));
-	}
+	// The document reader compiles the text and its lines from the same records.
+	assert(record_lines.empty() || out._rows.size() == record_lines.size());
 	for (size_t r = 0; r < record_lines.size(); ++r)
 	{
-		read->_rows[r].line = record_lines[r];
+		out._rows[r].line = record_lines[r];
 	}
-	return read;
+	return out;
 }
 
 }
@@ -191,12 +211,13 @@ std::string_view cell_rows::cell(size_t column, size_t row) const
 	return std::string_view(_text).substr(span.offset, span.size);
 }
 
-tl::expected<cell_rows, ErrorContext> ReadCells(std::string_view text, std::string_view label, uint32_t first_line)
+std::optional<cell_rows> ReadCells(std::string_view text, uint32_t first_line, load_record& record,
+	std::span<std::string const> path)
 {
-	auto read = detail::csv_text::Read(text, label, first_line);
+	auto read = detail::csv_text::Read(text, first_line, {}, record, path);
 	if (!read)
 	{
-		return tl::make_unexpected(std::move(read.error()));
+		return std::nullopt;
 	}
 	// csv_text adds only its reader, so the rows it read are all of it.
 	return cell_rows(std::move(*read));

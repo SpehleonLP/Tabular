@@ -7,6 +7,7 @@
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
+#include "record_matchers.h"
 
 #include <cmath>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // A step's effects: the commands it returns (P12), the failures it
 // reports once (P15), the fall-through key a host-filled event feeds
@@ -174,7 +176,7 @@ bool FlakyOr(void*, void const* self, ErrorContext* error_out)
 	return Flaky(Host(self).flakyOrCalls, error_out);
 }
 
-tl::expected<closure, ErrorContext> Conditions(std::string_view text)
+std::optional<closure> Conditions(std::string_view text, std::string& why)
 {
 	if (text == "cornered")
 	{
@@ -196,7 +198,8 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&CanBack, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
+	why = cc(std::string("no condition '"), text, "'");
+	return std::nullopt;
 }
 
 // What the runs returned and the report was handed. With record off nothing
@@ -330,7 +333,6 @@ struct effects_fixture
 			load.table     = t;
 			load.owner     = 1;
 			load.text      = rows[t];
-			load.label     = "rows.csv";
 			load.condition = &Conditions;
 			EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << t;
 		}
@@ -556,11 +558,9 @@ TEST(FallThroughKey, ABlankCellIsAllowedOnlyInAFallThroughKey)
 	load.table     = Brain;
 	load.owner     = 2;
 	load.text      = "mode,event,energy,near,dist,when,next\n,scared,0..1,0,0..10,,idle\n";
-	load.label     = "more.csv";
 	load.condition = &Conditions;
-	std::string const error = RefusalOf(LoadCsv(f.store, load));
-	EXPECT_TRUE(Mentions(error, "column 'mode' is empty")) << error;
-	EXPECT_TRUE(Mentions(error, "more.csv:2")) << error;
+	auto const refused = LoadCsv(f.store, load);
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "column 'mode' is empty", 2)) << refused.text();
 }
 
 TEST(FallThroughKey, ALoadDemandsTheBlankRunOfEveryTupleOfTheOtherKeys)
@@ -572,7 +572,6 @@ TEST(FallThroughKey, ALoadDemandsTheBlankRunOfEveryTupleOfTheOtherKeys)
 	csv_rows load;
 	load.table     = Brain;
 	load.owner     = 1;
-	load.label     = "brain.csv";
 	load.condition = &Conditions;
 	std::string const noBlank = Replace(kBrainRows, "walk,  ,           0..1,   0,    0..10, ,         walk\n", "");
 	load.text = noBlank;
@@ -603,7 +602,6 @@ TEST(FallThroughKey, ARunKeyedOnAValueWhoseOtherKeysLeftTheDomainIsAnOrphan)
 	csv_rows load;
 	load.table     = Brain;
 	load.owner     = 1;
-	load.label     = "brain.csv";
 	load.condition = &Conditions;
 	std::string const rows = std::string(kBrainRows) + "sleep, scared, 0..0.5, 0, 0..10, , idle\n";
 	load.text   = rows;
@@ -909,7 +907,6 @@ TEST(HandlerRules, CreateAndCloseReadThePayloadThroughItsGetter)
 	load.table = 0;
 	load.owner = 1;
 	load.text  = kNudgeRows;
-	load.label = "nudge.csv";
 	ASSERT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)");
 	auto machine = Prepare(doc->machines()[0], store);
 	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
@@ -1455,7 +1452,6 @@ TEST(FallThroughKey, APivotedTablesBlankCellIsTheBlank)
 	rows.table   = 0;
 	rows.owner   = 1;
 	rows.text    = "label,msg,None,A\n1,,plain,plain_a\n1,hit,hurt,hurt_a\n";
-	rows.label   = "lookup.csv";
 	rows.pivoted = true;
 	ASSERT_EQ(RefusalOf(LoadCsv(store, rows)), "(accepted)");
 	auto clip = [&](int64_t type) -> std::string
@@ -1564,7 +1560,6 @@ TEST(FallThroughKey, AColumnDomainFromOneHoldsItsValuesWithoutTheBlank)
 		rows.table = table;
 		rows.owner = owner;
 		rows.text  = text;
-		rows.label = "rows.csv";
 		return RefusalOf(LoadCsv(store, rows));
 	};
 	EXPECT_EQ(load(0, 1, "msg,v\n,0\n"), "(accepted)") << "a's blank run alone: b's domain has no value yet";

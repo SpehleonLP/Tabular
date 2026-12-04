@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -91,7 +92,7 @@ struct schema_document
 //
 // Every table a file declares is read-only: a reload loads a new version.
 // label names the source in errors; an error's message carries no position, and
-// its context is `<label>:<line>`, as csv_text writes it. The result owns a
+// its context is `<label>:<line>`. The result owns a
 // copy of text. Each machine is checked against the tables before it is returned.
 //
 // A bracket whose head is one of host_heads is passed through as a host_section
@@ -105,10 +106,11 @@ tl::expected<schema, ErrorContext> ReadSchema(std::string_view text, std::string
 
 // Every table body in the file into store under owner, in file order: LoadCsv
 // (pivoted when the table has a pivot), LoadGridCsv for a grid. Stops at the
-// first refused body, whose error names its table. A caller treats a refused
-// file as not loaded and retracts its owner, as any reload does.
+// first refused body, whose error carries that body's entries, lines included. A
+// caller treats a refused file as not loaded and retracts its owner, as any
+// reload does. condition is LoadCsv's (csv_rows::condition).
 tl::expected<void, ErrorContext> LoadDocumentRows(relation_store& store, schema_document const& document,
-	uint64_t owner, std::function<tl::expected<closure, ErrorContext>(std::string_view)> const& condition);
+	uint64_t owner, std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition);
 
 }
 

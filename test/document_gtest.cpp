@@ -712,7 +712,7 @@ TEST(Document, AMachineOptionIsKnown)
 namespace
 {
 
-using condition_reader = std::function<tl::expected<closure, ErrorContext>(std::string_view)>;
+using condition_reader = std::function<std::optional<closure>(std::string_view, std::string&)>;
 
 std::string Failure(tl::expected<void, ErrorContext> const& r)
 {
@@ -821,7 +821,7 @@ TEST(Document, BodyRefusalNamesFileLine)
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "t.tabular:12")) << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 12")) << loaded.error().format();
 }
 
 TEST(Document, ARefusedBodyNamesItsTable)
@@ -1134,8 +1134,9 @@ TEST(Document, AClaimedHeadTakesOnlyBareWords)
 
 TEST(Document, ReadCellsUndoesQuotes)
 {
-	auto cells = ReadCells("a,\"b,\"\"c\"\"\"\n# note\n\nd\n", "t", 7);
-	ASSERT_TRUE(cells.has_value()) << cells.error().format();
+	load_record record;
+	auto cells = ReadCells("a,\"b,\"\"c\"\"\"\n# note\n\nd\n", 7, record);
+	ASSERT_TRUE(cells.has_value()) << FormatLoadRecord(record);
 	ASSERT_EQ(cells->rows(), 2u);
 	EXPECT_EQ(cells->cell(0, 0), "a");
 	EXPECT_EQ(cells->cell(1, 0), "b,\"c\"");
@@ -1144,9 +1145,15 @@ TEST(Document, ReadCellsUndoesQuotes)
 	EXPECT_EQ(cells->line_of_row(0), 7u);
 	EXPECT_EQ(cells->line_of_row(1), 10u);
 
-	auto open = ReadCells("a\n\"never closed\n", "t", 7);
+	load_record unclosed;
+	std::string const path[] = {"body"};
+	auto open = ReadCells("a\n\"never closed\n", 7, unclosed, path);
 	ASSERT_FALSE(open.has_value());
-	EXPECT_EQ(Where(open.error()), "t:8") << open.error().format();
+	ASSERT_EQ(unclosed.reading.size(), 1u) << FormatLoadRecord(unclosed);
+	EXPECT_EQ(unclosed.reading[0].line, 8u);
+	EXPECT_EQ(unclosed.reading[0].column, 1u);
+	EXPECT_EQ(unclosed.reading[0].path, (std::vector<std::string>{"body"}));
+	EXPECT_TRUE(unclosed.validation.empty());
 }
 
 namespace
@@ -1480,7 +1487,7 @@ TEST(Document, ACompiledRowRefusalNamesItsSourceLine)
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_EQ(Where(loaded.error()), "t.tabular:6") << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 6, ")) << loaded.error().format();
 }
 
 TEST(Document, TheRemovedOptionsAreUnknown)
@@ -1679,7 +1686,7 @@ TEST(Document, AnExpandedRowRefusalNamesTheStarRowsLine)
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_EQ(Where(loaded.error()), "t.tabular:4") << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 4, ")) << loaded.error().format();
 }
 
 TEST(Document, AFragmentAppendsRowsInSectionOrder)
@@ -1753,7 +1760,7 @@ TEST(Document, AFragmentRowRefusalNamesItsOwnLine)
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_EQ(Where(loaded.error()), "t.tabular:7") << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 7, ")) << loaded.error().format();
 }
 
 TEST(Document, TheShorthandGrazerCompilesToTheExplicitRows)

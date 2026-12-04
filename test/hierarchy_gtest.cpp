@@ -7,6 +7,7 @@
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
+#include "record_matchers.h"
 
 #include <cstdint>
 #include <span>
@@ -16,6 +17,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // Hierarchy (commands-and-messages spec, Part 4): entry and exit run per
 // column, several fall-through keys give way in key order, and an override
@@ -60,13 +62,14 @@ bool ModOn(void*, void const* self, ErrorContext* error_out)
 	return host.mod_on;
 }
 
-tl::expected<closure, ErrorContext> Conditions(std::string_view text)
+std::optional<closure> Conditions(std::string_view text, std::string& why)
 {
 	if (text == "mod_on")
 	{
 		return closure{&ModOn, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
+	why = cc(std::string("no condition '"), text, "'");
+	return std::nullopt;
 }
 
 cell ReadKind(void*, void const* self, ErrorContext*)
@@ -107,7 +110,7 @@ struct machine_fixture
 		}
 		for (uint32_t t = 0; t < rows.size(); ++t)
 		{
-			csv_rows load{t, 1, rows[t], "rows.csv"};
+			csv_rows load{t, 1, rows[t]};
 			load.condition = &Conditions;
 			EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << t;
 		}
@@ -408,7 +411,7 @@ TEST(Hierarchy, TwoFallThroughKeysGiveWayInKeyOrderTheFirstAsTheLowestBit)
 	auto s = ReadSchema(kTwo, "two.tabular");
 	ASSERT_TRUE(s.has_value()) << RefusalOf(s);
 	relation_store store(std::move(*s));
-	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, kTwoRows, "two.csv"})), "(accepted)");
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, kTwoRows})), "(accepted)");
 	auto said = [&](std::string_view a, std::string_view b)
 	{
 		cell const keys[] = {cell::Integer(a.empty() ? 0 : Hash(a)), cell::Integer(b.empty() ? 0 : Hash(b))};
@@ -428,7 +431,7 @@ TEST(Hierarchy, ALoadDemandsTheRunWithEveryFallThroughKeyBlank)
 	auto s = ReadSchema(kTwo, "two.tabular");
 	ASSERT_TRUE(s.has_value()) << RefusalOf(s);
 	relation_store store(std::move(*s));
-	std::string const refused = RefusalOf(LoadCsv(store, csv_rows{0, 1, "a,b,said\n,y,b-held\nx,,a-held\n", "two.csv"}));
+	std::string const refused = RefusalOf(LoadCsv(store, csv_rows{0, 1, "a,b,said\n,y,b-held\nx,,a-held\n"}));
 	EXPECT_TRUE(Mentions(refused, "two")) << refused;
 	EXPECT_NE(refused, "(accepted)") << "the all-blank run is the catch-all, and it is missing";
 }
@@ -1050,11 +1053,10 @@ TEST(OverrideClause, ANonTotalOverrideTableNeedsARowsDomain)
 	auto doc = ReadDocument(source, "machine.tabular");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	std::string const refused = RefusalOf(LoadCsv(store, csv_rows{1, 1, kModRows, "mod.csv"}));
+	std::string const refused = RefusalOf(LoadCsv(store, csv_rows{1, 1, kModRows}));
 	EXPECT_TRUE(Mentions(refused, "table 'brain_mod' key")) << refused;
 	EXPECT_TRUE(Mentions(refused, "the key is in the table's domain")) << refused;
-	EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mode,next,command\nidle,sleep,()\nwalk,walk,()\nsleep,idle,()\n",
-		"mod.csv"})), "(accepted)") << "the same table, total over its members, loads";
+	EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mode,next,command\nidle,sleep,()\nwalk,walk,()\nsleep,idle,()\n"})), "(accepted)") << "the same table, total over its members, loads";
 }
 
 // The levels line up only when the override falls through on its base's

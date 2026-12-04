@@ -3,6 +3,7 @@
 #include "tabular/grid.h"
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
+#include "record_matchers.h"
 
 #include <algorithm>
 #include <string>
@@ -10,6 +11,7 @@
 #include <vector>
 
 using namespace tabular;
+using namespace tabular_test;
 
 // RFC 4180 quoting, as a spreadsheet's CSV export writes it: tables are
 // authored in a spreadsheet, which quotes any cell holding a comma, a double
@@ -49,12 +51,18 @@ bool Mentions(std::string const& message, std::string_view text)
 	return message.find(text) != std::string::npos;
 }
 
+load_outcome Attempt(relation_store& store, std::string_view text, uint32_t table = 0)
+{
+	csv_rows load{table, 1, text};
+	load.pivoted = table == 1;
+	return LoadCsv(store, load);
+}
+
+// "" when accepted, else every entry printed.
 std::string Load(relation_store& store, std::string_view text, uint32_t table = 0)
 {
-	csv_rows load{table, 1, text, "spawn.csv"};
-	load.pivoted = table == 1;
-	auto loaded  = LoadCsv(store, load);
-	return loaded ? std::string() : loaded.error().format();
+	auto loaded = Attempt(store, text, table);
+	return loaded ? std::string() : loaded.text();
 }
 
 std::string_view Note(relation_store const& store, size_t row)
@@ -90,25 +98,22 @@ TEST(CsvQuoting, SpacesOutsideTheQuotesAreTrimmedAndInsideKept)
 TEST(CsvQuoting, AnUnterminatedQuoteNamesTheLineItOpenedOn)
 {
 	relation_store store = Store();
-	std::string const refused = Load(store, "package,section,note\nmeadow,1,x\nmeadow,2,\"never\nclosed\n");
-	EXPECT_TRUE(Mentions(refused, "never closed")) << refused;
-	EXPECT_TRUE(Mentions(refused, "spawn.csv:3")) << refused;
+	auto const refused = Attempt(store, "package,section,note\nmeadow,1,x\nmeadow,2,\"never\nclosed\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "reading", "never closed", 3)) << refused.text();
 }
 
 TEST(CsvQuoting, AQuoteInsideAnUnquotedCellIsRefused)
 {
 	relation_store store = Store();
-	std::string const refused = Load(store, "package,section,note\nmeadow,1,say \"hi\"\n");
-	EXPECT_TRUE(Mentions(refused, "not quoted")) << refused;
-	EXPECT_TRUE(Mentions(refused, "spawn.csv:2")) << refused;
+	auto const refused = Attempt(store, "package,section,note\nmeadow,1,say \"hi\"\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "reading", "not quoted", 2)) << refused.text();
 }
 
 TEST(CsvQuoting, TextAfterAClosingQuoteIsRefused)
 {
 	relation_store store = Store();
-	std::string const refused = Load(store, "package,section,note\nmeadow,1,\"hi\"there\n");
-	EXPECT_TRUE(Mentions(refused, "closing quote")) << refused;
-	EXPECT_TRUE(Mentions(refused, "spawn.csv:2")) << refused;
+	auto const refused = Attempt(store, "package,section,note\nmeadow,1,\"hi\"there\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "reading", "closing quote", 2)) << refused.text();
 }
 
 // A line break inside quotes is text, so the row runs over two lines, and a
@@ -119,8 +124,8 @@ TEST(CsvQuoting, AQuotedCellMaySpanLinesAndLaterRowsKeepTheirLines)
 	ASSERT_EQ(Load(store, "package,section,note\nmeadow,1,\"first\nsecond\"\nmeadow,2,x\n"), "");
 	EXPECT_EQ(Note(store, 0), "first\nsecond");
 
-	std::string const refused = Load(store, "package,section,note\nmeadow,1,\"first\nsecond\"\nmeadow,zero,x\n");
-	EXPECT_TRUE(Mentions(refused, "spawn.csv:4")) << refused;
+	auto const refused = Attempt(store, "package,section,note\nmeadow,1,\"first\nsecond\"\nmeadow,zero,x\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "'section'", 4)) << refused.text();
 }
 
 // A Windows export ends rows with CRLF, and a line break typed inside a cell
@@ -143,8 +148,8 @@ TEST(CsvQuoting, ARowOfOnlyEmptyQuotedCellsIsABlankLine)
 	relation_store store = Store();
 	ASSERT_EQ(Load(store, "package,section,note\n\"\",\"\",\"\"\nmeadow,1,x\n"), "");
 	EXPECT_EQ(store.RowCount(0), 1u);
-	std::string const refused = Load(store, "package,section,note\n\"\",\"\",\"\"\nmeadow,zero,x\n");
-	EXPECT_TRUE(Mentions(refused, "spawn.csv:3")) << refused;
+	auto const refused = Attempt(store, "package,section,note\n\"\",\"\",\"\"\nmeadow,zero,x\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "'section'", 3)) << refused.text();
 }
 
 // Only a row whose first unquoted character is '#' is a comment: a quoted
@@ -209,8 +214,8 @@ TEST(CsvQuoting, ThePivotedAndGridFrontEndsReadQuotes)
 	std::sort(moods.begin(), moods.end());
 	EXPECT_EQ(moods, (std::vector<std::string>{"calm, mostly", "say \"purr\""}));
 
-	auto loaded = LoadGridCsv(store, csv_grid{2, 1, "from,\"a\",b\n\"a\",0,\"3\"\nb,3,0\n", "grid.csv"});
-	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
+	auto loaded = LoadGridCsv(store, csv_grid{2, 1, "from,\"a\",b\n\"a\",0,\"3\"\nb,3,0\n"});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	auto grid = store.Grid(2);
 	auto at = grid->At(cell::Integer(Hash("a")), cell::Integer(Hash("b")));
 	ASSERT_TRUE(at.has_value());

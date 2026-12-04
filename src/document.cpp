@@ -168,7 +168,7 @@ tl::expected<schema, ErrorContext> ReadSchema(std::string_view text, std::string
 }
 
 tl::expected<void, ErrorContext> LoadDocumentRows(relation_store& store, schema_document const& document,
-	uint64_t owner, std::function<tl::expected<closure, ErrorContext>(std::string_view)> const& condition)
+	uint64_t owner, std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition)
 {
 	if (!document.storage)
 	{
@@ -188,21 +188,24 @@ tl::expected<void, ErrorContext> LoadDocumentRows(relation_store& store, schema_
 				.with(document.storage->label));
 		}
 		table_def const& def = tables[body.table];
-		tl::expected<void, ErrorContext> loaded;
+		load_record      record;
+		bool             loaded = false;
 		if (def.is_grid)
 		{
-			loaded = LoadGridCsv(store, csv_grid{body.table, owner, body.text, document.storage->label, body.first_line});
+			loaded = LoadGridCsv(store, csv_grid{body.table, owner, body.text, body.first_line}, record);
 		}
 		else
 		{
-			csv_rows command{body.table, owner, body.text, document.storage->label, body.first_line, condition};
+			csv_rows command{body.table, owner, body.text, body.first_line, condition};
 			command.pivoted      = def.pivot_headers != UINT32_MAX;
 			command.record_lines = body.record_lines;
-			loaded          = LoadCsv(store, command);
+			loaded               = LoadCsv(store, command, record);
 		}
 		if (!loaded)
 		{
-			return tl::make_unexpected(std::move(loaded.error()).with("table '", def.name, "'"));
+			// Still answers an ErrorContext: its caller reads one. The entries keep their lines.
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(record))
+				.with(document.storage->label).with("table '", def.name, "'"));
 		}
 	}
 	return {};

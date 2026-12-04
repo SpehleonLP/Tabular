@@ -5,6 +5,7 @@
 // published, read off the run layout. Not a public header.
 
 #include "Support/load_record.h"
+#include "fresh_row_names.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -86,7 +87,8 @@ struct check_subject
 	// row kept from the version before. A refusal names fresh rows by index.
 	// Unread in a survey.
 	std::span<size_t const> fresh;
-	std::string_view        noun;     // a fresh row, for messages: "loaded row"
+	// How a refusal names a fresh row: by line when the change carries them.
+	fresh_row_names         names;
 	std::string_view        change;   // the change, for messages: "this load"
 	// The table this one's domain is read from, when the change is to that
 	// table and not this one: a refusal then says this table is not total,
@@ -104,9 +106,8 @@ struct check_subject
 // Every key tuple in the domain has a total run; in those runs no two owners'
 // rows with equal flags overlap and no row is dead. False when one does not:
 // errors gets an Error for each run that overlaps or is not total and for each
-// dead row, in key order, with the load's row at fault as the path's second
-// segment when the change brought one (a dead row's text ends "covered by row N"
-// when a fresh row covers it). A run outside the domain is an orphan, appended
+// dead row, in key order, with the load's row at fault (its line, or as the path's
+// second segment when the change carries no lines) when the change brought one. A run outside the domain is an orphan, appended
 // to report if given; a survey appends every run that is not total too, and
 // refuses nothing. Load and a machine's Prepare differ only in the domain they
 // pass: keep, if given, receives every in-domain run's layout, one per tuple in

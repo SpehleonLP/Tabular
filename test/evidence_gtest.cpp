@@ -109,7 +109,7 @@ bool Panicky(void*, void const* self, ErrorContext* error_out)
 	return !Host(self).cornered;
 }
 
-tl::expected<closure, ErrorContext> Conditions(std::string_view text)
+std::optional<closure> Conditions(std::string_view text, std::string& why)
 {
 	if (text == "cornered")
 	{
@@ -119,7 +119,8 @@ tl::expected<closure, ErrorContext> Conditions(std::string_view text)
 	{
 		return closure{&Panicky, nullptr, nullptr};
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no condition '", text, "'"));
+	why = cc(std::string("no condition '"), text, "'");
+	return std::nullopt;
 }
 
 // A store, the document whose tables it holds, and the commands every run of
@@ -148,7 +149,6 @@ struct World
 		load.table     = table;
 		load.owner     = 1;
 		load.text      = rows;
-		load.label     = "rows.csv";
 		load.condition = &Conditions;
 		EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << table;
 	}

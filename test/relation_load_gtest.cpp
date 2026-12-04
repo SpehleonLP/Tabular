@@ -200,7 +200,7 @@ TEST(RelationLoad, AUniqueClashReportsTheLoadRows)
 	auto loaded = LoadRows(store, rows);
 	ASSERT_FALSE(loaded.has_value());
 	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "unique order", IndexSegment(2))) << loaded.text();
-	EXPECT_TRUE(HasError(loaded.record, "validation", "same key as row 0")) << loaded.text();
+	EXPECT_TRUE(HasError(loaded.record, "validation", "same key as loaded row 0")) << loaded.text();
 }
 
 TEST(RelationLoad, EveryClashingRowIsReportedNotTheFirst)

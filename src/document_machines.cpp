@@ -140,7 +140,7 @@ tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::strin
 		}
 		sexpr const&      item = list->items[1];
 		std::string const text = item.what == sexpr::kind::String ? Unescape(item) : std::string(item.text);
-		auto cellValue = ReadCell(column_def{std::string(target), type}, text, names, line);
+		auto cellValue = ReadCellValue(column_def{std::string(target), type}, text, names, line);
 		if (!cellValue)
 		{
 			return tl::make_unexpected(std::move(cellValue.error()).with("the literal for '", target, "'"));
@@ -283,7 +283,7 @@ tl::expected<void, ErrorContext> ReadState(sexpr const& option, size_t index, ha
 			{
 				return tl::make_unexpected(std::move(text.error()));
 			}
-			auto value = ReadCell(column, *text, names, part.items[m].line);
+			auto value = ReadCellValue(column, *text, names, part.items[m].line);
 			if (!value)
 			{
 				return tl::make_unexpected(std::move(value.error()).with("member ", m - 1, " of state column '", *name, "'")
@@ -302,7 +302,7 @@ tl::expected<void, ErrorContext> ReadState(sexpr const& option, size_t index, ha
 	{
 		return tl::make_unexpected(std::move(text.error()));
 	}
-	auto value = ReadCell(column, *text, names, initial->line);
+	auto value = ReadCellValue(column, *text, names, initial->line);
 	if (!value)
 	{
 		return tl::make_unexpected(std::move(value.error()).with("the initial value of state column '", *name, "'")
@@ -407,7 +407,7 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			}
 		}
 
-		auto body = csv_text::Read(section.body, label, section.body_line);
+		auto body = ReadBody(section.body, label, section.body_line);
 		if (!body)
 		{
 			return tl::make_unexpected(std::move(body.error()));

@@ -1,11 +1,11 @@
 #ifndef TABULAR_CELL_ROWS_H
 #define TABULAR_CELL_ROWS_H
 
-#include "Errors/errorcontext.h"
-
-#include <expected/include/tl/expected.hpp>
+#include "Support/load_record.h"
 
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,12 +51,16 @@ protected:
 	std::vector<row_span>  _rows;
 };
 
-// Refused, naming label and a line: an unterminated quote (the line it opened
-// on), a '"' inside an unquoted cell (a spreadsheet never writes one), or text
-// after a cell's closing quote. first_line is the file line text starts on, so a
+// Every syntax problem is an Error in record.reading at `path` (the section the
+// text came from, as the caller names it), with its line and column: a '"'
+// inside an unquoted cell (a spreadsheet never writes one) or text after a
+// cell's closing quote ends that cell and the reading goes on; an unterminated
+// quote loses the cells after it, so the entry says so and the reading stops.
+// Nothing when there was one. first_line is the file line text starts on, so a
 // body inside a larger file reports lines the author can find. A leading BOM is
 // dropped.
-tl::expected<cell_rows, ErrorContext> ReadCells(std::string_view text, std::string_view label, uint32_t first_line);
+std::optional<cell_rows> ReadCells(std::string_view text, uint32_t first_line, load_record& record,
+	std::span<std::string const> path = {});
 
 }
 
