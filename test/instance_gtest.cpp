@@ -968,7 +968,7 @@ TEST(MachineStep, AnEntryClauseMayNotSetAHashState)
 	// moved to would get no entry of its own, so the write is refused.
 	std::string const transition = Replace(kEnter, "entry,enter,mode=state.mode,,entered=count,,", "entry,enter,mode=state.mode,,mode=next entered=count,,");
 	std::string const error = RefusalOf(ReadDocument(transition, "machine.tabular"));
-	EXPECT_TRUE(Mentions(error, "machine 'door' entry clause 0 (table 'enter')")) << error;
+	EXPECT_TRUE(Mentions(error, "entry clause 0 (table 'enter')")) << error;
 	EXPECT_TRUE(Mentions(error, "sets hash state column 'mode'")) << error;
 	EXPECT_TRUE(Mentions(error, "belongs in the step list")) << error;
 }

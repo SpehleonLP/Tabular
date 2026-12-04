@@ -589,7 +589,7 @@ TEST(OverrideClause, ItNamesAClauseThatAlwaysAnswers)
 	std::string const source = Replace(Replace(kModded, "(state code int (initial 0))]", "(state code int (initial 0))\n  (input kind hash)]"),
 		"step,brain,mode=state.mode,", "step,brain,mode=input.kind,");
 	std::string const refused = RefusalOf(ReadDocument(source, "machine.tabular"));
-	EXPECT_TRUE(Mentions(refused, "machine 'grazer' step clause 1 (table 'brain_mod')")) << refused;
+	EXPECT_TRUE(Mentions(refused, "step clause 1 (table 'brain_mod')")) << refused;
 	EXPECT_TRUE(Mentions(refused, "whose key 'mode' of table 'brain' is read from a source that closes nothing")) << refused;
 }
 
@@ -1065,7 +1065,7 @@ TEST(OverrideClause, ItFallsThroughOnItsBasesFallThroughKeys)
 {
 	std::string const keyed = Replace(kTwoTables, ">super, >kind?, >sub,", ">super, >kind, >sub,");
 	std::string const refused = RefusalOf(ReadDocument(keyed, "machine.tabular"));
-	EXPECT_TRUE(Mentions(refused, "machine 'creature' step clause 1 (table 'sub_rules')")) << refused;
+	EXPECT_TRUE(Mentions(refused, "step clause 1 (table 'sub_rules')")) << refused;
 	EXPECT_TRUE(Mentions(refused, "whose fall-through key 'kind' of table 'super_rules' it does not fall through on")) << refused;
 }
 

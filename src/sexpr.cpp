@@ -14,10 +14,12 @@ bool IsSpace(char c)
 class reader
 {
 public:
-	reader(std::string_view text, uint32_t line, std::string_view label) : _text(text), _line(line), _label(label) {}
+	reader(std::string_view text, uint32_t line, std::vector<load_entry>& into, std::span<std::string const> path)
+		: _text(text), _line(line), _into(into), _path(path) {}
 
-	// Items up to a ')' (consumed) when nested, or to the end when not.
-	tl::expected<void, ErrorContext> Items(sexpr& list, bool nested, uint32_t openedOn, size_t depth)
+	// Items up to a ')' (consumed) when nested, or to the end when not. False, with the
+	// fault recorded, when the text is not a list.
+	bool Items(sexpr& list, bool nested, uint32_t openedOn, size_t depth)
 	{
 		for (;;)
 		{
@@ -28,7 +30,7 @@ public:
 				{
 					return Fail("the '(' is never closed", openedOn);
 				}
-				return {};
+				return true;
 			}
 			char const c = _text[_at];
 			if (c == ')')
@@ -38,7 +40,7 @@ public:
 					return Fail("a ')' closes nothing", _line);
 				}
 				++_at;
-				return {};
+				return true;
 			}
 			sexpr item;
 			item.line = _line;
@@ -61,7 +63,7 @@ public:
 				auto string = String();
 				if (!string)
 				{
-					return tl::make_unexpected(std::move(string.error()));
+					return false;
 				}
 				item.what = sexpr::kind::String;
 				item.text = *string;
@@ -108,9 +110,10 @@ public:
 		}
 	}
 
-	tl::unexpected<ErrorContext> Fail(std::string_view what, uint32_t line) const
+	bool Fail(std::string_view what, uint32_t line) const
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, what).with(cc(std::string(), _label, ":", line)));
+		PushEntry(_into, load_severity::Error, _path, int(line), 0, std::string(what));
+		return false;
 	}
 
 	bool AtEnd() const { return _at == _text.size(); }
@@ -119,7 +122,7 @@ public:
 	uint32_t line() const { return _line; }
 
 private:
-	tl::expected<std::string_view, ErrorContext> String()
+	std::optional<std::string_view> String()
 	{
 		uint32_t const openedOn = _line;
 		++_at;   // the opening quote
@@ -131,7 +134,8 @@ private:
 			{
 				if (_at + 1 >= _text.size() || (_text[_at + 1] != '"' && _text[_at + 1] != '\\'))
 				{
-					return Fail("a string holds a backslash that is not \\\" or \\\\; those are its only escapes", _line);
+					Fail("a string holds a backslash that is not \\\" or \\\\; those are its only escapes", _line);
+					return std::nullopt;
 				}
 				_at += 2;
 				continue;
@@ -148,54 +152,58 @@ private:
 			}
 			++_at;
 		}
-		return Fail("the string is never closed", openedOn);
+		Fail("the string is never closed", openedOn);
+		return std::nullopt;
 	}
 
 	std::string_view _text;
 	size_t           _at   = 0;
 	uint32_t         _line;
-	std::string_view _label;
+	std::vector<load_entry>&       _into;
+	std::span<std::string const>   _path;
 
 	static constexpr size_t kMaxDepth = 64;
 };
 
 }
 
-tl::expected<sexpr, ErrorContext> ParseItems(std::string_view inner, uint32_t line, std::string_view label)
+std::optional<sexpr> ParseItems(std::string_view inner, uint32_t line, std::vector<load_entry>& into,
+	std::span<std::string const> path)
 {
-	reader in(inner, line, label);
+	reader in(inner, line, into, path);
 	sexpr  list;
 	list.what = sexpr::kind::List;
 	list.line = line;
-	auto read = in.Items(list, false, line, 0);
-	if (!read)
+	if (!in.Items(list, false, line, 0))
 	{
-		return tl::make_unexpected(std::move(read.error()));
+		return std::nullopt;
 	}
 	return list;
 }
 
-tl::expected<sexpr, ErrorContext> ParseList(std::string_view text, uint32_t line, std::string_view label)
+std::optional<sexpr> ParseList(std::string_view text, uint32_t line, std::vector<load_entry>& into,
+	std::span<std::string const> path)
 {
-	reader in(text, line, label);
+	reader in(text, line, into, path);
 	in.SkipSpace();
 	if (in.AtEnd() || in.Peek() != '(')
 	{
-		return in.Fail("expected a list starting with '('", in.line());
+		in.Fail("expected a list starting with '('", in.line());
+		return std::nullopt;
 	}
 	sexpr list;
 	list.what = sexpr::kind::List;
 	list.line = in.line();
 	in.Skip();
-	auto read = in.Items(list, true, list.line, 1);
-	if (!read)
+	if (!in.Items(list, true, list.line, 1))
 	{
-		return tl::make_unexpected(std::move(read.error()));
+		return std::nullopt;
 	}
 	in.SkipSpace();
 	if (!in.AtEnd())
 	{
-		return in.Fail("text after the list's closing ')'", in.line());
+		in.Fail("text after the list's closing ')'", in.line());
+		return std::nullopt;
 	}
 	return list;
 }

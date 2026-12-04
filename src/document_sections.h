@@ -21,8 +21,13 @@ struct section
 // the ']' that closes it, outside strings and parentheses, and may span lines;
 // only a '#' comment may follow that ']' on its line. Before the first bracket
 // only blank and '#' lines may appear. The head word is not checked here.
-// Every sexpr and body views into text. Errors name label and a file line.
-tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view text, std::string_view label);
+// Every sexpr and body views into text.
+//
+// A fault is an Error in record.reading on the line it is found, at the bracket's
+// words as written ("table t") as its path. A bracket that cannot be read adds no
+// section, and the lines beneath it are skipped to the next line starting with '[';
+// every other bracket is still read.
+std::vector<section> SplitSections(std::string_view text, load_record& record);
 
 }
 

@@ -3,6 +3,30 @@
 
 using namespace tabular::detail;
 
+namespace
+{
+
+// What SplitSections read and what it recorded.
+struct split
+{
+	load_record          record;
+	std::vector<section> sections;
+
+	bool ok() const { return record.reading.empty() && record.validation.empty(); }
+	std::string text() const { return FormatLoadRecord(record); }
+	size_t size() const { return sections.size(); }
+	section const& operator[](size_t i) const { return sections[i]; }
+};
+
+split Split(std::string_view text)
+{
+	split out;
+	out.sections = SplitSections(text, out.record);
+	return out;
+}
+
+}
+
 TEST(DocumentSections, SplitsHeadersAndBodies)
 {
 	std::string_view const text =
@@ -12,15 +36,15 @@ TEST(DocumentSections, SplitsHeadersAndBodies)
 		"[table b (key k hash)]\n"
 		"k\n"
 		"y\n";
-	auto sections = SplitSections(text, "t.tabular");
-	ASSERT_TRUE(sections.has_value()) << sections.error().message;
-	ASSERT_EQ(sections->size(), 2u);
-	EXPECT_EQ((*sections)[0].header.items[0].text, "table");
-	EXPECT_EQ((*sections)[0].header.items[1].text, "a");
-	EXPECT_EQ((*sections)[0].body, "k\nx\n");
-	EXPECT_EQ((*sections)[0].body_line, 2u);
-	EXPECT_EQ((*sections)[1].body, "k\ny\n");
-	EXPECT_EQ((*sections)[1].body_line, 5u);
+	auto sections = Split(text);
+	ASSERT_TRUE(sections.ok()) << sections.text();
+	ASSERT_EQ(sections.size(), 2u);
+	EXPECT_EQ(sections[0].header.items[0].text, "table");
+	EXPECT_EQ(sections[0].header.items[1].text, "a");
+	EXPECT_EQ(sections[0].body, "k\nx\n");
+	EXPECT_EQ(sections[0].body_line, 2u);
+	EXPECT_EQ(sections[1].body, "k\ny\n");
+	EXPECT_EQ(sections[1].body_line, 5u);
 }
 
 TEST(DocumentSections, MultiLineBracket)
@@ -30,13 +54,13 @@ TEST(DocumentSections, MultiLineBracket)
 		"  (key k hash)\n"
 		"  (column v double)]\n"
 		"k,v\n";
-	auto sections = SplitSections(text, "t.tabular");
-	ASSERT_TRUE(sections.has_value()) << sections.error().message;
-	ASSERT_EQ(sections->size(), 1u);
-	EXPECT_EQ((*sections)[0].header.items.size(), 4u);
-	EXPECT_EQ((*sections)[0].header.items[3].line, 3u);
-	EXPECT_EQ((*sections)[0].body, "k,v\n");
-	EXPECT_EQ((*sections)[0].body_line, 4u);
+	auto sections = Split(text);
+	ASSERT_TRUE(sections.ok()) << sections.text();
+	ASSERT_EQ(sections.size(), 1u);
+	EXPECT_EQ(sections[0].header.items.size(), 4u);
+	EXPECT_EQ(sections[0].header.items[3].line, 3u);
+	EXPECT_EQ(sections[0].body, "k,v\n");
+	EXPECT_EQ(sections[0].body_line, 4u);
 }
 
 TEST(DocumentSections, QuotedCellMayStartALineWithBracket)
@@ -46,10 +70,10 @@ TEST(DocumentSections, QuotedCellMayStartALineWithBracket)
 		"k\n"
 		"\"a\n"
 		"[b]\"\n";
-	auto sections = SplitSections(text, "t.tabular");
-	ASSERT_TRUE(sections.has_value()) << sections.error().message;
-	ASSERT_EQ(sections->size(), 1u);
-	EXPECT_EQ((*sections)[0].body, "k\n\"a\n[b]\"\n");
+	auto sections = Split(text);
+	ASSERT_TRUE(sections.ok()) << sections.text();
+	ASSERT_EQ(sections.size(), 1u);
+	EXPECT_EQ(sections[0].body, "k\n\"a\n[b]\"\n");
 }
 
 TEST(DocumentSections, UnclosedBracketNamesItsOpeningLine)
@@ -60,25 +84,27 @@ TEST(DocumentSections, UnclosedBracketNamesItsOpeningLine)
 		"  (key k hash)\n"
 		"  (column v double)\n"
 		"k,v\n";
-	auto sections = SplitSections(text, "t.tabular");
-	ASSERT_FALSE(sections.has_value());
-	ASSERT_EQ(sections.error().context.size(), 1u);
-	EXPECT_EQ(sections.error().context[0], "t.tabular:2") << sections.error().format();
+	auto sections = Split(text);
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 2u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].path, std::vector<std::string>{"table t"});
+	EXPECT_TRUE(sections.sections.empty());
 }
 
 TEST(DocumentSections, RowsBeforeAnyBracketAreRefused)
 {
-	auto sections = SplitSections("# ok\n\nk,v\n[table t (key k hash)]\n", "t.tabular");
-	ASSERT_FALSE(sections.has_value());
-	EXPECT_EQ(sections.error().context[0], "t.tabular:3") << sections.error().format();
+	auto sections = Split("# ok\n\nk,v\n[table t (key k hash)]\n");
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 3u) << sections.text();
+	EXPECT_EQ(sections.size(), 1u) << "the bracket after the stray rows still reads";
 }
 
 TEST(DocumentSections, TextAfterTheClosingBracketIsRefused)
 {
-	auto sections = SplitSections("[table t (key k hash)] stray\n", "t.tabular");
-	ASSERT_FALSE(sections.has_value());
-	EXPECT_EQ(sections.error().context[0], "t.tabular:1") << sections.error().format();
-	EXPECT_TRUE(SplitSections("[table t (key k hash)] # fine\n", "t.tabular").has_value());
+	auto sections = Split("[table t (key k hash)] stray\n");
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 1u) << sections.text();
+	EXPECT_TRUE(Split("[table t (key k hash)] # fine\n").ok());
 }
 
 TEST(DocumentSections, CommentsAndBlanksAnywhere)
@@ -92,53 +118,78 @@ TEST(DocumentSections, CommentsAndBlanksAnywhere)
 		"k\n"
 		"# [not a bracket] and \"not a quote\n"
 		"x\n";
-	auto sections = SplitSections(text, "t.tabular");
-	ASSERT_TRUE(sections.has_value()) << sections.error().message;
-	ASSERT_EQ(sections->size(), 1u);
-	EXPECT_EQ((*sections)[0].body_line, 4u);
+	auto sections = Split(text);
+	ASSERT_TRUE(sections.ok()) << sections.text();
+	ASSERT_EQ(sections.size(), 1u);
+	EXPECT_EQ(sections[0].body_line, 4u);
 }
 
 TEST(DocumentSections, AFileWithNoBracketsHasNoSections)
 {
-	auto sections = SplitSections("# nothing\n\n", "t.tabular");
-	ASSERT_TRUE(sections.has_value()) << sections.error().message;
-	EXPECT_TRUE(sections->empty());
+	auto sections = Split("# nothing\n\n");
+	ASSERT_TRUE(sections.ok()) << sections.text();
+	EXPECT_TRUE(sections.sections.empty());
 }
 
 TEST(DocumentSections, CommentsInsideABracketAreSkipped)
 {
-	auto sections = SplitSections("[table t\n  # see [docs]\n  (key k hash)]\nk", "t.tabular");
-	ASSERT_TRUE(sections.has_value()) << sections.error().format();
-	ASSERT_EQ(sections->size(), 1u);
-	auto const& header = (*sections)[0].header;
+	auto sections = Split("[table t\n  # see [docs]\n  (key k hash)]\nk");
+	ASSERT_TRUE(sections.ok()) << sections.text();
+	ASSERT_EQ(sections.size(), 1u);
+	auto const& header = sections[0].header;
 	ASSERT_EQ(header.items.size(), 3u);
 	EXPECT_EQ(header.items[1].text, "t");
 	EXPECT_EQ(header.items[2].items[0].text, "key");
 	EXPECT_EQ(header.items[2].line, 3u);
-	EXPECT_EQ((*sections)[0].body, "k");
-	EXPECT_EQ((*sections)[0].body_line, 4u);
+	EXPECT_EQ(sections[0].body, "k");
+	EXPECT_EQ(sections[0].body_line, 4u);
 }
 
 TEST(DocumentSections, AnUnclosedParenDoesNotRunIntoLaterBrackets)
 {
-	auto sections = SplitSections("[table t (key k hash]\nk\nx)\n[table u (key k hash)]\n", "t.tabular");
-	ASSERT_FALSE(sections.has_value());
-	EXPECT_EQ(sections.error().context[0], "t.tabular:1") << sections.error().format();
-	EXPECT_NE(sections.error().message.find("'('"), std::string::npos) << sections.error().message;
+	auto sections = Split("[table t (key k hash]\nk\nx)\n[table u (key k hash)]\n");
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 1u) << sections.text();
+	EXPECT_NE(sections.record.reading[0].text.find("'('"), std::string::npos) << sections.text();
+	EXPECT_NE(sections.record.reading[0].text.find("next line that starts with '['"), std::string::npos) << sections.text();
+	// The rest of that bracket is skipped, and reading resumes at the next bracket line.
+	ASSERT_EQ(sections.size(), 1u);
+	EXPECT_EQ(sections[0].header.items[1].text, "u");
 }
 
 TEST(DocumentSections, AnUnclosedStringNamesItsOpeningLine)
 {
-	auto sections = SplitSections("# c\n[table t\n  (key k \"hash)]\nk\n", "t.tabular");
-	ASSERT_FALSE(sections.has_value());
-	EXPECT_EQ(sections.error().context[0], "t.tabular:3") << sections.error().format();
+	auto sections = Split("# c\n[table t\n  (key k \"hash)]\nk\n");
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 3u) << sections.text();
 }
 
-TEST(DocumentSections, HeaderErrorsUseTheFileLabel)
+TEST(DocumentSections, HeaderErrorsNameTheirLine)
 {
-	auto sections = SplitSections("[table t\n  (key k \"h\\q\")]\n", "t.tabular");
-	ASSERT_FALSE(sections.has_value());
-	EXPECT_EQ(sections.error().context[0], "t.tabular:2") << sections.error().format();
+	auto sections = Split("[table t\n  (key k \"h\\q\")]\n");
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 2u) << sections.text();
+	EXPECT_TRUE(sections.sections.empty());
+}
+
+TEST(DocumentSections, EveryBadBracketIsRecordedAndTheGoodOnesStillRead)
+{
+	std::string_view const text =
+		"[table a (key k hash]\n"     // 1: a '(' is lost
+		"k\n"
+		"[table b (key k hash)] stray\n"   // 3: text after ']'
+		"k\n"
+		"[]\n"                         // 5: empty
+		"[table c (key k hash)]\n"     // 6: fine
+		"k\n";
+	auto sections = Split(text);
+	ASSERT_EQ(sections.record.reading.size(), 3u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 1u);
+	EXPECT_EQ(sections.record.reading[1].line, 3u);
+	EXPECT_EQ(sections.record.reading[2].line, 5u);
+	ASSERT_EQ(sections.size(), 1u);
+	EXPECT_EQ(sections[0].header.items[1].text, "c");
+	EXPECT_EQ(sections[0].body, "k\n") << "a refused bracket's rows are not the next section's";
 }
 
 TEST(DocumentSections, AFileEndingInsideAQuoteIsRefusedNamingTheQuotesLine)
@@ -150,8 +201,8 @@ TEST(DocumentSections, AFileEndingInsideAQuoteIsRefusedNamingTheQuotesLine)
 		"\"never closed\n"
 		"[table u (key k hash)]\n"
 		"k\n";
-	auto sections = SplitSections(text, "t.tabular");
-	ASSERT_FALSE(sections.has_value());
-	ASSERT_EQ(sections.error().context.size(), 1u);
-	EXPECT_EQ(sections.error().context[0], "t.tabular:3") << sections.error().format();
+	auto sections = Split(text);
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 3u) << sections.text();
+	EXPECT_TRUE(sections.sections.empty()) << "the section whose body cannot be read is left out";
 }

@@ -53,9 +53,10 @@ bool Claimed(detail::section const& section, std::span<std::string_view const> h
 }
 
 // Takes the claimed sections out of sections into storage, unread, and leaves
-// the rest for the table and machine readers.
-tl::expected<void, ErrorContext> TakeHostSections(std::vector<detail::section>& sections,
-	std::span<std::string_view const> host_heads, std::string_view label, DocumentStorage& storage)
+// the rest for the table and machine readers. A claimed section whose words are not atoms is an
+// entry and is left out; the others are kept.
+void TakeHostSections(std::vector<detail::section>& sections, std::span<std::string_view const> host_heads,
+	DocumentStorage& storage, load_record& record)
 {
 	size_t hostCount = 0;
 	size_t wordCount = 0;
@@ -69,7 +70,7 @@ tl::expected<void, ErrorContext> TakeHostSections(std::vector<detail::section>& 
 	}
 	if (hostCount == 0)
 	{
-		return {};
+		return;
 	}
 	storage.hosts      = shared_array<host_section>(hostCount);
 	storage.host_words = shared_array<std::string_view>(wordCount);
@@ -86,17 +87,24 @@ tl::expected<void, ErrorContext> TakeHostSections(std::vector<detail::section>& 
 			continue;
 		}
 		std::span<detail::sexpr const> const items = section.header.items;
+		detail::site const                   at(record, detail::SectionName(section.header));
 		uint32_t const first = word;
+		bool           atoms = true;
 		for (detail::sexpr const& item : items.subspan(1))
 		{
 			// A host reads a word as one name; a list or a quoted string would
 			// need Tabular to say how it reads, which it does not.
 			if (item.what != detail::sexpr::kind::Atom)
 			{
-				return detail::Refuse(label, item.line, "[", items[0].text, "] takes bare words after its head, not ",
+				atoms = detail::Fail(at, item.line, "[", items[0].text, "] takes bare words after its head, not ",
 					item.what == detail::sexpr::kind::List ? "a list" : "a quoted string");
+				continue;
 			}
 			storage.host_words[word++] = item.text;
+		}
+		if (!atoms)
+		{
+			continue;
 		}
 		host_section& out = storage.hosts[host++];
 		out.head      = items[0].text;
@@ -106,76 +114,67 @@ tl::expected<void, ErrorContext> TakeHostSections(std::vector<detail::section>& 
 		out.body_line = section.body_line;
 	}
 	sections = std::move(unclaimed);
-	return {};
 }
 
 }
 
-tl::expected<schema_document, ErrorContext> ReadDocument(std::string_view text, std::string_view label,
+std::optional<schema_document> ReadDocument(std::string_view text, load_record& record,
 	std::span<std::string_view const> host_heads)
 {
+	size_t const before = record.reading.size() + record.validation.size();
 	auto held = std::make_unique<DocumentStorage>();
 	// Every view the document hands out points into this copy, so the caller's
 	// buffer need not outlive the read.
-	held->text  = std::string(text);
-	held->label = std::string(label);
+	held->text = std::string(text);
 
-	auto sections = detail::SplitSections(held->text, held->label);
-	if (!sections)
+	auto sections = detail::SplitSections(held->text, record);
+	TakeHostSections(sections, host_heads, *held, record);
+	detail::table_set tables;
+	detail::ReadTables(sections, *held, record, tables);
+	detail::ReadMachines(sections, tables, *held, record);
+	if (record.reading.size() + record.validation.size() != before)
 	{
-		return tl::make_unexpected(std::move(sections.error()));
-	}
-	auto hosts = TakeHostSections(*sections, host_heads, held->label, *held);
-	if (!hosts)
-	{
-		return tl::make_unexpected(std::move(hosts.error()));
-	}
-	auto tables = detail::ReadTables(*sections, held->label, *held);
-	if (!tables)
-	{
-		return tl::make_unexpected(std::move(tables.error()));
-	}
-	auto machines = detail::ReadMachines(*sections, held->label, *tables, *held);
-	if (!machines)
-	{
-		return tl::make_unexpected(std::move(machines.error()));
+		return std::nullopt;
 	}
 
 	schema_document document;
-	document.tables  = std::move(*tables);
+	document.tables  = std::move(tables.tables);
 	document.storage = std::move(held);
 	return document;
 }
 
-tl::expected<schema, ErrorContext> ReadSchema(std::string_view text, std::string_view label)
+std::optional<schema> ReadSchema(std::string_view text, load_record& record)
 {
-	auto document = ReadDocument(text, label);
+	auto document = ReadDocument(text, record);
 	if (!document)
 	{
-		return tl::make_unexpected(std::move(document.error()));
+		return std::nullopt;
 	}
 	if (!document->machines().empty())
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the file declares machines, which a schema alone would drop; ",
-			"read it with ReadDocument").with(std::string(label)));
+		Refuse(record.validation, std::initializer_list<std::string>{},
+			"the file declares machines, which a schema alone would drop; read it with ReadDocument");
+		return std::nullopt;
 	}
 	if (!document->rows().empty())
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the file has rows, which a schema alone would drop; ",
-			"read it with ReadDocument").with(std::string(label)));
+		Refuse(record.validation, std::initializer_list<std::string>{},
+			"the file has rows, which a schema alone would drop; read it with ReadDocument");
+		return std::nullopt;
 	}
 	return std::move(document->tables);
 }
 
-tl::expected<void, ErrorContext> LoadDocumentRows(relation_store& store, schema_document const& document,
-	uint64_t owner, std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition)
+bool LoadDocumentRows(relation_store& store, schema_document const& document, uint64_t owner,
+	std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition, load_record& record)
 {
 	if (!document.storage)
 	{
-		return {};
+		return true;
 	}
 	// The store's schema, not the document's: the tables move into a store.
 	std::span<table_def const> const tables = store.definition().tables();
+	bool                             loaded = true;
 	for (section_rows const& body : document.storage->rows)
 	{
 		// The rows were read for the document's own schema; a store built from
@@ -183,32 +182,27 @@ tl::expected<void, ErrorContext> LoadDocumentRows(relation_store& store, schema_
 		std::string const& declared = document.storage->table_names[body.table];
 		if (body.table >= tables.size() || tables[body.table].name != declared)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the document's table '", declared, "' (number ", body.table,
-				") is not table ", body.table, " of the store; the rows were read for another schema")
-				.with(document.storage->label));
+			loaded = Refuse(record.validation, std::initializer_list<std::string>{},
+				cc(std::string("the document's table '"), declared, "' (number ", body.table,
+				") is not table ", body.table, " of the store; the rows were read for another schema"));
+			continue;
 		}
 		table_def const& def = tables[body.table];
-		load_record      record;
-		bool             loaded = false;
+		bool             read = false;
 		if (def.is_grid)
 		{
-			loaded = LoadGridCsv(store, csv_grid{body.table, owner, body.text, body.first_line}, record);
+			read = LoadGridCsv(store, csv_grid{body.table, owner, body.text, body.first_line}, record);
 		}
 		else
 		{
 			csv_rows command{body.table, owner, body.text, body.first_line, condition};
 			command.pivoted      = def.pivot_headers != UINT32_MAX;
 			command.record_lines = body.record_lines;
-			loaded               = LoadCsv(store, command, record);
+			read                 = LoadCsv(store, command, record);
 		}
-		if (!loaded)
-		{
-			// Still answers an ErrorContext: its caller reads one. The entries keep their lines.
-			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(record))
-				.with(document.storage->label).with("table '", def.name, "'"));
-		}
+		loaded = read && loaded;
 	}
-	return {};
+	return loaded;
 }
 
 }

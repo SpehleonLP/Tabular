@@ -49,7 +49,7 @@ w: double, face: int
 relation_store StoreFrom(std::string_view source)
 {
 	auto s = ReadSchema(source, "weighted.tabular");
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -318,7 +318,7 @@ namespace
 std::string SchemaRefusal(std::string_view source)
 {
 	auto s = ReadSchema(source, "bad.tabular");
-	return s ? std::string("(accepted)") : s.error().format();
+	return s ? std::string("(accepted)") : s.text();
 }
 
 // A table the file format cannot spell, because the format makes it
@@ -335,7 +335,7 @@ std::string BuildRefusal(create_table const& table)
 TEST(PickWeightedSchema, AWeightedTableResolvesItsShape)
 {
 	auto s = ReadSchema(kLoot, "loot.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	EXPECT_EQ(s->tables()[0].pick, pick_policy::Weighted);
 	EXPECT_EQ(s->tables()[0].weight, 1u);
 	EXPECT_EQ(s->tables()[0].key_count, 1u);

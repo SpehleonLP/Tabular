@@ -47,15 +47,16 @@ TEST(DocumentHeader, ReadsEveryForm)
 	};
 	for (expected_cell const& c : cases)
 	{
-		auto cell = ParseHeaderCell(c.text);
-		ASSERT_TRUE(cell.has_value()) << c.text << ": " << cell.error().format();
+		std::string why;
+		auto        cell = ParseHeaderCell(c.text, why);
+		ASSERT_TRUE(cell.has_value()) << c.text << ": " << why;
 		EXPECT_EQ(cell->what, c.what) << c.text;
 		EXPECT_EQ(cell->fallthrough, c.fallthrough) << c.text;
 		EXPECT_EQ(cell->name, c.name) << c.text;
 		EXPECT_EQ(cell->type, c.type) << c.text;
 		EXPECT_EQ(cell->fallback, c.fallback) << c.text;
-		auto type = TypeOfCell(*cell);
-		ASSERT_TRUE(type.has_value()) << c.text << ": " << type.error().format();
+		auto type = TypeOfCell(*cell, why);
+		ASSERT_TRUE(type.has_value()) << c.text << ": " << why;
 		EXPECT_EQ(*type, c.resolved) << c.text;
 	}
 }
@@ -78,9 +79,10 @@ TEST(DocumentHeader, RefusesMalformedCells)
 	};
 	for (auto const& c : parse)
 	{
-		auto cell = ParseHeaderCell(c[0]);
+		std::string why;
+		auto        cell = ParseHeaderCell(c[0], why);
 		ASSERT_FALSE(cell.has_value()) << "'" << c[0] << "' was read";
-		EXPECT_TRUE(Mentions(cell.error().format(), c[1])) << cell.error().format();
+		EXPECT_TRUE(Mentions(why, c[1])) << why;
 	}
 	// These parse, but their type contradicts their name or mark.
 	std::string_view const typed[][2] = {
@@ -91,10 +93,11 @@ TEST(DocumentHeader, RefusesMalformedCells)
 	};
 	for (auto const& c : typed)
 	{
-		auto cell = ParseHeaderCell(c[0]);
-		ASSERT_TRUE(cell.has_value()) << c[0] << ": " << cell.error().format();
-		auto type = TypeOfCell(*cell);
+		std::string why;
+		auto        cell = ParseHeaderCell(c[0], why);
+		ASSERT_TRUE(cell.has_value()) << c[0] << ": " << why;
+		auto type = TypeOfCell(*cell, why);
 		ASSERT_FALSE(type.has_value()) << "'" << c[0] << "' was typed";
-		EXPECT_TRUE(Mentions(type.error().format(), c[1])) << type.error().format();
+		EXPECT_TRUE(Mentions(why, c[1])) << why;
 	}
 }

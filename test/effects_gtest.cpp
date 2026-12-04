@@ -1154,7 +1154,7 @@ TEST(MachineExit, AnExitClauseMayNotSetAHashState)
 {
 	std::string const error = RefusalOf(ReadDocument(Replace(kDoor, "left=code last=code",
 		"mode=mode left=code"), "machine.tabular"));
-	EXPECT_TRUE(Mentions(error, "machine 'door' exit clause 0 (table 'leave')")) << error;
+	EXPECT_TRUE(Mentions(error, "exit clause 0 (table 'leave')")) << error;
 	EXPECT_TRUE(Mentions(error, "an exit clause sets hash state column 'mode'")) << error;
 	EXPECT_TRUE(Mentions(error, "a transition belongs in the step list")) << error;
 }
@@ -1580,7 +1580,7 @@ TEST(FallThroughKey, AnOrdinaryKeyMayNotReadAnEarlierClausesFallThroughKey)
 [machine grazer)");
 	std::string const reader = Replace(tables, "mode=next,,\nexit,", "mode=next,,\nstep,mood,kind=clause.0.event,,,,\nexit,");
 	std::string const error = RefusalOf(ReadDocument(reader, "machine.tabular"));
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' step clause 1 (table 'mood')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 1 (table 'mood')")) << error;
 	EXPECT_TRUE(Mentions(error, "key 'kind' reads column 'event' of clause 0, the fall-through key of table 'grazer_brain'"))
 		<< error;
 	EXPECT_TRUE(Mentions(error, "its blank run")) << error;

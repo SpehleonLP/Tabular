@@ -176,11 +176,11 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 	{
 		for (size_t i = 0; i < command.strings.size(); ++i)
 		{
-			auto shaped = detail::CheckCommandList(command.strings[i].text);
-			if (!shaped)
+			std::string shape;
+			if (!detail::CheckCommandList(command.strings[i].text, shape))
 			{
 				refuse({grid, "cells", IndexSegment(i)}, rowLine(i / columns),
-					cc(std::string("grid '"), def.name, "': ", shaped.error().format()));
+					cc(std::string("grid '"), def.name, "': ", shape));
 			}
 		}
 	}

@@ -4,12 +4,15 @@
 // What a test asks of a load_record: the entries, not the text a formatter makes of them.
 
 #include "Support/load_record.h"
+#include "tabular/document.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -139,6 +142,38 @@ inline load_outcome LoadGridCsv(tabular::relation_store& store, tabular::csv_gri
 {
 	load_outcome out;
 	if (tabular::LoadGridCsv(store, command, out.record))
+	{
+		out.value = std::monostate{};
+	}
+	return out;
+}
+
+// ReadDocument and ReadSchema with the label a test names its source by as the record's `where`,
+// so a failure message prints it.
+inline outcome<tabular::schema_document> ReadDocument(std::string_view text, std::string_view label,
+	std::span<std::string_view const> host_heads = {})
+{
+	outcome<tabular::schema_document> out;
+	out.record.where = std::string(label);
+	out.value        = tabular::ReadDocument(text, out.record, host_heads);
+	return out;
+}
+
+inline outcome<tabular::schema> ReadSchema(std::string_view text, std::string_view label)
+{
+	outcome<tabular::schema> out;
+	out.record.where = std::string(label);
+	out.value        = tabular::ReadSchema(text, out.record);
+	return out;
+}
+
+using condition_factory = std::function<std::optional<tabular::closure>(std::string_view text, std::string& why)>;
+
+inline load_outcome LoadDocumentRows(tabular::relation_store& store, tabular::schema_document const& document,
+	uint64_t owner, condition_factory const& condition)
+{
+	load_outcome out;
+	if (tabular::LoadDocumentRows(store, document, owner, condition, out.record))
 	{
 		out.value = std::monostate{};
 	}

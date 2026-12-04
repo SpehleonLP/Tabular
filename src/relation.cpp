@@ -1098,10 +1098,10 @@ bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell con
 					"' got an empty command; a row that does nothing holds ()"));
 				continue;
 			}
-			auto shaped = detail::CheckCommandList(command);
-			if (!shaped)
+			std::string shape;
+			if (!detail::CheckCommandList(command, shape))
 			{
-				refuse(column, cc(std::string("column '"), column.name, "' of '", def.name, "': ", shaped.error().format()));
+				refuse(column, cc(std::string("column '"), column.name, "' of '", def.name, "': ", shape));
 				continue;
 			}
 		}

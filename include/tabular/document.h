@@ -90,27 +90,40 @@ struct schema_document
 // (pivot headers cells[: type]); with no (pick) it is best, and then each key's
 // domain is its rows unless a (domain ..) lists it.
 //
-// Every table a file declares is read-only: a reload loads a new version.
-// label names the source in errors; an error's message carries no position, and
-// its context is `<label>:<line>`. The result owns a
-// copy of text. Each machine is checked against the tables before it is returned.
+// Every table a file declares is read-only: a reload loads a new version. The result
+// owns a copy of text. Each machine is checked against the tables before it is returned.
+//
+// The caller's record says what was wrong; its who, why, name and where say whose file it is,
+// so nothing here takes a label. Syntax is an Error in record.reading (a bracket that does not
+// close, an s-expression, a header cell, a body's CSV); a declaration that does not fit is an
+// Error in record.validation (an option, a name, a table BuildSchema refuses, a machine
+// CheckMachine refuses). Each entry names the line it is found on, and its path starts with the
+// section as the file wrote it ("table t", "grid g", "machine m") and then the column, clause or
+// input inside it. Reading goes on past a fault: a bracket that cannot be read is an entry and
+// the next bracket is still read; a bad declaration inside a bracket is an entry and the others
+// still read; a '(' lost in a bracket is an entry that says the rest of the bracket cannot be
+// read in step, and reading resumes at the next line starting with '['. A machine that names a
+// refused table is left out without an entry of its own. Nothing is returned when the record
+// gained any entry.
 //
 // A bracket whose head is one of host_heads is passed through as a host_section
 // instead of being refused as unknown; its words after the head must be atoms.
-tl::expected<schema_document, ErrorContext> ReadDocument(std::string_view text, std::string_view label,
+std::optional<schema_document> ReadDocument(std::string_view text, load_record& record,
 	std::span<std::string_view const> host_heads = {});
 
 // A file of tables alone; refused when it declares machines or has rows, which a
-// schema would drop, naming ReadDocument.
-tl::expected<schema, ErrorContext> ReadSchema(std::string_view text, std::string_view label);
+// schema would drop, naming ReadDocument. Entries as ReadDocument's.
+std::optional<schema> ReadSchema(std::string_view text, load_record& record);
 
 // Every table body in the file into store under owner, in file order: LoadCsv
-// (pivoted when the table has a pivot), LoadGridCsv for a grid. Stops at the
-// first refused body, whose error carries that body's entries, lines included. A
-// caller treats a refused file as not loaded and retracts its owner, as any
-// reload does. condition is LoadCsv's (csv_rows::condition).
-tl::expected<void, ErrorContext> LoadDocumentRows(relation_store& store, schema_document const& document,
-	uint64_t owner, std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition);
+// (pivoted when the table has a pivot), LoadGridCsv for a grid. Every body loads or
+// is an entry in record.validation (and reading, for its syntax), lines included; one
+// refused body does not stop the next. False when any was refused, and a caller then
+// treats the file as not loaded and retracts its owner, as any reload does.
+// condition is LoadCsv's (csv_rows::condition).
+bool LoadDocumentRows(relation_store& store, schema_document const& document, uint64_t owner,
+	std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition,
+	load_record& record);
 
 }
 

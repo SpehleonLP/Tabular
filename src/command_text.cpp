@@ -1,5 +1,7 @@
 #include "command_text.h"
 
+#include "Support/strings.h"
+
 namespace tabular::detail
 {
 
@@ -114,33 +116,37 @@ struct command_lexer
 
 }
 
-tl::expected<void, ErrorContext> CheckCommandList(std::string_view command)
+bool CheckCommandList(std::string_view command, std::string& why)
 {
 	command_lexer lex;
 	lex.Feed(command);
 	if (lex.overClosed)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command, "' has a ')' that closes nothing"));
+		why = cc(std::string("the command '"), command, "' has a ')' that closes nothing");
+		return false;
 	}
 	if (lex.inString)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command, "' has a string that is never closed"));
+		why = cc(std::string("the command '"), command, "' has a string that is never closed");
+		return false;
 	}
 	if (lex.depth != 0)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command, "' has a '(' that is never closed"));
+		why = cc(std::string("the command '"), command, "' has a '(' that is never closed");
+		return false;
 	}
 	// Balanced and one item: that item is a list only when it opens with '('.
 	std::string_view const text = Trim(command);
 	if (lex.items != 1 || text.front() != '(')
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the command '", command,
-			"' is not one list; a row's commands are one list, like ((anim chew) idle), and () for none"));
+		why = cc(std::string("the command '"), command,
+			"' is not one list; a row's commands are one list, like ((anim chew) idle), and () for none");
+		return false;
 	}
-	return {};
+	return true;
 }
 
-tl::expected<std::string, ErrorContext> CommandList(std::span<std::string_view const> cells)
+std::optional<std::string> CommandList(std::span<std::string_view const> cells, std::string& why)
 {
 	std::string   out = "(";
 	command_lexer across;
@@ -162,8 +168,9 @@ tl::expected<std::string, ErrorContext> CommandList(std::span<std::string_view c
 			own.Feed(text);
 			if (own.items > 1 && !own.Balanced())
 			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the cell '", text, "' holds several items and is not whole by "
-					"itself; a command that runs across cells starts with '('"));
+				why = cc(std::string("the cell '"), text, "' holds several items and is not whole by "
+					"itself; a command that runs across cells starts with '('");
+				return std::nullopt;
 			}
 			if (own.items > 1)
 			{
@@ -182,15 +189,15 @@ tl::expected<std::string, ErrorContext> CommandList(std::span<std::string_view c
 		// around it.
 		if (across.inString)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "the cell '", text, "' has a string that is never closed within "
-				"it; a string holding a comma is written whole in one quoted cell, as a spreadsheet saves it"));
+			why = cc(std::string("the cell '"), text, "' has a string that is never closed within "
+				"it; a string holding a comma is written whole in one quoted cell, as a spreadsheet saves it");
+			return std::nullopt;
 		}
 	}
 	out += ')';
-	auto checked = CheckCommandList(out);
-	if (!checked)
+	if (!CheckCommandList(out, why))
 	{
-		return tl::make_unexpected(std::move(checked.error()));
+		return std::nullopt;
 	}
 	return out;
 }

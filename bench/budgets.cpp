@@ -321,10 +321,11 @@ struct Workload
 
 tl::expected<std::unique_ptr<Workload>, ErrorContext> Build(std::string_view source, std::span<std::string const> rows)
 {
-	auto parsed = ReadDocument(source, "budget.tabular");
+	load_record record;
+	auto        parsed = ReadDocument(source, record);
 	if (!parsed)
 	{
-		return tl::make_unexpected(std::move(parsed.error()));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(record)));
 	}
 	auto built = std::make_unique<Workload>(std::move(*parsed));
 	for (uint32_t t = 0; t < rows.size(); ++t)

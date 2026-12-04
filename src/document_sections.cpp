@@ -1,5 +1,7 @@
 #include "document_sections.h"
 
+#include "Support/strings.h"
+
 namespace tabular::detail
 {
 
@@ -12,18 +14,41 @@ bool IsBlank(char c)
 }
 
 // Where a bracket line ends: the ']' that closes it, outside strings, parentheses
-// and '#' comments. close is npos when the file ends first.
+// and '#' comments.
 struct bracket_end
 {
 	size_t   close = std::string_view::npos;
 	uint32_t line  = 0;   // the line the ']' is on
 };
 
-tl::expected<bracket_end, ErrorContext> FindClose(std::string_view text, size_t open, uint32_t openLine,
-	std::string_view label)
+// What a bracket is called in an entry's path before it is parsed: the words after its '[' up to
+// the first '(' or ']', as the file wrote them ("table t").
+std::string BracketLabel(std::string_view text, size_t open)
 {
-	auto at = [&](uint32_t line) { return cc(std::string(), label, ":", line); };
+	size_t end = open + 1;
+	while (end < text.size() && text[end] != '(' && text[end] != ']' && text[end] != '#' && text[end] != '\n')
+	{
+		++end;
+	}
+	std::string_view label = text.substr(open + 1, end - open - 1);
+	while (!label.empty() && (IsBlank(label.front())))
+	{
+		label.remove_prefix(1);
+	}
+	while (!label.empty() && IsBlank(label.back()))
+	{
+		label.remove_suffix(1);
+	}
+	return label.empty() ? std::string("bracket") : std::string(label);
+}
 
+constexpr char kResumes[] = "; the rest of the bracket cannot be read in step, so reading resumes at the next line that starts with '['";
+
+// Nothing, with the fault recorded, when no ']' closes the bracket: a '(' or a string that never closes,
+// or the file ending first (end.close is npos then).
+std::optional<bracket_end> FindClose(std::string_view text, size_t open, uint32_t openLine, load_record& record,
+	std::span<std::string const> path)
+{
 	bracket_end           end;
 	std::vector<uint32_t> parens;   // the line each open '(' is on
 	bool     inString    = false;
@@ -83,8 +108,9 @@ tl::expected<bracket_end, ErrorContext> FindClose(std::string_view text, size_t 
 		{
 			if (!parens.empty())
 			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the '(' is never closed before the bracket's ']'")
-					.with(at(parens.back())));
+				PushEntry(record.reading, load_severity::Error, path, int(parens.back()), 0,
+					cc(std::string("the '(' is never closed before the bracket's ']'"), kResumes));
+				return std::nullopt;
 			}
 			end.close = i;
 			end.line  = line;
@@ -93,7 +119,9 @@ tl::expected<bracket_end, ErrorContext> FindClose(std::string_view text, size_t 
 	}
 	if (inString)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the string is never closed").with(at(stringLine)));
+		PushEntry(record.reading, load_severity::Error, path, int(stringLine), 0,
+			cc(std::string("the string is never closed"), kResumes));
+		return std::nullopt;
 	}
 	return end;
 }
@@ -142,16 +170,18 @@ bool ScanCsvLine(std::string_view line, bool inQuote, bool& opened)
 
 }
 
-tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view text, std::string_view label)
+std::vector<section> SplitSections(std::string_view text, load_record& record)
 {
-	auto at = [&](uint32_t line) { return cc(std::string(), label, ":", line); };
-
 	std::vector<section> sections;
 	size_t   pos      = 0;
 	uint32_t line     = 1;
 	size_t   bodyFrom = 0;
 	bool     inQuote  = false;
 	uint32_t quoteLine = 0;
+	// Whether the bracket just above produced a section, which the rows beneath belong to. After a
+	// bracket that could not be read, its rows are skipped up to the next bracket line.
+	bool     bodyOpen = false;
+	bool     skipping = false;
 	if (text.starts_with("\xEF\xBB\xBF"))
 	{
 		pos      = 3;
@@ -160,10 +190,11 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 
 	auto closeBody = [&](size_t end)
 	{
-		if (!sections.empty())
+		if (bodyOpen)
 		{
 			sections.back().body = text.substr(bodyFrom, end - bodyFrom);
 		}
+		bodyOpen = false;
 	};
 
 	while (pos < text.size())
@@ -171,52 +202,71 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 		size_t const eol = text.find('\n', pos);
 		size_t const end = eol == std::string_view::npos ? text.size() : eol;
 		std::string_view const row = text.substr(pos, end - pos);
+		size_t const next = eol == std::string_view::npos ? text.size() : eol + 1;
 
-		if (!inQuote && !row.empty() && row[0] == '[')
+		if ((skipping || !inQuote) && !row.empty() && row[0] == '[')
 		{
 			closeBody(pos);
-			auto closed = FindClose(text, pos, line, label);
+			inQuote  = false;
+			skipping = true;   // until the bracket reads
+			std::vector<std::string> const path{BracketLabel(text, pos)};
+			auto closed = FindClose(text, pos, line, record, path);
 			if (!closed)
 			{
-				return tl::make_unexpected(std::move(closed.error()));
+				// Past the bracket's own line: the next '[' line is where reading resumes.
+				pos = next;
+				++line;
+				continue;
 			}
-			bracket_end const found = *closed;
-			if (found.close == std::string_view::npos)
+			if (closed->close == std::string_view::npos)
 			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the '[' is never closed; a bracket runs to its ']', and no ']' follows")
-					.with(at(line)));
+				PushEntry(record.reading, load_severity::Error, path, int(line), 0,
+					"the '[' is never closed; a bracket runs to its ']', and no ']' follows");
+				return sections;
 			}
-			size_t const lineEnd = text.find('\n', found.close);
+			size_t const lineEnd = text.find('\n', closed->close);
 			size_t const after   = lineEnd == std::string_view::npos ? text.size() : lineEnd;
-			std::string_view rest = text.substr(found.close + 1, after - found.close - 1);
+			std::string_view rest = text.substr(closed->close + 1, after - closed->close - 1);
 			while (!rest.empty() && IsBlank(rest.front()))
 			{
 				rest.remove_prefix(1);
 			}
+			uint32_t const bracketLine = line;
+			size_t const   bracketAt   = pos;
+			line     = closed->line + 1;
+			pos      = lineEnd == std::string_view::npos ? text.size() : lineEnd + 1;
+			bodyFrom = pos;
 			if (!rest.empty() && rest.front() != '#')
 			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "text after the bracket's ']'; only a # comment may follow it")
-					.with(at(found.line)));
+				PushEntry(record.reading, load_severity::Error, path, int(closed->line), 0,
+					"text after the bracket's ']'; only a # comment may follow it");
+				continue;
 			}
-			auto header = ParseItems(text.substr(pos + 1, found.close - pos - 1), line, label);
+			auto header = ParseItems(text.substr(bracketAt + 1, closed->close - bracketAt - 1), bracketLine, record.reading, path);
 			if (!header)
 			{
-				return tl::make_unexpected(std::move(header.error()));
+				continue;
 			}
 			if (header->items.empty())
 			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "the bracket is empty").with(at(line)));
+				PushEntry(record.reading, load_severity::Error, path, int(bracketLine), 0, "the bracket is empty");
+				continue;
 			}
 			section made;
 			made.header    = std::move(*header);
-			made.body_line = found.line + 1;
+			made.body_line = closed->line + 1;
 			sections.push_back(std::move(made));
-			line     = found.line + 1;
-			pos      = lineEnd == std::string_view::npos ? text.size() : lineEnd + 1;
-			bodyFrom = pos;
+			bodyOpen = true;
+			skipping = false;
 			continue;
 		}
 
+		if (skipping)
+		{
+			pos = next;
+			++line;
+			continue;
+		}
 		if (!inQuote)
 		{
 			size_t first = 0;
@@ -225,14 +275,18 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 				++first;
 			}
 			bool const skippable = first == row.size() || row[first] == '#';
-			if (!skippable && sections.empty())
+			if (!skippable && !bodyOpen)
 			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "rows before any bracket line; a file starts with a [table], [grid] or [machine]")
-					.with(at(line)));
+				PushEntry(record.reading, load_severity::Error, {}, int(line), 0,
+					"rows before any bracket line; a file starts with a [table], [grid] or [machine]");
+				skipping = true;
+				pos      = next;
+				++line;
+				continue;
 			}
 			if (skippable)
 			{
-				pos = eol == std::string_view::npos ? text.size() : eol + 1;
+				pos = next;
 				++line;
 				continue;
 			}
@@ -243,12 +297,16 @@ tl::expected<std::vector<section>, ErrorContext> SplitSections(std::string_view 
 		{
 			quoteLine = line;
 		}
-		pos     = eol == std::string_view::npos ? text.size() : eol + 1;
+		pos = next;
 		++line;
 	}
-	if (inQuote)
+	if (inQuote && bodyOpen)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "a quoted cell is never closed; the file ends inside it").with(at(quoteLine)));
+		// The section is dropped: its body cannot be read, and reading it would say so a second time.
+		PushEntry(record.reading, load_severity::Error, {}, int(quoteLine), 0,
+			"a quoted cell is never closed; the file ends inside it");
+		sections.pop_back();
+		return sections;
 	}
 	closeBody(text.size());
 	return sections;

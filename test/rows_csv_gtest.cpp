@@ -32,7 +32,7 @@ when
 relation_store Store()
 {
 	auto s = ReadSchema(kSchema, "schema.tabular");
-	EXPECT_TRUE(s.has_value()) << s.error().format();
+	EXPECT_TRUE(s.has_value()) << s.text();
 	return relation_store(std::move(*s));
 }
 
@@ -189,7 +189,7 @@ id: int, at: vec2
 relation_store VecStore()
 {
 	auto s = ReadSchema(kVecSchema, "marks.tabular");
-	EXPECT_TRUE(s.has_value()) << s.error().format();
+	EXPECT_TRUE(s.has_value()) << s.text();
 	return relation_store(std::move(*s));
 }
 
@@ -233,7 +233,7 @@ TEST(RowsCsv, AStringCellIsItsTrimmedText)
 {
 	auto s = ReadSchema(
 		"[table places (pick none)]\n>name: string, id: int\n", "places.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "id,name\n1,  north meadow \n"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.text();
@@ -244,7 +244,7 @@ TEST(RowsCsv, AStringCellIsItsTrimmedText)
 TEST(RowsCsv, AnEmptyStringCellIsRefused)
 {
 	auto s = ReadSchema("[table places (pick none)]\nname: string, id: int\n", "places.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "name,id\n,1\n"});
 	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "'name'", "name")) << loaded.text();
@@ -255,14 +255,14 @@ TEST(RowsCsv, AnEmptyStringCellIsRefused)
 TEST(RowsCsv, StringCellsAreTrimmedButKeepInnerSpaces)
 {
 	auto s = ReadSchema("[table places (pick none)]\n>name: string, id: int\n", "places.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "name,id\n  forest  edge \t,1\n"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "forest  edge");
 	EXPECT_EQ(store.Find(0, 0, std::string_view("forest  edge")), std::vector<size_t>{0});
 
-	relation_store blank(ReadSchema("[table places (pick none)]\nname: string, id: int\n", "places.tabular").value());
+	relation_store blank(ReadSchema("[table places (pick none)]\nname: string, id: int\n", "places.tabular").value.value());
 	auto refused = LoadCsv(blank, csv_rows{0, 1, "name,id\n \t ,1\n"});
 	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "'name'", 2)) << refused.text();
 }
@@ -279,7 +279,7 @@ priority: int, when
 relation_store RuleStore()
 {
 	auto s = ReadSchema(kRuleSchema, "rules.tabular");
-	EXPECT_TRUE(s.has_value()) << s.error().format();
+	EXPECT_TRUE(s.has_value()) << s.text();
 	return relation_store(std::move(*s));
 }
 
@@ -401,7 +401,7 @@ TEST(RowsCsv, AHashCollisionAcrossColumnsIsRefused)
   (pick none)]
 from, to
 )", "links.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "from,to\nn26963,a\nb,n50336\n"});
 	ASSERT_FALSE(loaded.has_value());
@@ -416,7 +416,7 @@ TEST(RowsCsv, ADeadRowNamesTheLineThatCoversIt)
   (order stimulus)]
 >stimulus, energy: band, reaction: string
 )", "reaction.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1,
 		"stimulus,energy,reaction\npredator,0..1,flee\npredator,0.2..1,fight\n"});
@@ -435,7 +435,7 @@ TEST(RowsCsv, AStrandedRunIsRefusedAtNoLine)
   (order label)]
 >label: int, req: flags, clip: string
 )", "lookup.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	ASSERT_TRUE(LoadCsv(store, csv_rows{0, 1, "label,req,clip\n1,0,base\n"}).has_value());
 	ASSERT_TRUE(LoadCsv(store, csv_rows{0, 3, "label,req,clip\n1,1,flagged\n"}).has_value());
@@ -457,7 +457,7 @@ TEST(RowsCsv, ALoadFillsTheReportWithItsOrphans)
   (domain label 1)]
 >label: int, clip: int
 )", "lookup.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store        store(std::move(*s));
 	std::vector<run_note> report;
 	csv_rows rows{0, 1, "label,clip\n1,10\n2,20\n"};

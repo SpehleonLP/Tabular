@@ -9,11 +9,11 @@
 // (parentheses, double-quoted strings with \" and \\ escapes, atoms split on
 // whitespace).
 
-#include "Errors/errorcontext.h"
-
-#include <expected/include/tl/expected.hpp>
+#include "Support/load_record.h"
 
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,16 +32,19 @@ struct sexpr
 };
 
 // Exactly one list, `(` ... `)`, from text. line is the source line text starts on.
-// An error carries no position in its message; its context is `<label>:<line>`.
-// A '#' at a token's start comments out the rest of the line,
-// strings escape only \" and \\, and lists nest at most 64 deep.
-// The result views into text.
-tl::expected<sexpr, ErrorContext> ParseList(std::string_view text, uint32_t line, std::string_view label);
+// A fault is an Error appended to `into` (a record's `reading`) at `path`, on the
+// line it is found, and nothing is returned. A '#' at a token's start comments
+// out the rest of the line, strings escape only \" and \\, and lists nest at most 64
+// deep. The result views into text.
+std::optional<sexpr> ParseList(std::string_view text, uint32_t line, std::vector<load_entry>& into,
+	std::span<std::string const> path);
 
 // The items of a list whose parentheses the caller has already taken off: the
 // inside of a `[table ...]` bracket reads as the list `(table ...)`, and viewing
-// the original text avoids a copy the tree would then dangle into.
-tl::expected<sexpr, ErrorContext> ParseItems(std::string_view inner, uint32_t line, std::string_view label);
+// the original text avoids a copy the tree would then dangle into. Faults as
+// ParseList.
+std::optional<sexpr> ParseItems(std::string_view inner, uint32_t line, std::vector<load_entry>& into,
+	std::span<std::string const> path);
 
 // \" and \\ undone.
 std::string Unescape(sexpr const& string);

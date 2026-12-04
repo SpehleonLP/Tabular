@@ -4,10 +4,7 @@
 // The shape of a command, which is all Tabular knows of one: a command is
 // s-expression text the host interprets (R9). Not a public header.
 
-#include "Errors/errorcontext.h"
-
-#include <expected/include/tl/expected.hpp>
-
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,13 +12,13 @@
 namespace tabular::detail
 {
 
-// Refused when command is not one list of commands, as every command column
-// holds (R9): a ')' that closes nothing, a '(' never closed, a string never
+// False, with what is wrong in why, when command is not one list of commands, as
+// every command column holds (R9): a ')' that closes nothing, a '(' never closed, a string never
 // closed, or text that is not exactly one parenthesised list (`(a) (b)`, a
 // bare atom). Lexically a command is parentheses, double-quoted strings (`\"`
 // and `\\` escape inside one) and atoms, and nothing about what it means is
 // checked.
-tl::expected<void, ErrorContext> CheckCommandList(std::string_view command);
+bool CheckCommandList(std::string_view command, std::string& why);
 
 // Command cells as the one list the store keeps: the cells joined with a
 // space, as a sequence of s-expressions, wrapped in parentheses. A declared
@@ -37,12 +34,13 @@ tl::expected<void, ErrorContext> CheckCommandList(std::string_view command);
 // (say`, `a) (b`): wrapping it would hide where its parenthesis was meant to
 // go; and when a string is open at a cell's end, which in a quoted CSV is an
 // unquoted comma inside it (joining would drop the comma). Refused too, as
-// CheckCommandList, when the joined list is not one list.
+// CheckCommandList, when the joined list is not one list. Nothing is returned
+// for a refusal, and why says what is wrong.
 //
 // This is the CSV front end's rule. The builder and the store take a command
 // column's text in the store's form, the list already written
 // (`((anim chew))`), and only check its shape: they wrap nothing.
-tl::expected<std::string, ErrorContext> CommandList(std::span<std::string_view const> cells);
+std::optional<std::string> CommandList(std::span<std::string_view const> cells, std::string& why);
 
 }
 

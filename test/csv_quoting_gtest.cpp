@@ -37,7 +37,7 @@ constexpr std::string_view kSchema = R"(
 relation_store Store()
 {
 	auto s = ReadSchema(kSchema, "schema.tabular");
-	EXPECT_TRUE(s.has_value()) << s.error().format();
+	EXPECT_TRUE(s.has_value()) << s.text();
 	return relation_store(std::move(*s));
 }
 

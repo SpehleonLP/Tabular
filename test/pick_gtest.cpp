@@ -37,7 +37,7 @@ std::string RefusalOf(tl::expected<T, ErrorContext> const& e)
 relation_store StoreFrom(std::string_view source)
 {
 	auto s = ReadSchema(source, "pick.tabular");
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -552,7 +552,7 @@ TEST(PickSchema, TwoKeysLeadTheOrderInColumnOrder)
 >a: int, >b: int, clip: int
 )", "two.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "starts with its keys")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "starts with its keys")) << s.text();
 }
 
 TEST(PickBest, ARangedInputIsClampedAndNanIsRefused)
@@ -682,7 +682,7 @@ TEST(PickBest, AnUnrankedTableOfScriptedRowsIsRefused)
   (order label)]
 >label: int, when, clip: int
 )", "rules.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	cell const values[] = {cell::Integer(1), cell::Integer(10)};
 	closure const scripted[] = {Never()};

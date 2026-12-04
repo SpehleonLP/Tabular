@@ -47,22 +47,25 @@ struct name_value
 };
 
 // A cell of space-separated `name=value` pairs. A value may hold spaces inside
-// parentheses or a string, as `(literal "a b")` does. A blank cell is no pairs.
-tl::expected<std::vector<name_value>, ErrorContext> SplitPairs(std::string_view cell, std::string_view what)
+// parentheses or a string, as `(literal "a b")` does. A blank cell is no pairs. Every
+// bad entry is an entry in the record, and the answer is then nothing.
+std::optional<std::vector<name_value>> SplitPairs(std::string_view cell, std::string_view what, site const& at,
+	uint32_t line)
 {
 	std::vector<name_value> pairs;
-	size_t                  at = 0;
-	while (at < cell.size())
+	bool                    ok = true;
+	size_t                  place = 0;
+	while (place < cell.size())
 	{
-		while (at < cell.size() && (cell[at] == ' ' || cell[at] == '\t' || cell[at] == '\n' || cell[at] == '\r'))
+		while (place < cell.size() && (cell[place] == ' ' || cell[place] == '\t' || cell[place] == '\n' || cell[place] == '\r'))
 		{
-			++at;
+			++place;
 		}
-		if (at == cell.size())
+		if (place == cell.size())
 		{
 			break;
 		}
-		size_t   end      = at;
+		size_t   end      = place;
 		size_t   depth    = 0;
 		bool     inString = false;
 		while (end < cell.size())
@@ -98,22 +101,30 @@ tl::expected<std::vector<name_value>, ErrorContext> SplitPairs(std::string_view 
 			++end;
 		}
 		end = std::min(end, cell.size());
-		std::string_view const token = cell.substr(at, end - at);
-		size_t const           equals = token.find('=');
+		std::string_view const token = cell.substr(place, end - place);
+		place = end;
+		size_t const equals = token.find('=');
 		if (equals == std::string_view::npos || equals == 0 || equals + 1 == token.size())
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, what, " has '", token, "'; each entry is name=source"));
+			ok = Fail(at, line, what, " has '", token, "'; each entry is name=source");
+			continue;
 		}
 		name_value pair{token.substr(0, equals), token.substr(equals + 1)};
+		bool       twice = false;
 		for (name_value const& earlier : pairs)
 		{
-			if (earlier.name == pair.name)
-			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, what, " names '", pair.name, "' twice"));
-			}
+			twice = twice || earlier.name == pair.name;
+		}
+		if (twice)
+		{
+			ok = Fail(at, line, what, " names '", pair.name, "' twice");
+			continue;
 		}
 		pairs.push_back(pair);
-		at = end;
+	}
+	if (!ok)
+	{
+		return std::nullopt;
 	}
 	return pairs;
 }
@@ -121,29 +132,28 @@ tl::expected<std::vector<name_value>, ErrorContext> SplitPairs(std::string_view 
 constexpr char kSourceShapes[] =
 	"; a source is state.<column>, left.<column> (a bridge clause), input.<name>, clause.<n>.<column> or (literal <text>)";
 
-tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::string_view target, column_type type,
-	hash_names& names, std::string_view label, uint32_t line)
+std::optional<source> ReadSource(std::string_view value, std::string_view target, column_type type,
+	hash_names& names, site const& at, uint32_t line)
 {
 	if (value.front() == '(')
 	{
-		auto list = ParseList(value, line, label);
+		auto list = ParseList(value, line, at.record().reading, at.path());
 		if (!list)
 		{
-			// The caller names the file line once, with the clause.
-			return tl::make_unexpected(ErrorContext(list.error().code, std::move(list.error().message)));
+			return std::nullopt;
 		}
 		if (list->items.size() != 2 || list->items[0].what != sexpr::kind::Atom || list->items[0].text != "literal"
 			|| list->items[1].what == sexpr::kind::List)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' has the source '", value,
-				"'; a literal is (literal <text>)"));
+			return Refuse(at, line, "'", target, "' has the source '", value, "'; a literal is (literal <text>)");
 		}
 		sexpr const&      item = list->items[1];
 		std::string const text = item.what == sexpr::kind::String ? Unescape(item) : std::string(item.text);
-		auto cellValue = ReadCellValue(column_def{std::string(target), type}, text, names, line);
+		std::string       why;
+		auto              cellValue = ReadCell(column_def{std::string(target), type}, text, names, line, why);
 		if (!cellValue)
 		{
-			return tl::make_unexpected(std::move(cellValue.error()).with("the literal for '", target, "'"));
+			return Refuse(at, line, why, " (the literal for '", target, "')");
 		}
 		source out;
 		out.literal = *cellValue;
@@ -172,8 +182,8 @@ tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::strin
 		uint32_t               index = 0;
 		if (dot == std::string_view::npos || !ParseWhole(rest.substr(0, dot), index))
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' reads '", value,
-				"'; an earlier clause is named clause.<n>.<column>, n its position in the list"));
+			return Refuse(at, line, "'", target, "' reads '", value,
+				"'; an earlier clause is named clause.<n>.<column>, n its position in the list");
 		}
 		out.kind   = source_kind::Clause;
 		out.clause = index;
@@ -181,77 +191,84 @@ tl::expected<source, ErrorContext> ReadSource(std::string_view value, std::strin
 	}
 	else
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' reads '", value, "'", kSourceShapes));
+		return Refuse(at, line, "'", target, "' reads '", value, "'", kSourceShapes);
 	}
 	if (out.name.empty())
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "'", target, "' reads '", value, "', which names nothing"));
+		return Refuse(at, line, "'", target, "' reads '", value, "', which names nothing");
 	}
 	return out;
 }
 
-tl::expected<void, ErrorContext> ReadBinds(std::string_view cell, std::string_view key, schema const& tables,
-	std::string_view table, hash_names& names, std::string_view label, uint32_t line, shared_array<clause_bind>& out)
+bool ReadBinds(std::string_view cell, std::string_view key, schema const& tables, std::string_view table,
+	hash_names& names, site const& at, uint32_t line, shared_array<clause_bind>& out)
 {
-	auto pairs = SplitPairs(cell, key);
+	auto pairs = SplitPairs(cell, key, at, line);
 	if (!pairs)
 	{
-		return tl::make_unexpected(std::move(pairs.error()));
+		return false;
 	}
 	out = shared_array<clause_bind>(pairs->size());
+	bool ok = true;
 	for (size_t i = 0; i < pairs->size(); ++i)
 	{
 		name_value const& pair = (*pairs)[i];
-		auto from = ReadSource(pair.value, pair.name, TargetType(tables, table, pair.name, key == "where"), names, label, line);
+		auto from = ReadSource(pair.value, pair.name, TargetType(tables, table, pair.name, key == "where"), names,
+			at.Under(std::string(key)), line);
 		if (!from)
 		{
-			return tl::make_unexpected(std::move(from.error()).with(key));
+			ok = false;
+			continue;
 		}
 		out[i] = clause_bind{pair.name, *from};
 	}
-	return {};
+	return ok;
 }
 
-tl::expected<void, ErrorContext> ReadSets(std::string_view cell, shared_array<set_state>& out)
+bool ReadSets(std::string_view cell, site const& at, uint32_t line, shared_array<set_state>& out)
 {
-	auto pairs = SplitPairs(cell, "set");
+	auto pairs = SplitPairs(cell, "set", at, line);
 	if (!pairs)
 	{
-		return tl::make_unexpected(std::move(pairs.error()));
+		return false;
 	}
 	out = shared_array<set_state>(pairs->size());
+	bool ok = true;
 	for (size_t i = 0; i < pairs->size(); ++i)
 	{
 		name_value const& pair = (*pairs)[i];
 		if (pair.value.front() == '(')
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "set writes '", pair.name, "' from something that is not a column name"));
+			ok = Fail(at, line, "set writes '", pair.name, "' from something that is not a column name");
+			continue;
 		}
 		out[i] = set_state{pair.name, pair.value};
 	}
-	return {};
+	return ok;
 }
 
 // `(state name type [(members ..)] (initial x))`
-tl::expected<void, ErrorContext> ReadState(sexpr const& option, size_t index, hash_names& names, std::string_view label,
-	DocumentStorage& storage, machine_storage& store)
+bool ReadState(sexpr const& option, size_t index, hash_names& names, site const& at, DocumentStorage& storage,
+	machine_storage& store)
 {
 	if (option.items.size() < 3)
 	{
-		return Refuse(label, option.line, "(state name type ..) needs a name and a type");
+		return Fail(at, option.line, "(state name type ..) needs a name and a type");
 	}
-	auto name = DeclaredName(option.items[1], storage, label, "a state column's name");
+	auto name = DeclaredName(option.items[1], storage, at, "a state column's name");
 	if (!name)
 	{
-		return tl::make_unexpected(std::move(name.error()));
+		return false;
 	}
-	auto type = TypeOf(option.items[2], label);
+	site const here = at.Under(cc(std::string("state "), *name));
+	auto       type = TypeOf(option.items[2], here);
 	if (!type)
 	{
-		return tl::make_unexpected(std::move(type.error()));
+		return false;
 	}
 	column_def const column{std::string(*name), *type};
 	bool             hasMembers = false;
+	bool             ok         = true;
 	sexpr const*     initial    = nullptr;
 	for (size_t i = 3; i < option.items.size(); ++i)
 	{
@@ -260,13 +277,15 @@ tl::expected<void, ErrorContext> ReadState(sexpr const& option, size_t index, ha
 		bool const   isInitial = part.what == sexpr::kind::List && !part.items.empty() && IsAtom(part.items[0], "initial");
 		if (!isMembers && !isInitial)
 		{
-			return Refuse(label, part.line, "state column '", *name, "' has the unknown option '",
+			ok = Fail(here, part.line, "state column '", *name, "' has the unknown option '",
 				part.what == sexpr::kind::List && !part.items.empty() ? part.items[0].text : part.text,
 				"'; a state column takes (members ..) and (initial ..)");
+			continue;
 		}
 		if ((isMembers && hasMembers) || (isInitial && initial != nullptr))
 		{
-			return Refuse(label, part.line, "state column '", *name, "' repeats '", part.items[0].text, "'");
+			ok = Fail(here, part.line, "state column '", *name, "' repeats '", part.items[0].text, "'");
+			continue;
 		}
 		if (isInitial)
 		{
@@ -278,16 +297,18 @@ tl::expected<void, ErrorContext> ReadState(sexpr const& option, size_t index, ha
 		store.member_names[index] = shared_array<std::string_view>(part.items.size() - 1);
 		for (size_t m = 1; m < part.items.size(); ++m)
 		{
-			auto text = NameOf(part.items[m], storage, label, "a member");
+			auto text = NameOf(part.items[m], storage, here, "a member");
 			if (!text)
 			{
-				return tl::make_unexpected(std::move(text.error()));
+				ok = false;
+				continue;
 			}
-			auto value = ReadCellValue(column, *text, names, part.items[m].line);
+			std::string why;
+			auto        value = ReadCell(column, *text, names, part.items[m].line, why);
 			if (!value)
 			{
-				return tl::make_unexpected(std::move(value.error()).with("member ", m - 1, " of state column '", *name, "'")
-					.with(Place(label, part.items[m].line)));
+				ok = Fail(here, part.items[m].line, why, " (member ", m - 1, " of state column '", *name, "')");
+				continue;
 			}
 			store.members[index][m - 1]      = *value;
 			store.member_names[index][m - 1] = *text;
@@ -295,27 +316,61 @@ tl::expected<void, ErrorContext> ReadState(sexpr const& option, size_t index, ha
 	}
 	if (initial == nullptr || initial->items.size() != 2)
 	{
-		return Refuse(label, option.line, "state column '", *name, "' needs (initial <value>)");
+		return Fail(here, option.line, "state column '", *name, "' needs (initial <value>)");
 	}
-	auto text = NameOf(initial->items[1], storage, label, "an initial value");
+	auto text = NameOf(initial->items[1], storage, here, "an initial value");
 	if (!text)
 	{
-		return tl::make_unexpected(std::move(text.error()));
+		return false;
 	}
-	auto value = ReadCellValue(column, *text, names, initial->line);
+	std::string why;
+	auto        value = ReadCell(column, *text, names, initial->line, why);
 	if (!value)
 	{
-		return tl::make_unexpected(std::move(value.error()).with("the initial value of state column '", *name, "'")
-			.with(Place(label, initial->line)));
+		return Fail(here, initial->line, why, " (the initial value of state column '", *name, "')");
 	}
 	store.state[index] = add_state{*name, *type, store.members[index], *value, store.member_names[index]};
-	return {};
+	return ok;
+}
+
+// A clause as an entry's path names it: "step clause 0 (table 'grazer_brain')".
+std::string ClauseSegment(size_t list, size_t index, std::string_view table)
+{
+	return cc(std::string(kListNames[list]), " clause ", index, " (table '", table, "')");
+}
+
+// CheckMachine still answers an ErrorContext; this is the one place its answer becomes entries.
+// It names the clause or the machine in a context layer of its own: those layers are matched, the
+// message never, so the entry lands on the clause's line, or the bracket's.
+void RecordCheck(site const& at, ErrorContext const& error, create_machine const& machine,
+	std::span<shared_array<uint32_t> const> rowLines, uint32_t bracketLine)
+{
+	uint32_t     line = 0;
+	site         where = at;
+	std::string  whose = cc(std::string("machine '"), machine.name, "'");
+	if (std::ranges::find(error.context, whose) != error.context.end())
+	{
+		line = bracketLine;
+	}
+	std::span<add_clause const> const lists[kTriggerCount] = {machine.create, machine.entry, machine.step, machine.exit, machine.bridge};
+	for (size_t l = 0; l < kTriggerCount; ++l)
+	{
+		for (size_t c = 0; c < lists[l].size(); ++c)
+		{
+			if (std::ranges::find(error.context, ClausePlace(machine.name, l, c, lists[l][c].table)) != error.context.end())
+			{
+				line  = rowLines[l][c];
+				where = at.Under(ClauseSegment(l, c, lists[l][c].table));
+			}
+		}
+	}
+	PushEntry(at.record().validation, load_severity::Error, where.path(), int(line), 0, std::string(error.message));
 }
 
 }
 
-tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections, std::string_view label,
-	schema const& tables, DocumentStorage& storage)
+void ReadMachines(std::span<section const> sections, table_set const& tables, DocumentStorage& storage,
+	load_record& record)
 {
 	size_t machineCount = 0;
 	for (section const& s : sections)
@@ -342,14 +397,16 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 		csv_text&        csv   = storage.bodies[built];
 		++built;
 
+		site const at(record, SectionName(header));
 		if (header.items.size() < 2)
 		{
-			return Refuse(label, header.line, "[machine] needs a name");
+			Refuse(at, header.line, "[machine] needs a name");
+			continue;
 		}
-		auto machineName = DeclaredName(header.items[1], storage, label, "a machine's name");
+		auto machineName = DeclaredName(header.items[1], storage, at, "a machine's name");
 		if (!machineName)
 		{
-			return tl::make_unexpected(std::move(machineName.error()));
+			continue;
 		}
 		std::string const whose = cc(std::string("machine '"), *machineName, "'");
 
@@ -372,6 +429,7 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 		store.state   = shared_array<add_state>(stateCount);
 		store.inputs  = shared_array<add_input>(inputCount);
 
+		bool       ok      = true;
 		hash_names names;
 		size_t     stateAt = 0;
 		size_t     inputAt = 0;
@@ -380,37 +438,35 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			sexpr const& opt = header.items[i];
 			if (opt.what != sexpr::kind::List || opt.items.empty() || opt.items[0].what != sexpr::kind::Atom)
 			{
-				return Refuse(label, opt.line, whose, " has '", opt.what == sexpr::kind::List ? "a list" : opt.text,
+				ok = Fail(at, opt.line, whose, " has '", opt.what == sexpr::kind::List ? "a list" : opt.text,
 					"' where an option in parentheses belongs, like (state mode hash (initial idle))");
+				continue;
 			}
 			if (opt.items[0].text == "state")
 			{
-				auto read = ReadState(opt, stateAt++, names, label, storage, store);
-				if (!read)
-				{
-					return tl::make_unexpected(std::move(read.error()).with(whose));
-				}
+				ok = ReadState(opt, stateAt++, names, at, storage, store) && ok;
 			}
 			else if (opt.items[0].text == "input")
 			{
-				auto input = ReadInputOption(opt, storage, label, std::string());
+				auto input = ReadInputOption(opt, storage, at, std::string());
 				if (!input)
 				{
-					return tl::make_unexpected(std::move(input.error()).with(whose));
+					ok = false;
+					continue;
 				}
 				store.inputs[inputAt++] = *input;
 			}
 			else
 			{
-				return Refuse(label, opt.line, "unknown option '", opt.items[0].text, "' on ", whose,
+				ok = Fail(at, opt.line, "unknown option '", opt.items[0].text, "' on ", whose,
 					"; a machine takes (state ..) and (input ..)");
 			}
 		}
 
-		auto body = ReadBody(section.body, label, section.body_line);
+		auto body = ReadBody(section.body, section.body_line, at);
 		if (!body)
 		{
-			return tl::make_unexpected(std::move(body.error()));
+			continue;
 		}
 		csv = std::move(*body);
 
@@ -424,15 +480,20 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			}
 			if (!matches)
 			{
-				return Refuse(label, csv.line_of_row(0), whose, "'s body starts with the header 'list, from, where, given, set, emit, overrides'");
+				Fail(at, csv.line_of_row(0), whose, "'s body starts with the header 'list, from, where, given, set, emit, overrides'");
+				continue;
 			}
 		}
+		// A row that cannot be placed in a list is an entry and has no clause; the clauses that can
+		// be placed are still read.
+		std::vector<bool> placeable(csv.rows(), false);
 		for (size_t r = 1; r < csv.rows(); ++r)
 		{
 			uint32_t const line = csv.line_of_row(r);
 			if (csv.used_width(r) > kClauseWidth)
 			{
-				return Refuse(label, line, whose, " has a clause row of ", csv.used_width(r), " cells; a clause has ", kClauseWidth);
+				ok = Fail(at, line, whose, " has a clause row of ", csv.used_width(r), " cells; a clause has ", kClauseWidth);
+				continue;
 			}
 			size_t list = kTriggerCount;
 			for (size_t l = 0; l < kTriggerCount; ++l)
@@ -444,9 +505,11 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			}
 			if (list == kTriggerCount)
 			{
-				return Refuse(label, line, whose, " has the clause list '", csv.cell(0, r),
+				ok = Fail(at, line, whose, " has the clause list '", csv.cell(0, r),
 					"'; a list is create, entry, step, exit or bridge");
+				continue;
 			}
+			placeable[r] = true;
 			++counts[list];
 		}
 		std::array<shared_array<uint32_t>, kTriggerCount> rowLines;
@@ -459,8 +522,13 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			rowLines[l]      = shared_array<uint32_t>(counts[l]);
 		}
 		std::array<size_t, kTriggerCount> placed{};
+		bool                              namesRefused = false;
 		for (size_t r = 1; r < csv.rows(); ++r)
 		{
+			if (!placeable[r])
+			{
+				continue;
+			}
 			uint32_t const line = csv.line_of_row(r);
 			size_t         list = 0;
 			while (csv.cell(0, r) != kListNames[list])
@@ -470,67 +538,44 @@ tl::expected<void, ErrorContext> ReadMachines(std::span<section const> sections,
 			size_t const c = placed[list]++;
 			rowLines[list][c] = line;
 			std::string_view const from = csv.cell(1, r);
-			auto here = [&](ErrorContext&& error)
-			{
-				return tl::make_unexpected(std::move(error).with(ClausePlace(*machineName, list, c, from)).with(Place(label, line)));
-			};
+			site const             clause = at.Under(ClauseSegment(list, c, from));
 			if (from.empty())
 			{
-				return here(ErrorContext(ErrorCode::DataCorrupt, "the clause names no table"));
+				ok = Fail(clause, line, "the clause names no table");
+				continue;
 			}
-			auto where = ReadBinds(csv.cell(2, r), "where", tables, from, names, label, line, store.where[list][c]);
-			if (!where)
+			if (std::find(tables.refused.begin(), tables.refused.end(), from) != tables.refused.end())
 			{
-				return here(std::move(where.error()));
+				namesRefused = true;   // the table's entry says why; this machine is not checked against it
+				continue;
 			}
-			auto given = ReadBinds(csv.cell(3, r), "given", tables, from, names, label, line, store.given[list][c]);
-			if (!given)
-			{
-				return here(std::move(given.error()));
-			}
-			auto sets = ReadSets(csv.cell(4, r), store.sets[list][c]);
-			if (!sets)
-			{
-				return here(std::move(sets.error()));
-			}
+			bool const clauseOk = ReadBinds(csv.cell(2, r), "where", tables.tables, from, names, clause, line, store.where[list][c])
+				& ReadBinds(csv.cell(3, r), "given", tables.tables, from, names, clause, line, store.given[list][c])
+				& ReadSets(csv.cell(4, r), clause, line, store.sets[list][c]);
 			uint32_t overrides = UINT32_MAX;
 			std::string_view const overridesCell = csv.cell(6, r);
+			bool overridesOk = true;
 			if (!overridesCell.empty() && !ParseWhole(overridesCell, overrides))
 			{
-				return here(ErrorContext(ErrorCode::DataCorrupt, "overrides is '", overridesCell, "'; it is the position of the clause overridden"));
+				overridesOk = Fail(clause, line, "overrides is '", overridesCell, "'; it is the position of the clause overridden");
 			}
+			ok = clauseOk && overridesOk && ok;
 			store.clauses[list][c] = add_clause{from, store.where[list][c], store.given[list][c],
 				store.sets[list][c], csv.cell(5, r), overrides};
+		}
+		if (!ok || namesRefused || !tables.checkable)
+		{
+			continue;
 		}
 
 		out = create_machine{*machineName, store.state, store.inputs, store.clauses[0], store.clauses[1],
 			store.clauses[2], store.clauses[3], store.clauses[4]};
-		auto checked = CheckMachine(out, tables);
+		auto checked = CheckMachine(out, tables.tables);
 		if (!checked)
 		{
-			// CheckMachine names the clause (ClausePlace) or the machine in a
-			// context layer of its own; match those layers, never the message.
-			uint32_t where = 0;
-			if (std::ranges::find(checked.error().context, whose) != checked.error().context.end())
-			{
-				where = header.line;
-			}
-			std::span<add_clause const> const lists[kTriggerCount] = {out.create, out.entry, out.step, out.exit, out.bridge};
-			for (size_t l = 0; l < kTriggerCount; ++l)
-			{
-				for (size_t c = 0; c < lists[l].size(); ++c)
-				{
-					if (std::ranges::find(checked.error().context, ClausePlace(*machineName, l, c, lists[l][c].table))
-						!= checked.error().context.end())
-					{
-						where = rowLines[l][c];
-					}
-				}
-			}
-			return tl::make_unexpected(std::move(checked.error()).with(where != 0 ? Place(label, where) : std::string(label)));
+			RecordCheck(at, checked.error(), out, rowLines, header.line);
 		}
 	}
-	return {};
 }
 
 }

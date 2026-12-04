@@ -36,7 +36,7 @@ constexpr std::string_view kSchema = R"(
 relation_store Store()
 {
 	auto s = ReadSchema(kSchema, "suffix.tabular");
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -227,7 +227,7 @@ TEST(SuffixCsv, ABridgeRowIsOneListOfStepsAndMessages)
 from, phase, mode, to, steps: command
 )";
 	auto s = ReadSchema(schema, "bridge.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1,
 		"from,    phase, mode, to,    steps\n"
@@ -298,7 +298,7 @@ TEST(SuffixCsv, TheSuffixFollowsSeveralDeclaredColumnsInHeaderOrder)
 id: int, speed: double, steps: command
 )";
 	auto s = ReadSchema(schema, "moves.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "speed, id, steps\n1.5, 7, (go, fast), (stop)\n"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.text();
@@ -311,7 +311,7 @@ id: int, speed: double, steps: command
 TEST(SuffixSchema, TheSuffixIsOneMoreCommandColumnAfterTheDeclaredOnes)
 {
 	auto s = ReadSchema(kSchema, "suffix.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	table_def const& def = s->tables()[0];
 	ASSERT_EQ(def.columns.size(), 2u);
 	EXPECT_EQ(def.columns[1].name, "command");
@@ -339,7 +339,7 @@ command: int
 )";
 	auto s = ReadSchema(schema, "clash.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "command")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "command")) << s.text();
 }
 
 TEST(SuffixSchema, TheBuilderRefusesAGridWithASuffixTheReaderNeverPasses)
@@ -363,7 +363,7 @@ TEST(SuffixCsv, ADeclaredCommandColumnIsAListOfCommandsToo)
 on_spawn: command, id: int
 )";
 	auto s = ReadSchema(schema, "plain.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, anim chew\n2, (anim chew)\n3, ()\n4, idle\n"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.text();
@@ -389,7 +389,7 @@ TEST(SuffixCsv, ATableWithoutASuffixStillTakesACommaAsACellBoundary)
 on_spawn: command, id: int
 )";
 	auto s = ReadSchema(schema, "plain.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1, (a), (b)\n"});
 	ASSERT_FALSE(loaded.has_value()) << "unquoted, the comma is a cell boundary and the extra cell a width error";

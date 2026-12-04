@@ -34,10 +34,20 @@ constexpr std::string_view kSpawnPoints = R"(
 when, then: command, mask: flags, count: int
 )";
 
-// The context's first layer is where the file says the fault is.
-std::string Where(ErrorContext const& error)
+// The first entry the record holds, reading before validation: the fault the file is refused for first.
+load_entry const& FirstEntry(load_record const& record)
 {
-	return error.context.empty() ? std::string() : error.context.front();
+	return record.reading.empty() ? record.validation.front() : record.reading.front();
+}
+
+uint32_t FirstLine(load_record const& record)
+{
+	return FirstEntry(record).line;
+}
+
+std::string const& FirstText(load_record const& record)
+{
+	return FirstEntry(record).text;
 }
 
 }
@@ -45,7 +55,7 @@ std::string Where(ErrorContext const& error)
 TEST(Document, BuildsEveryTableColumnAndOrder)
 {
 	auto s = ReadSchema(kSpawnPoints, "spawn.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	ASSERT_EQ(s->tables().size(), 2u);
 
 	table_def const& spawn = s->tables()[0];
@@ -74,28 +84,28 @@ TEST(Document, AnOrderNamingAMissingColumnIsRefused)
 {
 	auto s = ReadSchema("[table t (pick none) (order b)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "'b'")) << s.error().format();
-	EXPECT_TRUE(Mentions(s.error().format(), "t.tabular")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "'b'")) << s.text();
+	EXPECT_TRUE(Mentions(s.text(), "t.tabular")) << s.text();
 }
 
 TEST(Document, AnUnknownTypeIsRefused)
 {
 	auto s = ReadSchema("[table t (pick none)]\na: vec3\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "vec3")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "vec3")) << s.text();
 }
 
 TEST(Document, AMisspelledOptionIsRefusedNotIgnored)
 {
 	auto s = ReadSchema("[table t (pick none) (uniqe a)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "uniqe")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "uniqe")) << s.text();
 
 	// Read as a column name, a misspelled flag is a missing column, not a quiet
 	// non-unique table.
 	auto flag = ReadSchema("[table t (pick none) (order a uniqe)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(flag.has_value());
-	EXPECT_TRUE(Mentions(flag.error().format(), "uniqe")) << flag.error().format();
+	EXPECT_TRUE(Mentions(flag.text(), "uniqe")) << flag.text();
 }
 
 TEST(Document, MissingRequiredPartsAreRefused)
@@ -119,28 +129,28 @@ a: int
 a: int
 )", "dup.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "dup.tabular")) << s.error().format();
-	EXPECT_TRUE(Mentions(s.error().format(), "'t'")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "dup.tabular")) << s.text();
+	EXPECT_TRUE(Mentions(s.text(), "'t'")) << s.text();
 }
 
 TEST(Document, MalformedBracketsAreRefused)
 {
 	auto s = ReadSchema("[table t (input a double\n", "bad.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "bad.tabular")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "bad.tabular")) << s.text();
 }
 
 TEST(Document, ReadsTheVec2Type)
 {
 	auto s = ReadSchema("[table t (pick none)]\nat: vec2\n", "t.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	EXPECT_EQ(s->tables()[0].columns[0].type, column_type::Vec2);
 }
 
 TEST(Document, ReadsTheStringType)
 {
 	auto s = ReadSchema("[table t (pick none)]\n>n: string\n", "t.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	EXPECT_EQ(s->tables()[0].columns[0].type, column_type::String);
 }
 
@@ -153,7 +163,7 @@ TEST(Document, APickedTableIsDeclaredByName)
   (order clip)]
 >clip: int, bits: flags, window: band
 )", "phase.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	table_def const& def = s->tables()[0];
 	EXPECT_EQ(def.pick, pick_policy::Or);
 	EXPECT_EQ(def.output, 1u);
@@ -165,15 +175,15 @@ TEST(Document, NoPickIsBest)
 {
 	constexpr std::string_view kBody = " (order clip)]\n>clip: int, v: int\n";
 	auto none = ReadSchema(std::string("[table t") + std::string(kBody), "t.tabular");
-	ASSERT_TRUE(none.has_value()) << none.error().format();
+	ASSERT_TRUE(none.has_value()) << none.text();
 	EXPECT_EQ(none->tables()[0].pick, pick_policy::Best);
 
 	auto spelled = ReadSchema(std::string("[table t (pick best)") + std::string(kBody), "t.tabular");
-	ASSERT_TRUE(spelled.has_value()) << spelled.error().format();
+	ASSERT_TRUE(spelled.has_value()) << spelled.text();
 	EXPECT_EQ(spelled->tables()[0].pick, pick_policy::Best);
 
 	auto explicitNone = ReadSchema("[table t (pick none)]\nv: int\n", "t.tabular");
-	ASSERT_TRUE(explicitNone.has_value()) << explicitNone.error().format();
+	ASSERT_TRUE(explicitNone.has_value()) << explicitNone.text();
 	EXPECT_EQ(explicitNone->tables()[0].pick, pick_policy::None);
 }
 
@@ -188,7 +198,7 @@ v: int
 >clip: int
 [grid g (rows r int) (columns c int) (cells int)]
 )", "t.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	ASSERT_EQ(s->tables().size(), 4u);
 	for (table_def const& def : s->tables())
 	{
@@ -202,7 +212,7 @@ TEST(Document, MutableIsRefused)
 {
 	auto s = ReadSchema("[table t (pick none) (mutable)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "mutable")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "mutable")) << s.text();
 	EXPECT_FALSE(ReadSchema("[table t (pick none) (read_only)]\na: int\n", "t.tabular").has_value());
 	EXPECT_FALSE(ReadSchema("[table t (pick none) mutable]\na: int\n", "t.tabular").has_value());
 }
@@ -211,17 +221,17 @@ TEST(Document, AnUndeclaredInputOrOutputIsRefused)
 {
 	auto input = ReadSchema("[table t (pick none)]\nspeed: band\n", "t.tabular");
 	ASSERT_FALSE(input.has_value());
-	EXPECT_TRUE(Mentions(input.error().format(), "input 'speed'")) << input.error().format();
+	EXPECT_TRUE(Mentions(input.text(), "input 'speed'")) << input.text();
 
 	auto output = ReadSchema("[table t (pick or bits)]\nclip: int\n", "t.tabular");
 	ASSERT_FALSE(output.has_value());
-	EXPECT_TRUE(Mentions(output.error().format(), "output 'bits'")) << output.error().format();
+	EXPECT_TRUE(Mentions(output.text(), "output 'bits'")) << output.text();
 }
 
 TEST(Document, AGridHasAxesAndCellsAndNoColumns)
 {
 	auto ok = ReadSchema("[grid g (rows creature hash) (columns kind hash) (cells command)]", "g.tabular");
-	ASSERT_TRUE(ok.has_value()) << ok.error().format();
+	ASSERT_TRUE(ok.has_value()) << ok.text();
 	table_def const& def = ok->tables()[0];
 	EXPECT_TRUE(def.is_grid);
 	EXPECT_EQ(def.grid_rows.name, "creature");
@@ -233,26 +243,26 @@ TEST(Document, AGridHasAxesAndCellsAndNoColumns)
 
 	auto lacking = ReadSchema("[grid g (rows r int) (cells int)]", "g.tabular");
 	ASSERT_FALSE(lacking.has_value());
-	EXPECT_TRUE(Mentions(lacking.error().format(), "columns")) << lacking.error().format();
+	EXPECT_TRUE(Mentions(lacking.text(), "columns")) << lacking.text();
 
 	auto neither = ReadSchema("[table t (pick none)]", "t.tabular");
 	ASSERT_FALSE(neither.has_value());
-	EXPECT_TRUE(Mentions(neither.error().format(), "no columns")) << neither.error().format();
+	EXPECT_TRUE(Mentions(neither.text(), "no columns")) << neither.text();
 }
 
 TEST(Document, AnEmptyInputOrOutputIsRefusedNotNone)
 {
 	auto output = ReadSchema("[table t (pick or \"\") (order clip)]\n>clip: int\n", "t.tabular");
 	ASSERT_FALSE(output.has_value());
-	EXPECT_TRUE(Mentions(output.error().format(), "output ''")) << output.error().format();
+	EXPECT_TRUE(Mentions(output.text(), "output ''")) << output.text();
 }
 
 TEST(Document, ABandIsNamedInRefusals)
 {
 	auto s = ReadSchema("[table t (pick none) (input window double)]\n>window: band\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "band")) << s.error().format();
-	EXPECT_FALSE(Mentions(s.error().format(), "unknown type")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "band")) << s.text();
+	EXPECT_FALSE(Mentions(s.text(), "unknown type")) << s.text();
 }
 
 TEST(Document, AnInputReadsItsRange)
@@ -264,7 +274,7 @@ TEST(Document, AnInputReadsItsRange)
   (order clip)]
 >clip: int, bits: flags, window: band
 )", "phase.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	input_def const& t = s->tables()[0].inputs[0];
 	EXPECT_TRUE(t.ranged);
 	EXPECT_EQ(t.lo, -0.5f);
@@ -272,7 +282,7 @@ TEST(Document, AnInputReadsItsRange)
 
 	auto bad = ReadSchema("[table phase (pick none) (input t double \"0-1\")]\nclip: int\n", "phase.tabular");
 	ASSERT_FALSE(bad.has_value());
-	EXPECT_TRUE(Mentions(bad.error().format(), "written lo..hi")) << bad.error().format();
+	EXPECT_TRUE(Mentions(bad.text(), "written lo..hi")) << bad.text();
 }
 
 TEST(Document, EveryOptionIsRead)
@@ -311,7 +321,7 @@ TEST(Document, EveryOptionIsRead)
   (order clip)]
 >clip: int, rank: flags
 )", "all.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	ASSERT_EQ(s->tables().size(), 7u);
 
 	table_def const& keys = s->tables()[0];
@@ -359,30 +369,30 @@ TEST(Document, RepeatedOptionIsRefused)
 {
 	auto pick = ReadSchema("[table t (pick best) (pick best)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(pick.has_value());
-	EXPECT_TRUE(Mentions(pick.error().format(), "pick")) << pick.error().format();
+	EXPECT_TRUE(Mentions(pick.text(), "pick")) << pick.text();
 
 	auto order = ReadSchema("[table t (pick none) (order a) (order a)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(order.has_value());
-	EXPECT_TRUE(Mentions(order.error().format(), "order")) << order.error().format();
+	EXPECT_TRUE(Mentions(order.text(), "order")) << order.text();
 
 	auto domain = ReadSchema("[table t (domain a x) (domain a y)]\n>a, v: int\n", "t.tabular");
 	ASSERT_FALSE(domain.has_value());
-	EXPECT_TRUE(Mentions(domain.error().format(), "domain")) << domain.error().format();
+	EXPECT_TRUE(Mentions(domain.text(), "domain")) << domain.text();
 
 	auto grid = ReadSchema("[grid g (rows r int) (rows r int) (columns c int) (cells int)]", "g.tabular");
 	ASSERT_FALSE(grid.has_value());
-	EXPECT_TRUE(Mentions(grid.error().format(), "rows")) << grid.error().format();
+	EXPECT_TRUE(Mentions(grid.text(), "rows")) << grid.text();
 }
 
 TEST(Document, OptionOnWrongHeadIsRefused)
 {
 	auto table = ReadSchema("[table t (pick none) (cells int)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(table.has_value());
-	EXPECT_TRUE(Mentions(table.error().format(), "cells")) << table.error().format();
+	EXPECT_TRUE(Mentions(table.text(), "cells")) << table.text();
 
 	auto grid = ReadSchema("[grid g (rows r int) (columns c int) (cells int) (pick all)]", "g.tabular");
 	ASSERT_FALSE(grid.has_value());
-	EXPECT_TRUE(Mentions(grid.error().format(), "pick")) << grid.error().format();
+	EXPECT_TRUE(Mentions(grid.text(), "pick")) << grid.text();
 }
 
 TEST(Document, ABadPickShapeIsRefused)
@@ -398,7 +408,7 @@ TEST(Document, AFallThroughKeyDeclaresNoDomain)
 {
 	auto s = ReadSchema("[table t (domain a x)]\n>a?, v: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "falls through")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "falls through")) << s.text();
 }
 
 TEST(Document, RefusalNamesFileLine)
@@ -413,9 +423,9 @@ TEST(Document, RefusalNamesFileLine)
 		"  (uniqe a)]\n"
 		"a: int, b: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_EQ(Where(s.error()), "t.tabular:7") << s.error().format();
-	EXPECT_FALSE(Mentions(s.error().message, "t.tabular")) << "the message carries no position";
-	EXPECT_FALSE(Mentions(s.error().message, "line")) << s.error().message;
+	EXPECT_EQ(FirstLine(s.record), 7u) << s.text();
+	EXPECT_FALSE(Mentions(FirstText(s.record), "t.tabular")) << "the message carries no position";
+	EXPECT_FALSE(Mentions(FirstText(s.record), "line")) << FirstText(s.record);
 }
 
 TEST(Document, RowsAreKeptForTablesWithBodies)
@@ -429,7 +439,7 @@ TEST(Document, RowsAreKeptForTablesWithBodies)
 		"[table c (pick none)]\n"
 		"v: int\n"
 		"3\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	ASSERT_EQ(d->rows().size(), 2u);
 	EXPECT_EQ(d->rows()[0].table, 0u);
 	EXPECT_EQ(d->rows()[0].text, "v\n1\n");
@@ -442,7 +452,7 @@ TEST(Document, ASchemaAloneRefusesWhatItWouldDrop)
 {
 	auto rows = ReadSchema("[table a (pick none)]\nv: int\n1\n", "t.tabular");
 	ASSERT_FALSE(rows.has_value());
-	EXPECT_TRUE(Mentions(rows.error().format(), "ReadDocument")) << rows.error().format();
+	EXPECT_TRUE(Mentions(rows.text(), "ReadDocument")) << rows.text();
 }
 
 // ---- Machines -----------------------------------------------------------------
@@ -496,7 +506,7 @@ constexpr std::string_view kSmall =
 TEST(Document, ReadsAMachine)
 {
 	auto d = ReadDocument(kModded, "m.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	ASSERT_EQ(d->machines().size(), 1u);
 	create_machine const& m = d->machines()[0];
 	EXPECT_EQ(m.name, "grazer");
@@ -553,7 +563,7 @@ TEST(Document, ReadsAMachine)
 TEST(Document, LiteralReadsByTargetType)
 {
 	auto hashed = ReadDocument(kModded, "m.tabular");
-	ASSERT_TRUE(hashed.has_value()) << hashed.error().format();
+	ASSERT_TRUE(hashed.has_value()) << hashed.text();
 	source const& idle = hashed->machines()[0].create[0].where[0].from;
 	EXPECT_EQ(idle.kind, source_kind::Literal);
 	EXPECT_EQ(idle.literal.i, Hash("idle"));
@@ -563,7 +573,7 @@ TEST(Document, LiteralReadsByTargetType)
 		"[machine m (state count int (initial 0))]\n"
 		"list,from,where,given,set,emit,overrides\n"
 		"step,tally,level=(literal 3),,count=count,,\n", "t.tabular");
-	ASSERT_TRUE(numbered.has_value()) << numbered.error().format();
+	ASSERT_TRUE(numbered.has_value()) << numbered.text();
 	EXPECT_EQ(numbered->machines()[0].step[0].where[0].from.literal.i, 3);
 
 	auto quoted = ReadDocument(
@@ -571,7 +581,7 @@ TEST(Document, LiteralReadsByTargetType)
 		"[machine m (state mode hash (members \"a b\" c) (initial \"a b\"))]\n"
 		"list,from,where,given,set,emit,overrides\n"
 		"step,t,\"mode=(literal \"\"a b\"\")\",,mode=next,,\n", "t.tabular");
-	ASSERT_TRUE(quoted.has_value()) << quoted.error().format();
+	ASSERT_TRUE(quoted.has_value()) << quoted.text();
 	EXPECT_EQ(quoted->machines()[0].step[0].where[0].from.literal.i, Hash("a b"));
 	EXPECT_EQ(quoted->machines()[0].state[0].initial.i, Hash("a b"));
 }
@@ -584,7 +594,7 @@ TEST(Document, AMachineMayComeBeforeItsTables)
 	text.erase(0, tableLine.size());
 	text += tableLine;
 	auto d = ReadDocument(text, "m.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	EXPECT_EQ(d->machines().size(), 1u);
 	EXPECT_EQ(d->tables.tables().size(), 1u);
 }
@@ -592,7 +602,7 @@ TEST(Document, AMachineMayComeBeforeItsTables)
 TEST(Document, ASmallMachineReads)
 {
 	auto d = ReadDocument(kSmall, "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	EXPECT_EQ(d->machines()[0].step.size(), 1u);
 }
 
@@ -602,8 +612,8 @@ TEST(Document, PairWithoutEqualsIsRefused)
 	text.replace(text.find("mode=state.mode"), 15, "mode state.mode");
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "mode")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular:5")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "mode")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "(line 5,")) << d.text();
 
 	std::string empty(kSmall);
 	empty.replace(empty.find("mode=state.mode"), 15, "mode=");
@@ -619,7 +629,7 @@ TEST(Document, ARepeatedNameInAPairCellIsRefused)
 	text.replace(text.find("mode=state.mode"), 15, "mode=state.mode mode=state.mode");
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "mode")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "mode")) << d.text();
 }
 
 TEST(Document, UnknownListIsRefused)
@@ -628,8 +638,8 @@ TEST(Document, UnknownListIsRefused)
 	text.replace(text.find("step,t"), 6, "walk,t");
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "'walk'")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular:5")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "'walk'")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "(line 5,")) << d.text();
 }
 
 TEST(Document, WrongClauseHeaderIsRefused)
@@ -638,8 +648,8 @@ TEST(Document, WrongClauseHeaderIsRefused)
 	swapped.replace(swapped.find("where,given"), 11, "given,where");
 	auto d = ReadDocument(swapped, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "list, from, where, given, set, emit, overrides")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular:4")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "list, from, where, given, set, emit, overrides")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "(line 4,")) << d.text();
 
 	std::string shorter(kSmall);
 	shorter.replace(shorter.find(",overrides"), 10, "");
@@ -655,10 +665,10 @@ TEST(Document, ClauseRefusalNamesFileLine)
 	text += "step,t,mode=bogus.x,,mode=next,,\n";
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular:6")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "bogus.x")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "machine 'm'")) << d.error().format();
-	EXPECT_FALSE(Mentions(d.error().message, "t.tabular")) << d.error().message;
+	EXPECT_TRUE(Mentions(d.text(), "(line 6,")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "bogus.x")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "machine m")) << d.text();
+	EXPECT_FALSE(Mentions(FirstText(d.record), "t.tabular")) << FirstText(d.record);
 
 	std::string literal(kSmall);
 	literal.replace(literal.find("mode=state.mode"), 15, "mode=(literal)");
@@ -667,7 +677,7 @@ TEST(Document, ClauseRefusalNamesFileLine)
 	overrides.replace(overrides.find("next,,"), 6, "next,,x");
 	auto bad = ReadDocument(overrides, "t.tabular");
 	ASSERT_FALSE(bad.has_value());
-	EXPECT_TRUE(Mentions(bad.error().format(), "overrides")) << bad.error().format();
+	EXPECT_TRUE(Mentions(bad.text(), "overrides")) << bad.text();
 	std::string noFrom(kSmall);
 	noFrom.replace(noFrom.find("step,t,"), 7, "step,,");
 	EXPECT_FALSE(ReadDocument(noFrom, "t.tabular").has_value());
@@ -679,15 +689,15 @@ TEST(Document, AMachineIsCheckedAgainstTheTables)
 	text.replace(text.find("step,t,"), 7, "step,nope,");
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "nope")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "nope")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "t.tabular")) << d.text();
 }
 
 TEST(Document, ASchemaAloneRefusesMachines)
 {
 	auto s = ReadSchema(kSmall, "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "ReadDocument")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "ReadDocument")) << s.text();
 }
 
 TEST(Document, AMachineOptionIsKnown)
@@ -696,8 +706,8 @@ TEST(Document, AMachineOptionIsKnown)
 	text.replace(text.find("(state"), 6, "(stat");
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "'stat'")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular:3")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "'stat'")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "(line 3,")) << d.text();
 
 	auto twice = ReadDocument(
 		"[table t (order mode)]\n>mode, next\n"
@@ -712,11 +722,11 @@ TEST(Document, AMachineOptionIsKnown)
 namespace
 {
 
-using condition_reader = std::function<std::optional<closure>(std::string_view, std::string&)>;
+using condition_reader = condition_factory;
 
-std::string Failure(tl::expected<void, ErrorContext> const& r)
+std::string Failure(load_outcome const& r)
 {
-	return r ? std::string() : r.error().format();
+	return r ? std::string() : r.text();
 }
 
 constexpr std::string_view kLookupFile = R"(
@@ -733,7 +743,7 @@ constexpr std::string_view kLookupFile = R"(
 TEST(Document, RowsLoadFromTheFile)
 {
 	auto d = ReadDocument(kLookupFile, "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 7, condition_reader())), "");
 	ASSERT_EQ(store.RowCount(0), 3u);
@@ -756,7 +766,7 @@ TEST(Document, ARowsLoadIndexNamesItsLine)
 		"# a note\n"
 		"1, 10\n"
 		"2, 20\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 7, condition_reader())), "");
 	ASSERT_EQ(d->rows().size(), 1u);
@@ -786,7 +796,7 @@ r,1,2
 1,10,11
 2,20,21
 )", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	ASSERT_EQ(d->rows().size(), 2u);
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
@@ -817,11 +827,11 @@ TEST(Document, BodyRefusalNamesFileLine)
 		"4,40\n"
 		"5,50\n"
 		"6,notanumber\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 12")) << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.text(), "(line 12")) << loaded.text();
 }
 
 TEST(Document, ARefusedBodyNamesItsTable)
@@ -836,12 +846,12 @@ TEST(Document, ARefusedBodyNamesItsTable)
 >label: int, v: int
 1, oops
 )", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "table 'second'")) << loaded.error().format();
-	EXPECT_FALSE(Mentions(loaded.error().format(), "table 'first'")) << loaded.error().format();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "oops", "table second")) << loaded.text();
+	EXPECT_FALSE(Mentions(loaded.text(), "table first")) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 1u) << "bodies before the refused one are loaded; a caller retracts the owner";
 }
 
@@ -872,15 +882,15 @@ v: int
 >label: int, v: int
 1, 10
 )", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 
 	// Fewer tables than the document's body points at.
 	auto fewer = ReadSchema("[table first (pick none)]\nv: int\n", "other.tabular");
-	ASSERT_TRUE(fewer.has_value()) << fewer.error().format();
+	ASSERT_TRUE(fewer.has_value()) << fewer.text();
 	relation_store small(std::move(*fewer));
 	auto tooFew = LoadDocumentRows(small, *d, 1, condition_reader());
 	ASSERT_FALSE(tooFew.has_value());
-	EXPECT_TRUE(Mentions(tooFew.error().format(), "'second'")) << tooFew.error().format();
+	EXPECT_TRUE(Mentions(tooFew.text(), "'second'")) << tooFew.text();
 
 	// The same count, another table at that index.
 	auto renamed = ReadSchema(R"(
@@ -890,11 +900,11 @@ v: int
   (order label)]
 >label: int, v: int
 )", "other.tabular");
-	ASSERT_TRUE(renamed.has_value()) << renamed.error().format();
+	ASSERT_TRUE(renamed.has_value()) << renamed.text();
 	relation_store other(std::move(*renamed));
 	auto wrong = LoadDocumentRows(other, *d, 1, condition_reader());
 	ASSERT_FALSE(wrong.has_value());
-	EXPECT_TRUE(Mentions(wrong.error().format(), "'second'")) << wrong.error().format();
+	EXPECT_TRUE(Mentions(wrong.text(), "'second'")) << wrong.text();
 	EXPECT_EQ(other.RowCount(1), 0u);
 
 	// Its own schema still loads.
@@ -908,15 +918,15 @@ TEST(Document, CheckMachineRefusalNamesTheRowLine)
 	text.replace(text.find("mode=state.mode"), 15, "mode=state.nope");
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "nope")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular:5")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "nope")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "(line 5,")) << d.text();
 
 	// A refusal about the machine itself, with no clause in it, names its bracket.
 	std::string initial(kSmall);
 	initial.replace(initial.find("(initial a)"), 11, "(initial c)");
 	auto machine = ReadDocument(initial, "t.tabular");
 	ASSERT_FALSE(machine.has_value());
-	EXPECT_TRUE(Mentions(machine.error().format(), "t.tabular:3")) << machine.error().format();
+	EXPECT_TRUE(Mentions(machine.text(), "(line 3,")) << machine.text();
 }
 
 TEST(Document, QuotedNamesAreRefused)
@@ -938,8 +948,8 @@ TEST(Document, QuotedNamesAreRefused)
 
 	auto d = ReadDocument("[table \"my table\" (pick none)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().format(), "my table")) << d.error().format();
-	EXPECT_TRUE(Mentions(d.error().format(), "t.tabular:1")) << d.error().format();
+	EXPECT_TRUE(Mentions(d.text(), "my table")) << d.text();
+	EXPECT_TRUE(Mentions(d.text(), "(line 1,")) << d.text();
 	EXPECT_TRUE(ReadDocument("[table t (pick none)]\na: int\n", "t.tabular").has_value());
 }
 
@@ -951,13 +961,13 @@ TEST(Document, AMalformedLiteralNamesItsClauseOnce)
 		text.replace(text.find("mode=state.mode"), 15, bad);
 		auto d = ReadDocument(text, "t.tabular");
 		ASSERT_FALSE(d.has_value()) << bad;
-		std::string const all = d.error().format();
-		EXPECT_EQ(Count(all, "machine 'm' step clause 0"), 1u) << bad << "\n" << all;
-		EXPECT_EQ(Count(all, "t.tabular:5"), 1u) << bad << "\n" << all;
+		std::string const all = d.text();
+		EXPECT_EQ(Count(all, "step clause 0"), 1u) << bad << "\n" << all;
+		EXPECT_EQ(Count(all, "(line 5,"), 1u) << bad << "\n" << all;
 	}
 }
 
-TEST(Document, SchemaRefusalNamesTheTableLine)
+TEST(Document, SchemaRefusalNamesTheColumnsLine)
 {
 	auto s = ReadSchema(
 		"# two tables\n"
@@ -968,8 +978,9 @@ TEST(Document, SchemaRefusalNamesTheTableLine)
 		"  (order k)]\n"
 		">k?: int, v: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "t.tabular:4")) << s.error().format();
-	EXPECT_TRUE(Mentions(s.error().format(), "keyed")) << s.error().format();
+	// The refusal is of key k, which the header row on line 8 declares.
+	EXPECT_TRUE(HasErrorAtLine(s.record, "validation", "fall-through key", 8)) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "fall-through key", "table keyed")) << s.text();
 }
 
 TEST(Document, ADomainCycleNamesALine)
@@ -980,22 +991,22 @@ TEST(Document, ADomainCycleNamesALine)
 		"[table b (order k) (domain k a.k)]\n>k: int, v: int\n"
 		"[table fine (pick none)]\nv: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.error().format(), "cycle")) << s.error().format();
-	EXPECT_TRUE(Mentions(s.error().format(), "t.tabular:2")) << s.error().format();
+	EXPECT_TRUE(Mentions(s.text(), "cycle")) << s.text();
+	EXPECT_TRUE(Mentions(s.text(), "(line 2,")) << s.text();
 }
 
 TEST(Document, AnUnclosedQuoteInABodyDoesNotSwallowTheNextSection)
 {
 	auto d = ReadDocument("[table t (order k)]\n>k\n\"open\n[table u (pick none)]\nv: int\n", "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_EQ(Where(d.error()), "t.tabular:3") << d.error().format();
+	EXPECT_EQ(FirstLine(d.record), 3u) << d.text();
 }
 
 TEST(Document, ATableWithOnlyAHeaderLineHasNoRows)
 {
 	constexpr std::string_view headerOnly = "[table t (order k)]\n>k, v: int\n# a note\n,\n\n";
 	auto s = ReadSchema(headerOnly, "t.tabular");
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	auto d = ReadDocument(headerOnly, "t.tabular");
 	ASSERT_TRUE(d.has_value());
 	EXPECT_TRUE(d->rows().empty());
@@ -1009,7 +1020,7 @@ TEST(Document, ATableWithOnlyAHeaderLineHasNoRows)
 TEST(Document, AGridsHeaderLineIsPartOfItsBody)
 {
 	auto d = ReadDocument("[grid g (rows r int) (columns c int) (cells int)]\nr,1\n", "g.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	EXPECT_EQ(d->rows().size(), 1u);
 	EXPECT_FALSE(ReadSchema("[grid g (rows r int) (columns c int) (cells int)]\nr,1\n", "g.tabular").has_value());
 }
@@ -1031,7 +1042,7 @@ list,from,where,given,set,emit,overrides
 step,grazer_brain,mode=state.mode,,mode=next,command,
 )";
 	auto d = ReadDocument(example, "example.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	EXPECT_EQ(d->machines().size(), 1u);
 	EXPECT_EQ(d->rows().size(), 1u);
 }
@@ -1042,7 +1053,7 @@ TEST(Document, StateMembersKeepTheirNames)
 	constexpr std::string_view text = "[machine m (state mode hash (members idle \"far walk\") (initial idle))\n"
 		"  (state count int (initial 0))]\n";
 	auto d = ReadDocument(text, "names.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	ASSERT_EQ(d->machines().size(), 1u);
 	std::span<add_state const> const state = d->machines()[0].state;
 	ASSERT_EQ(state.size(), 2u);
@@ -1082,7 +1093,7 @@ TEST(Document, ClaimedHeadsPassThroughUnread)
 	auto d = ReadDocument(buffer, "h.tabular", kHostHeads);
 	// The views are into the document's copy, not the caller's buffer.
 	buffer.assign(buffer.size(), 'x');
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	std::span<host_section const> const hosts = d->host_sections();
 	ASSERT_EQ(hosts.size(), 2u);
 
@@ -1109,27 +1120,27 @@ TEST(Document, UnclaimedHeadIsStillRefused)
 {
 	auto d = ReadDocument(kHosted, "h.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(Mentions(d.error().message, "unknown bracket 'class'")) << d.error().format();
-	EXPECT_EQ(Where(d.error()), "h.tabular:1") << d.error().format();
+	EXPECT_TRUE(Mentions(FirstText(d.record), "unknown bracket 'class'")) << d.text();
+	EXPECT_EQ(FirstLine(d.record), 1u) << d.text();
 
 	// Claiming one head does not claim the other.
 	constexpr std::array<std::string_view, 1> classOnly{"class"};
 	auto partly = ReadDocument(kHosted, "h.tabular", classOnly);
 	ASSERT_FALSE(partly.has_value());
-	EXPECT_TRUE(Mentions(partly.error().message, "unknown bracket 'messages'")) << partly.error().format();
-	EXPECT_EQ(Where(partly.error()), "h.tabular:2") << partly.error().format();
+	EXPECT_TRUE(Mentions(FirstText(partly.record), "unknown bracket 'messages'")) << partly.text();
+	EXPECT_EQ(FirstLine(partly.record), 2u) << partly.text();
 }
 
 TEST(Document, AClaimedHeadTakesOnlyBareWords)
 {
 	auto list = ReadDocument("# note\n[class (Grazer)]\n", "h.tabular", kHostHeads);
 	ASSERT_FALSE(list.has_value());
-	EXPECT_TRUE(Mentions(list.error().message, "a list")) << list.error().format();
-	EXPECT_EQ(Where(list.error()), "h.tabular:2") << list.error().format();
+	EXPECT_TRUE(Mentions(FirstText(list.record), "a list")) << list.text();
+	EXPECT_EQ(FirstLine(list.record), 2u) << list.text();
 
 	auto quoted = ReadDocument("[class \"Grazer\"]\n", "h.tabular", kHostHeads);
 	ASSERT_FALSE(quoted.has_value());
-	EXPECT_TRUE(Mentions(quoted.error().message, "a quoted string")) << quoted.error().format();
+	EXPECT_TRUE(Mentions(FirstText(quoted.record), "a quoted string")) << quoted.text();
 }
 
 TEST(Document, ReadCellsUndoesQuotes)
@@ -1207,7 +1218,7 @@ std::string Describe(schema const& s)
 std::string DescribeFile(std::string_view text)
 {
 	auto d = ReadDocument(text, "t.tabular");
-	return d ? Describe(d->tables) : "refused: " + d.error().format();
+	return d ? Describe(d->tables) : "refused: " + d.text();
 }
 
 std::string DescribeBuilt(std::span<create_table const> tables)
@@ -1219,7 +1230,7 @@ std::string DescribeBuilt(std::span<create_table const> tables)
 std::string RefusalOf(std::string_view text)
 {
 	auto d = ReadDocument(text, "t.tabular");
-	return d ? std::string("read") : d.error().format();
+	return d ? std::string("read") : d.text();
 }
 
 }
@@ -1327,7 +1338,7 @@ walk,idle,stop
 TEST(Document, ALastCommandCellIsTheSuffix)
 {
 	auto d = ReadDocument("[table t (pick none)]\nk: int, then: command\n1, (a b), (c d)\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	table_def const& def = d->tables.tables()[0];
 	EXPECT_TRUE(def.suffix);
 	ASSERT_EQ(def.columns.size(), 2u);
@@ -1340,7 +1351,7 @@ TEST(Document, ALastCommandCellIsTheSuffix)
 TEST(Document, AMiddleCommandCellIsOneCell)
 {
 	auto d = ReadDocument("[table t (pick none)]\nthen: command, k: int\n(a b), 1\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	table_def const& def = d->tables.tables()[0];
 	EXPECT_FALSE(def.suffix);
 	EXPECT_EQ(def.columns[0].type, column_type::Command);
@@ -1353,13 +1364,13 @@ TEST(Document, AMiddleCommandCellIsOneCell)
 TEST(Document, AWeightColumnMakesTheTableWeighted)
 {
 	auto weighted = ReadDocument("[table t (order clip)]\n>clip: int, weight\n", "t.tabular");
-	ASSERT_TRUE(weighted.has_value()) << weighted.error().format();
+	ASSERT_TRUE(weighted.has_value()) << weighted.text();
 	EXPECT_EQ(weighted->tables.tables()[0].pick, pick_policy::Weighted);
 	EXPECT_EQ(weighted->tables.tables()[0].weight, 1u);
 	EXPECT_EQ(weighted->tables.tables()[0].columns[1].type, column_type::Double);
 
 	auto best = ReadDocument("[table t (pick best) (order clip)]\n>clip: int, weight\n", "t.tabular");
-	ASSERT_TRUE(best.has_value()) << best.error().format();
+	ASSERT_TRUE(best.has_value()) << best.text();
 	EXPECT_EQ(best->tables.tables()[0].pick, pick_policy::Best) << "a (pick ..) overrides the weight column";
 	EXPECT_EQ(best->tables.tables()[0].weight, UINT32_MAX);
 }
@@ -1376,7 +1387,7 @@ TEST(Document, ABandMustBeNamedForAnInput)
 	std::string const refused = RefusalOf("[table t (input t double 0..10) (pick all)]\nhp: band, v: int\n");
 	EXPECT_TRUE(Mentions(refused, "'hp'")) << refused;
 	EXPECT_TRUE(Mentions(refused, "input")) << refused;
-	EXPECT_TRUE(Mentions(refused, "t.tabular:2")) << refused;
+	EXPECT_TRUE(Mentions(refused, "(line 2,")) << refused;
 	std::string const edge = RefusalOf("[table t (input t double 0..10) (pick all)]\n^x, v: int\n");
 	EXPECT_TRUE(Mentions(edge, "'x'")) << edge;
 }
@@ -1384,7 +1395,7 @@ TEST(Document, ABandMustBeNamedForAnInput)
 TEST(Document, AFlagsColumnNamedForAnInputRanks)
 {
 	auto s = ReadSchema("[table t (input mode flags) (order clip)]\n>clip: int, mode: flags, bits: flags\n", "t.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	table_def const& def = s->tables()[0];
 	EXPECT_EQ(def.columns[1].input, 0u) << "named for an input: ranking";
 	EXPECT_EQ(def.ranking, 1u);
@@ -1403,7 +1414,7 @@ TEST(Document, DomainOptionsDeclareMembersAndOtherTables)
   (order mode level kind)]
 >mode, >level: int, >kind, v: int
 )", "t.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	table_def const& def = s->tables()[1];
 	ASSERT_EQ(def.domains.size(), 3u);
 	EXPECT_EQ(def.domains[0].kind, domain_kind::Members);
@@ -1415,7 +1426,7 @@ TEST(Document, DomainOptionsDeclareMembersAndOtherTables)
 
 	std::string const noKey = RefusalOf("[table t (domain nokey a) (order mode)]\n>mode, v: int\n");
 	EXPECT_TRUE(Mentions(noKey, "'nokey'")) << noKey;
-	EXPECT_TRUE(Mentions(noKey, "t.tabular:1")) << noKey;
+	EXPECT_TRUE(Mentions(noKey, "(line 1,")) << noKey;
 	std::string const fall = RefusalOf("[table t (domain sub a) (order mode)]\n>mode, >sub?, v: int\n");
 	EXPECT_TRUE(Mentions(fall, "'sub'")) << fall;
 	EXPECT_TRUE(Mentions(fall, "falls through")) << fall;
@@ -1446,7 +1457,7 @@ TEST(Document, APivotDeclaresItsTwoColumnsInTheBracket)
 		return DescribeBuilt(t);
 	}()));
 	auto d = ReadDocument(kHeaderForm, "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	cell const keys[]   = {cell::Integer(2)};
@@ -1458,11 +1469,11 @@ TEST(Document, APivotDeclaresItsTwoColumnsInTheBracket)
 	// The cells column untyped is a hash, and a band when named for an input.
 	auto bands = ReadSchema("[table b (input req flags) (input t double 0..1) (order label) (pivot req t)]\n>label: int\n",
 		"t.tabular");
-	ASSERT_TRUE(bands.has_value()) << bands.error().format();
+	ASSERT_TRUE(bands.has_value()) << bands.text();
 	EXPECT_EQ(bands->tables()[0].columns[2].type, column_type::Band);
 	EXPECT_EQ(bands->tables()[0].columns[2].input, 1u);
 	auto hashes = ReadSchema("[table h (input req flags) (order label) (pivot req clip)]\n>label: int\n", "t.tabular");
-	ASSERT_TRUE(hashes.has_value()) << hashes.error().format();
+	ASSERT_TRUE(hashes.has_value()) << hashes.text();
 	EXPECT_EQ(hashes->tables()[0].columns[2].type, column_type::Hash);
 }
 
@@ -1481,13 +1492,13 @@ TEST(Document, ACompiledRowRefusalNamesItsSourceLine)
 		"1, 10\n"
 		"\n"
 		"\"2\", \"20,\"\"x\"\"\"\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	ASSERT_EQ(d->rows().size(), 1u);
 	EXPECT_EQ(d->rows()[0].text, "k,v\n1,10\n2,\"20,\"\"x\"\"\"\n") << "cells are re-quoted only where they must be";
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 6, ")) << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.text(), "(line 6, ")) << loaded.text();
 }
 
 TEST(Document, TheRemovedOptionsAreUnknown)
@@ -1497,7 +1508,7 @@ TEST(Document, TheRemovedOptionsAreUnknown)
 		std::string const text = cc(std::string("[table t "), option, "]\n>k, v: int\n");
 		std::string const refused = RefusalOf(text);
 		EXPECT_TRUE(Mentions(refused, "unknown option")) << option << ": " << refused;
-		EXPECT_TRUE(Mentions(refused, "t.tabular:1")) << refused;
+		EXPECT_TRUE(Mentions(refused, "(line 1,")) << refused;
 	}
 }
 
@@ -1519,7 +1530,7 @@ TEST(Document, ABlankCellTakesTheColumnDefault)
 	auto d = ReadDocument("[table t (order k)]\n>k: int, status = None, n: int = 3, command = (idle)\n"
 		"1, , \n"
 		"2, Hurt, 4, (run) (stop)\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	EXPECT_EQ(d->rows()[0].text, "k,status,n,command\n1,None,3,(idle)\n2,Hurt,4,(run) (stop)\n");
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
@@ -1536,7 +1547,7 @@ TEST(Document, ABlankCellTakesTheColumnDefault)
 TEST(Document, ADefaultNamingAKeyTakesThatRowsKey)
 {
 	auto d = ReadDocument("[table t (order mode)]\n>mode, next = mode\nidle,\nwalk, idle\neat,\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	for (auto [mode, next] : {std::pair{"idle", "idle"}, std::pair{"walk", "idle"}, std::pair{"eat", "eat"}})
@@ -1551,8 +1562,8 @@ TEST(Document, ABlankBandIsTheInputsWholeRange)
 	constexpr std::string_view kBracket = "[table t (input hp double -100..1000) (pick all) (order k)]\n>k: int, hp: band, v: int\n";
 	auto blank   = ReadDocument(cc(std::string(kBracket), "1, , 10\n2, 0..5, 20\n3,,30\n"), "t.tabular");
 	auto written = ReadDocument(cc(std::string(kBracket), "1, -100..1000, 10\n2, 0..5, 20\n3,-100..1000,30\n"), "t.tabular");
-	ASSERT_TRUE(blank.has_value()) << blank.error().format();
-	ASSERT_TRUE(written.has_value()) << written.error().format();
+	ASSERT_TRUE(blank.has_value()) << blank.text();
+	ASSERT_TRUE(written.has_value()) << written.text();
 	// A store reads no band cell back, so the compiled rows are compared: the
 	// blank compiles to what the author could have written.
 	EXPECT_EQ(blank->rows()[0].text, written->rows()[0].text);
@@ -1564,7 +1575,7 @@ TEST(Document, ABlankBandIsTheInputsWholeRange)
 TEST(Document, ABlankBandOnAnUnrangedInputIsRefused)
 {
 	std::string const refused = RefusalOf("[table t (input hp double) (pick all)]\nk: int, hp: band\n1, 0..1\n2, \n");
-	EXPECT_TRUE(Mentions(refused, "t.tabular:4")) << refused;
+	EXPECT_TRUE(Mentions(refused, "(line 4,")) << refused;
 	EXPECT_TRUE(Mentions(refused, "'hp'")) << refused;
 	EXPECT_TRUE(Mentions(refused, "range")) << refused;
 }
@@ -1572,7 +1583,7 @@ TEST(Document, ABlankBandOnAnUnrangedInputIsRefused)
 TEST(Document, ABlankEdgeIsStillNoEdge)
 {
 	auto d = ReadDocument("[table t (input x double 0..1) (pick all)]\nk: int, ^x\n1,\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	EXPECT_EQ(d->rows()[0].text, "k,x\n1,\n");
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
@@ -1588,7 +1599,7 @@ std::string CompiledOf(std::string_view text)
 	auto d = ReadDocument(text, "t.tabular");
 	if (!d)
 	{
-		return "refused: " + d.error().format();
+		return "refused: " + d.text();
 	}
 	return d->rows().empty() ? std::string("no rows") : std::string(d->rows()[0].text);
 }
@@ -1614,7 +1625,7 @@ TEST(Document, AStarRowIsCopiedPerKeyValueWhereItIsWritten)
 		"walk, 0..1, walk\n";
 	EXPECT_EQ(CompiledOf(kTable), "mode,hp,next\nidle,0..0.5,flee\nwalk,0..0.5,flee\nidle,0..1,idle\nwalk,0..1,walk\n");
 	auto d = ReadDocument(kTable, "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	EXPECT_EQ(Picked(store, "idle", 0.25), Hash("flee")) << "the * row is first, so it beats idle's own row";
@@ -1631,7 +1642,7 @@ TEST(Document, ABottomStarRowYieldsToAKeysOwnUnconditionalRow)
 	EXPECT_EQ(CompiledOf(kTable), "mode,hp,next\nidle,0..1,idle\nwalk,0..0.5,walk\nwalk,0..1,rest\n")
 		<< "idle's copy is dropped: idle's own row answers every input first";
 	auto d = ReadDocument(kTable, "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	EXPECT_EQ(Picked(store, "idle", 0.75), Hash("idle"));
@@ -1670,7 +1681,7 @@ TEST(Document, AStarOnAnotherTablesDomainIsRefused)
 		"[table kinds (pick none)]\n>kind\n[table t (domain kind kinds.kind) (order kind)]\n>kind, v: int\n*, 1\n");
 	EXPECT_TRUE(Mentions(refused, "'kind'")) << refused;
 	EXPECT_TRUE(Mentions(refused, "members")) << refused;
-	EXPECT_TRUE(Mentions(refused, "t.tabular:5")) << refused;
+	EXPECT_TRUE(Mentions(refused, "(line 5,")) << refused;
 }
 
 TEST(Document, AStarDefaultTakesTheExpandedKey)
@@ -1682,11 +1693,11 @@ TEST(Document, AStarDefaultTakesTheExpandedKey)
 TEST(Document, AnExpandedRowRefusalNamesTheStarRowsLine)
 {
 	auto d = ReadDocument("[table t (domain mode idle walk) (order mode)]\n>mode, n: int\n# a note\n*, many\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 4, ")) << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.text(), "(line 4, ")) << loaded.text();
 }
 
 TEST(Document, AFragmentAppendsRowsInSectionOrder)
@@ -1710,7 +1721,7 @@ TEST(Document, AFragmentConstantCopiesPerListedValue)
 	std::string const both = RefusalOf("[table t (pick none) (order k mode)]\n>k: int, >mode, v: int\n"
 		"[fragment t (mode idle)]\nmode, k, v\nwalk, 1, 10\n");
 	EXPECT_TRUE(Mentions(both, "'mode'")) << both;
-	EXPECT_TRUE(Mentions(both, "t.tabular:3")) << both;
+	EXPECT_TRUE(Mentions(both, "(line 3,")) << both;
 	std::string const unknown = RefusalOf("[table t (pick none)]\nk: int\n[fragment t (nope 1)]\nk\n1\n");
 	EXPECT_TRUE(Mentions(unknown, "'nope'")) << unknown;
 }
@@ -1722,7 +1733,7 @@ TEST(Document, AFragmentLeavesOutColumnsBlankThenDefaulted)
 		"[fragment t]\nmode\nwalk\n";
 	EXPECT_EQ(CompiledOf(kFile), "mode,hp,next,command\nidle,0..1,idle,(stand)\nwalk,0..1,walk,\n");
 	auto d = ReadDocument(kFile, "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	EXPECT_EQ(store.RowCount(0), 2u);
@@ -1735,7 +1746,7 @@ TEST(Document, AFragmentHeaderNamesOnlyDeclaredColumns)
 		std::string const refused = RefusalOf(cc(std::string("[table t (pick none)]\nk: int, v: int\n[fragment t]\n"),
 			header, "\n1, 2\n"));
 		EXPECT_TRUE(Mentions(refused, "fragment")) << header << ": " << refused;
-		EXPECT_TRUE(Mentions(refused, "t.tabular:4")) << header << ": " << refused;
+		EXPECT_TRUE(Mentions(refused, "(line 4,")) << header << ": " << refused;
 	}
 }
 
@@ -1743,7 +1754,7 @@ TEST(Document, AFragmentBeforeItsTableIsRefused)
 {
 	std::string const before = RefusalOf("[fragment t]\nk\n1\n[table t (pick none)]\nk: int\n");
 	EXPECT_TRUE(Mentions(before, "'t'")) << before;
-	EXPECT_TRUE(Mentions(before, "t.tabular:1")) << before;
+	EXPECT_TRUE(Mentions(before, "(line 1,")) << before;
 	std::string const unknown = RefusalOf("[table t (pick none)]\nk: int\n[fragment u]\nk\n1\n");
 	EXPECT_TRUE(Mentions(unknown, "'u'")) << unknown;
 	std::string const grid = RefusalOf("[grid g (rows r int) (columns c int) (cells int)]\n,1\n1,2\n[fragment g]\nr\n1\n");
@@ -1756,11 +1767,11 @@ TEST(Document, AFragmentBeforeItsTableIsRefused)
 TEST(Document, AFragmentRowRefusalNamesItsOwnLine)
 {
 	auto d = ReadDocument("[table t (pick none)]\nk: int, v: int\n1, 10\n[fragment t]\nk, v\n# a note\n2, many\n", "t.tabular");
-	ASSERT_TRUE(d.has_value()) << d.error().format();
+	ASSERT_TRUE(d.has_value()) << d.text();
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(Mentions(loaded.error().format(), "(line 7, ")) << loaded.error().format();
+	EXPECT_TRUE(Mentions(loaded.text(), "(line 7, ")) << loaded.text();
 }
 
 TEST(Document, TheShorthandGrazerCompilesToTheExplicitRows)
@@ -1797,8 +1808,8 @@ walk,0..1,0..1,walk,(hold)
 )");
 	auto a = ReadDocument(shorthand, "shorthand.tabular");
 	auto b = ReadDocument(explicitRows, "explicit.tabular");
-	ASSERT_TRUE(a.has_value()) << a.error().format();
-	ASSERT_TRUE(b.has_value()) << b.error().format();
+	ASSERT_TRUE(a.has_value()) << a.text();
+	ASSERT_TRUE(b.has_value()) << b.text();
 	EXPECT_EQ(Describe(a->tables), Describe(b->tables));
 	ASSERT_EQ(a->rows().size(), 1u);
 	EXPECT_EQ(a->rows()[0].text, b->rows()[0].text);
@@ -1841,4 +1852,88 @@ TEST(Document, OnlyABestTableDropsAStarCopy)
 	EXPECT_EQ(CompiledOf("[table fx (pick all) (order k)]\n>k, v: int\na, 1\n*, 2\n"), "k,v\na,1\na,2\n");
 	EXPECT_EQ(CompiledOf("[table w (order k)]\n>k, weight\na, 1\n*, 2\n"), "k,weight\na,1\na,2\n");
 	EXPECT_EQ(CompiledOf("[table b (order k)]\n>k, v: int\na, 1\n*, 2\n"), "k,v\na,1\n") << "a best table's copy yields";
+}
+
+// ---- A bad section is recorded and the reading goes on -------------------------
+
+TEST(Document, TwoBadSectionsAreTwoEntriesAtTheirLines)
+{
+	auto d = ReadDocument(
+		"[table a (pick none) (order nope)]\n"   // 1: names a column the table lacks
+		"x: int\n"
+		"[table good (pick none)]\n"             // 3
+		"v: int\n"
+		"[table b (pick none) (uniqe v)]\n"      // 5: a misspelled option
+		"v: int\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_EQ(ErrorCount(d.record, "validation"), 2u) << d.text();
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "nope", 1)) << d.text();
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "uniqe", 5)) << d.text();
+	EXPECT_TRUE(HasErrorAtSegment(d.record, "validation", "nope", "table a")) << d.text();
+	EXPECT_TRUE(HasErrorAtSegment(d.record, "validation", "uniqe", "table b")) << d.text();
+	EXPECT_EQ(ErrorCount(d.record, "reading"), 0u) << d.text();
+}
+
+TEST(Document, EveryBadDeclarationInABracketIsAnEntry)
+{
+	auto d = ReadDocument("[table t (pick none) (uniqe a) (input x vec9) (order a b)]\na: int, b: int\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "uniqe", 1)) << d.text();
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "vec9", 1)) << d.text();
+	EXPECT_EQ(ErrorCount(d.record, "validation"), 2u) << "the sound (order a b) adds none: " << d.text();
+}
+
+TEST(Document, ALostParenIsOneEntryAndTheNextBracketStillReads)
+{
+	auto d = ReadDocument(
+		"[table a (pick none (order x)]\n"        // 1: the ')' of (pick none is lost
+		"x: int\n"
+		"y)\n"
+		"[table b (pick none) (order nope)]\n"    // 4: a fault of its own
+		"v: int\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	ASSERT_EQ(ErrorCount(d.record, "reading"), 1u) << d.text();
+	EXPECT_TRUE(HasErrorAtLine(d.record, "reading", "rest of the bracket cannot be read in step", 1)) << d.text();
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "nope", 4)) << d.text();
+}
+
+TEST(Document, AMachineNamingARefusedTableAddsNoSecondEntry)
+{
+	auto d = ReadDocument(
+		"[table brain (order mode)]\n"
+		">mode, next: hash, nope: vec9\n"                 // 2: refused column type
+		"idle, walk, x\n"
+		"[machine m (state mode hash (initial idle))]\n"
+		"list,from,where,given,set,emit,overrides\n"
+		"step,brain,mode=state.mode,,mode=next,,\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_TRUE(HasErrorAtLine(d.record, "reading", "vec9", 2)) << d.text();
+	EXPECT_TRUE(HasErrorAtSegment(d.record, "reading", "vec9", "table brain")) << d.text();
+	EXPECT_FALSE(Mentions(d.text(), "machine m")) << "the table's entry says why: " << d.text();
+}
+
+TEST(Document, EveryRefusedTableBodyIsAnEntryNotJustTheFirst)
+{
+	auto d = ReadDocument(R"(
+[table first
+  (order label)]
+>label: int, v: int
+1, oops
+[table fine
+  (order label)]
+>label: int, v: int
+1, 10
+[table third
+  (order label)]
+>label: int, v: int
+2, nope
+)", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	relation_store store(std::move(d->tables));
+	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "oops", "table first")) << loaded.text();
+	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "nope", "table third")) << loaded.text();
+	EXPECT_EQ(ErrorCount(loaded.record, "validation"), 2u) << loaded.text();
+	EXPECT_EQ(store.RowCount(1), 1u) << "the sound body between them loads";
 }

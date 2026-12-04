@@ -267,7 +267,7 @@ TEST(Grid, AGridIsReadOnlyWhateverIsWritten)
 	auto stated = ReadSchema(R"(
 [grid g (rows r int) (columns c int) (cells int)]
 )", "g.tabular");
-	EXPECT_TRUE(stated.has_value()) << (stated ? std::string() : stated.error().format());
+	EXPECT_TRUE(stated.has_value()) << (stated ? std::string() : stated.text());
 }
 
 TEST(Grid, AGridIsDeclaredWithAxesAndOneCellType)
@@ -301,7 +301,7 @@ constexpr std::string_view kClipByKind = R"(
 relation_store GridStoreFrom(std::string_view source)
 {
 	auto s = ReadSchema(source, "grid.tabular");
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -368,7 +368,7 @@ TEST(GridCsv, AxisKeysThatCollideAreRefused)
 	auto s = ReadSchema(R"(
 [grid g (rows r hash) (columns c hash) (cells int)]
 )", "g.tabular");
-	ASSERT_TRUE(s.has_value()) << s.error().format();
+	ASSERT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	auto across = LoadGridCsv(store, csv_grid{0, 1, ",n26963,x\nn50336,1,2\n"});
 	ASSERT_FALSE(across.has_value()) << "a row key colliding with a column key";
@@ -377,7 +377,7 @@ TEST(GridCsv, AxisKeysThatCollideAreRefused)
 	auto s2 = ReadSchema(R"(
 [grid g (rows r int) (columns c int) (cells hash)]
 )", "g.tabular");
-	ASSERT_TRUE(s2.has_value()) << s2.error().format();
+	ASSERT_TRUE(s2.has_value()) << s2.text();
 	relation_store cells(std::move(*s2));
 	auto inCells = LoadGridCsv(cells, csv_grid{0, 1, ",1,2\n1,n26963,a\n2,b,n50336\n"});
 	ASSERT_FALSE(inCells.has_value()) << "two hash cells colliding";

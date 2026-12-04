@@ -108,7 +108,7 @@ walk,  (anim walk)
 
 enum grazer_table : uint32_t { Brain, Enter, Tally, Kinds };
 
-tl::expected<schema_document, ErrorContext> Document(std::string_view tables, std::string_view machines)
+outcome<schema_document> Document(std::string_view tables, std::string_view machines)
 {
 	return ReadDocument(std::string(tables) + std::string(machines), "grazer.tabular");
 }
@@ -282,7 +282,7 @@ TEST(GrazerMachine, AClauseNamingALaterClauseIsRefusedAtDefinitionBuild)
 	std::string const machines = Replace(kGrazerMachine, "mode=state.mode message=input.message",
 		"mode=clause.1.next message=input.message");
 	std::string const error = RefusalOf(Document(kGrazerTables, machines));
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' step clause 0 (table 'grazer_brain')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 0 (table 'grazer_brain')")) << error;
 	EXPECT_TRUE(Mentions(error, "key 'mode' reads clause 1, which comes later; a clause reads only the clauses before it in its list"))
 		<< error;
 }
@@ -589,7 +589,7 @@ TEST(MachineDefinition, AClauseOnAnAllTableIsRefused)
 list,from,where,given,set,emit,overrides
 step,every,mode=state.mode,,,,
 )"));
-	EXPECT_TRUE(Mentions(error, "machine 'lister' step clause 0 (table 'every')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 0 (table 'every')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'every' is an all table; a clause answers one value per column, and an all pick "
 		"answers with every row that holds")) << error;
 }
@@ -600,7 +600,7 @@ TEST(MachineDefinition, ASourceIsOneOfTheFiveShapes)
 	EXPECT_TRUE(Mentions(shape, "'message' reads 'message'; a source is state.<column>, left.<column> (a bridge clause), "
 		"input.<name>, clause.<n>.<column> or (literal <text>)"))
 		<< shape;
-	EXPECT_TRUE(Mentions(shape, "machine 'grazer' step clause 0 (table 'grazer_brain')"))
+	EXPECT_TRUE(Mentions(shape, "step clause 0 (table 'grazer_brain')"))
 		<< "the file reader and CheckMachine name a clause alike: " << shape;
 	EXPECT_TRUE(Mentions(BuildRefusal("message=input.message,", "message=clause.x.next,"),
 		"an earlier clause is named clause.<n>.<column>"));
@@ -795,7 +795,7 @@ TEST(MachineDefinition, ALiteralForARangedInputIsFiniteAndInItsRange)
 	std::string const low = EnergyLiteralRefusal(doc->tables, -0.25);
 	EXPECT_TRUE(Mentions(low, "input 'energy' has range 0..1, and its literal is -0.25")) << low;
 	std::string const five = BuildRefusal("energy=input.energy near", "energy=(literal 5) near");
-	EXPECT_TRUE(Mentions(five, "machine 'grazer' step clause 0 (table 'grazer_brain')")) << five;
+	EXPECT_TRUE(Mentions(five, "step clause 0 (table 'grazer_brain')")) << five;
 	EXPECT_TRUE(Mentions(five, "input 'energy' has range 0..1, and its literal is 5")) << five;
 }
 
@@ -884,7 +884,7 @@ TEST(MachineDefinition, AnOrClauseEmitsNothing)
 		">mode, bits: flags, label, say: command\n");
 	std::string const machines = Replace(tables, "step,phase,mode=state.mode,,,,", "step,phase,mode=state.mode,,,say,");
 	std::string const error = RefusalOf(Document(machines, ""));
-	EXPECT_TRUE(Mentions(error, "machine 'chain' step clause 0 (table 'phase')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 0 (table 'phase')")) << error;
 	EXPECT_TRUE(Mentions(error, "the clause emits 'say', and or table 'phase' answers the OR of every row that holds, "
 		"which may be several rows; it has no one row to emit")) << error;
 }
@@ -892,11 +892,11 @@ TEST(MachineDefinition, AnOrClauseEmitsNothing)
 TEST(MachineDefinition, AnOrClauseAnswersOnlyItsOutput)
 {
 	std::string const read = RefusalOf(Document(Replace(kPhaseChain, "clause.0.bits", "clause.0.label"), ""));
-	EXPECT_TRUE(Mentions(read, "machine 'chain' step clause 1 (table 'lookup')")) << read;
+	EXPECT_TRUE(Mentions(read, "step clause 1 (table 'lookup')")) << read;
 	EXPECT_TRUE(Mentions(read, "key 'bits' reads column 'label' of clause 0, and or table 'phase' answers only its output "
 		"'bits'")) << read;
 	std::string const set = RefusalOf(Document(Replace(kPhaseChain, "step,phase,mode=state.mode,,,,", "step,phase,mode=state.mode,,mode=label,,"), ""));
-	EXPECT_TRUE(Mentions(set, "machine 'chain' step clause 0 (table 'phase')")) << set;
+	EXPECT_TRUE(Mentions(set, "step clause 0 (table 'phase')")) << set;
 	EXPECT_TRUE(Mentions(set, "set reads column 'label' of or table 'phase', which answers only its output 'bits'")) << set;
 }
 
@@ -1380,7 +1380,7 @@ TEST(BridgeTable, ItsShapeIsChecked)
 	auto with = [&machine](std::string_view from, std::string_view to) { return Replace(machine, from, to); };
 	std::string const leftOutside = refusal(kBridgeTables, with("step,tick,mode=state.mode", "step,tick,mode=left.mode"));
 	EXPECT_TRUE(Mentions(leftOutside, "only a bridge clause reads one")) << leftOutside;
-	EXPECT_TRUE(Mentions(leftOutside, "machine 'door' step clause 1 (table 'tick')")) << leftOutside;
+	EXPECT_TRUE(Mentions(leftOutside, "step clause 1 (table 'tick')")) << leftOutside;
 
 	std::string const noTo = refusal(kBridgeTables, with("to=state.mode", "to=left.mode"));
 	EXPECT_TRUE(Mentions(noTo, "binds no key to state.mode")) << noTo;

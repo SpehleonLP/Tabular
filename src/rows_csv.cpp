@@ -54,10 +54,9 @@ std::optional<std::string> SuffixList(detail::csv_text const& file, size_t row, 
 	{
 		cells.push_back(file.cell(c, row));
 	}
-	auto list = detail::CommandList(cells);
+	auto list = detail::CommandList(cells, why);
 	if (!list)
 	{
-		why = list.error().message;
 		return std::nullopt;
 	}
 	return std::move(*list);
@@ -386,10 +385,11 @@ bool LoadCsv(relation_store& store, csv_rows const& command, load_record& record
 					// Every command column is a list of commands, a declared one
 					// read as a suffix of one cell.
 					std::string_view const cells[] = {text};
-					auto list = detail::CommandList(cells);
+					std::string shape;
+					auto list = detail::CommandList(cells, shape);
 					if (!list)
 					{
-						why = cc(std::string("column '"), column.name, "': ", list.error().message);
+						why = cc(std::string("column '"), column.name, "': ", shape);
 						bad();
 						continue;
 					}

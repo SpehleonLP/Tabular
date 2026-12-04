@@ -26,15 +26,15 @@ struct header_cell
 	std::optional<std::string_view> fallback;              // `= value`, trimmed, non-empty
 };
 
-// Refuses, quoting the cell, anything that is not that grammar: an empty type
-// or default, an unknown type, a name that is not a bare word, '?' on anything
-// but a key, and a default on a key.
-tl::expected<header_cell, ErrorContext> ParseHeaderCell(std::string_view cell);
+// Nothing, with what is wrong in why (quoting the cell), for anything that is not
+// that grammar: an empty type or default, an unknown type, a name that is not a
+// bare word, '?' on anything but a key, and a default on a key.
+std::optional<header_cell> ParseHeaderCell(std::string_view cell, std::string& why);
 
 // The type a cell declares: its annotation, else when -> Condition, weight ->
-// Double, command -> Command, an edge -> Band, else Hash. Refuses an annotation
-// that contradicts one of the three names or an edge.
-tl::expected<column_type, ErrorContext> TypeOfCell(header_cell const& cell);
+// Double, command -> Command, an edge -> Band, else Hash. Nothing, with why, for
+// an annotation that contradicts one of the three names or an edge.
+std::optional<column_type> TypeOfCell(header_cell const& cell, std::string& why);
 
 // A type's name as a file writes it, or nothing.
 std::optional<column_type> TypeNamed(std::string_view name);

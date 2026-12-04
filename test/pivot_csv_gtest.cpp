@@ -41,7 +41,7 @@ constexpr std::string_view kBitValue =
 relation_store StoreFrom(std::string_view source)
 {
 	auto s = ReadSchema(source, "pivot.tabular");
-	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.error().format());
+	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
 }
 
@@ -172,7 +172,7 @@ TEST(PivotCsv, APivotIsDeclaredOnAShapeThatCanHoldIt)
 >label: int
 )", "x.tabular");
 	ASSERT_FALSE(unranked.has_value());
-	EXPECT_TRUE(Mentions(unranked.error().format(), "ranking column")) << unranked.error().format();
+	EXPECT_TRUE(Mentions(unranked.text(), "ranking column")) << unranked.text();
 }
 
 // Two names for one flag set would make two columns with one rank, and a tie

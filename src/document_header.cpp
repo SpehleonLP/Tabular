@@ -1,5 +1,7 @@
 #include "document_header.h"
 
+#include "Support/strings.h"
+
 namespace tabular::detail
 {
 
@@ -56,9 +58,10 @@ void SkipSpace(std::string_view& rest)
 
 constexpr char const* kGrammar = "; a header cell is [>|^] name [?] [: type] [= default]";
 
-tl::unexpected<ErrorContext> Malformed(std::string_view cell, std::string_view why)
+std::nullopt_t Malformed(std::string_view cell, std::string_view what, std::string& why)
 {
-	return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "header cell '", cell, "' ", why, kGrammar));
+	why = cc(std::string("header cell '"), cell, "' ", what, kGrammar);
+	return std::nullopt;
 }
 
 }
@@ -75,13 +78,14 @@ std::optional<column_type> TypeNamed(std::string_view name)
 	return std::nullopt;
 }
 
-tl::expected<header_cell, ErrorContext> ParseHeaderCell(std::string_view cell)
+std::optional<header_cell> ParseHeaderCell(std::string_view cell, std::string& why)
 {
 	header_cell out;
 	out.text = Trim(cell);
 	if (out.text.empty())
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "an empty header cell names no column", kGrammar));
+		why = cc(std::string("an empty header cell names no column"), kGrammar);
+		return std::nullopt;
 	}
 	std::string_view rest = out.text;
 	if (rest.front() == '>' || rest.front() == '^')
@@ -92,13 +96,13 @@ tl::expected<header_cell, ErrorContext> ParseHeaderCell(std::string_view cell)
 	out.name = TakeWord(rest);
 	if (out.name.empty())
 	{
-		return Malformed(out.text, "has no name");
+		return Malformed(out.text, "has no name", why);
 	}
 	if (!rest.empty() && rest.front() == '?')
 	{
 		if (out.what != header_cell::mark::Key)
 		{
-			return Malformed(out.text, "has '?', which only a key ('>name?') takes");
+			return Malformed(out.text, "has '?', which only a key ('>name?') takes", why);
 		}
 		out.fallthrough = true;
 		rest.remove_prefix(1);
@@ -111,13 +115,13 @@ tl::expected<header_cell, ErrorContext> ParseHeaderCell(std::string_view cell)
 		std::string_view const type = TakeWord(rest);
 		if (type.empty())
 		{
-			return Malformed(out.text, "has ':' and no type after it");
+			return Malformed(out.text, "has ':' and no type after it", why);
 		}
 		out.type = TypeNamed(type);
 		if (!out.type)
 		{
 			return Malformed(out.text, "has the unknown type '" + std::string(type) +
-				"'; a type is hash, flags, int, double, condition, command, vec2, string or band");
+				"'; a type is hash, flags, int, double, condition, command, vec2, string or band", why);
 		}
 		SkipSpace(rest);
 	}
@@ -125,29 +129,29 @@ tl::expected<header_cell, ErrorContext> ParseHeaderCell(std::string_view cell)
 	{
 		if (out.what == header_cell::mark::Key)
 		{
-			return Malformed(out.text, "gives a key a default; a key's cell is what the row is for");
+			return Malformed(out.text, "gives a key a default; a key's cell is what the row is for", why);
 		}
 		rest.remove_prefix(1);
 		std::string_view const fallback = Trim(rest);
 		if (fallback.empty())
 		{
-			return Malformed(out.text, "has '=' and no default after it");
+			return Malformed(out.text, "has '=' and no default after it", why);
 		}
 		if (fallback.find('=') != std::string_view::npos)
 		{
-			return Malformed(out.text, "has a second '='");
+			return Malformed(out.text, "has a second '='", why);
 		}
 		out.fallback = fallback;
 		rest         = {};
 	}
 	if (!rest.empty())
 	{
-		return Malformed(out.text, "has '" + std::string(rest) + "' after its name, type and default");
+		return Malformed(out.text, "has '" + std::string(rest) + "' after its name, type and default", why);
 	}
 	return out;
 }
 
-tl::expected<column_type, ErrorContext> TypeOfCell(header_cell const& cell)
+std::optional<column_type> TypeOfCell(header_cell const& cell, std::string& why)
 {
 	struct known
 	{
@@ -164,8 +168,9 @@ tl::expected<column_type, ErrorContext> TypeOfCell(header_cell const& cell)
 		}
 		if (cell.type && *cell.type != k.type)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "header cell '", cell.text, "': a column named '", k.name, "' is a ",
-				kTypeNames[static_cast<size_t>(k.type)]));
+			why = cc(std::string("header cell '"), cell.text, "': a column named '", k.name, "' is a ",
+				kTypeNames[static_cast<size_t>(k.type)]);
+			return std::nullopt;
 		}
 		return k.type;
 	}
@@ -173,7 +178,8 @@ tl::expected<column_type, ErrorContext> TypeOfCell(header_cell const& cell)
 	{
 		if (cell.type && *cell.type != column_type::Band)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::DataCorrupt, "header cell '", cell.text, "': an edge ('^') is a band"));
+			why = cc(std::string("header cell '"), cell.text, "': an edge ('^') is a band");
+			return std::nullopt;
 		}
 		return column_type::Band;
 	}

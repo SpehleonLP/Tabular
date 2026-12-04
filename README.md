@@ -140,7 +140,7 @@ A grid (`[grid g (rows r type) (columns c type) (cells type)]`) is a dense 2D ar
 
 ### The `.tabular` file (`document.h`)
 
-`ReadDocument(text, label)` reads a file of bracket declarations; `ReadSchema` is the same, except that it refuses a file that declares machines or carries rows. A declaration is an s-expression in `[...]`, and the CSV lines beneath it are its rows. An unknown option fails the load, so a typo such as `uniqe` is never silently ignored. Every table a file declares is read-only: a reload loads a new version. A table that scripts insert into is built in C++ with `create_table` and `BuildSchema`.
+`ReadDocument(text, record)` reads a file of bracket declarations into the caller's `load_record`, and goes on past a bad bracket or declaration so every fault is an entry; `ReadSchema` is the same, except that it refuses a file that declares machines or carries rows. A declaration is an s-expression in `[...]`, and the CSV lines beneath it are its rows. An unknown option fails the load, so a typo such as `uniqe` is never silently ignored. Every table a file declares is read-only: a reload loads a new version. A table that scripts insert into is built in C++ with `create_table` and `BuildSchema`.
 
 ```
 [table grazer_brain
