@@ -9,6 +9,7 @@
 #include "table_layout.h"
 
 #include <atomic>
+#include <cassert>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -246,21 +247,14 @@ struct relation_store::Storage
 		return grids[table].get();
 	}
 
-	// What a row-table call may read: the table's rows, or the refusal a grid
-	// answers it with. Everything that takes a table index and then touches
-	// rows asks here, so a grid never reaches the empty layout beside it.
-	tl::expected<table_rows const*, ErrorContext> RowTable(uint32_t table) const
+	// What a row-table call may read: the rows of a table that is in the schema
+	// and not a grid (a grid is read with Grid). Everything that takes a table
+	// index and then touches rows asks here, so a grid never reaches the empty
+	// layout beside it.
+	table_rows const& RowTable(uint32_t table) const
 	{
-		if (table >= tables.size())
-		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
-		}
-		if (GridOf(table))
-		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", definition.tables()[table].name,
-				"' is a grid; read it with Grid"));
-		}
-		return &RowsOf(table);
+		assert(table < tables.size() && !GridOf(table));
+		return RowsOf(table);
 	}
 };
 

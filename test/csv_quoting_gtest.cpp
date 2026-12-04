@@ -59,8 +59,7 @@ std::string Load(relation_store& store, std::string_view text, uint32_t table = 
 
 std::string_view Note(relation_store const& store, size_t row)
 {
-	auto text = store.StringAt(0, row, 2);
-	return text ? std::string_view(*text) : std::string_view("(no string)");
+	return std::string_view(store.StringAt(0, row, 2));
 }
 
 }
@@ -78,7 +77,7 @@ TEST(CsvQuoting, AQuotedKeyHashesItsTextWithoutTheQuotes)
 {
 	relation_store store = Store();
 	ASSERT_EQ(Load(store, "package,section,note\n\"meadow\",1,x\n"), "");
-	EXPECT_EQ(store.Value(0, 0, 0)->i, Hash("meadow"));
+	EXPECT_EQ(store.Value(0, 0, 0).i, Hash("meadow"));
 }
 
 TEST(CsvQuoting, SpacesOutsideTheQuotesAreTrimmedAndInsideKept)
@@ -158,7 +157,7 @@ TEST(CsvQuoting, OnlyAnUnquotedHashStartsAComment)
 		"# a note, with commas,,\n"
 		"\"#1\",1,x\n"), "");
 	ASSERT_EQ(store.RowCount(0), 1u);
-	EXPECT_EQ(store.Value(0, 0, 0)->i, Hash("#1"));
+	EXPECT_EQ(store.Value(0, 0, 0).i, Hash("#1"));
 }
 
 // The same table saved by LibreOffice (LF, quoting only where needed) and by
@@ -184,7 +183,7 @@ TEST(CsvQuoting, LibreOfficeAndExcelExportsReadTheSame)
 	for (size_t r = 0; r < 2; ++r)
 	{
 		EXPECT_EQ(Note(libre, r), Note(excel, r));
-		EXPECT_EQ(libre.Value(0, r, 1)->i, excel.Value(0, r, 1)->i);
+		EXPECT_EQ(libre.Value(0, r, 1).i, excel.Value(0, r, 1).i);
 	}
 	EXPECT_EQ(Note(excel, 0), "a, b");
 	EXPECT_EQ(Note(excel, 1), "say \"x\"");
@@ -205,7 +204,7 @@ TEST(CsvQuoting, ThePivotedAndGridFrontEndsReadQuotes)
 	std::vector<std::string> moods;
 	for (size_t r = 0; r < 2; ++r)
 	{
-		moods.emplace_back(*store.StringAt(1, r, 2));
+		moods.emplace_back(store.StringAt(1, r, 2));
 	}
 	std::sort(moods.begin(), moods.end());
 	EXPECT_EQ(moods, (std::vector<std::string>{"calm, mostly", "say \"purr\""}));
@@ -213,8 +212,7 @@ TEST(CsvQuoting, ThePivotedAndGridFrontEndsReadQuotes)
 	auto loaded = LoadGridCsv(store, csv_grid{2, 1, "from,\"a\",b\n\"a\",0,\"3\"\nb,3,0\n", "grid.csv"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
 	auto grid = store.Grid(2);
-	ASSERT_TRUE(grid.has_value()) << grid.error().format();
-	auto at = (*grid)->At(cell::Integer(Hash("a")), cell::Integer(Hash("b")));
-	ASSERT_TRUE(at.has_value()) << at.error().format();
+	auto at = grid->At(cell::Integer(Hash("a")), cell::Integer(Hash("b")));
+	ASSERT_TRUE(at.has_value());
 	EXPECT_EQ(at->i, 3);
 }

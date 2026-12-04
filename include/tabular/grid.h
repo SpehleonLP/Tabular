@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 
 namespace tabular
 {
@@ -28,12 +29,14 @@ public:
 	uint64_t Owner() const;
 	uint64_t Generation() const;
 
-	tl::expected<uint32_t, ErrorContext>       RowOf(cell key) const;
-	tl::expected<uint32_t, ErrorContext>       ColumnOf(cell key) const;
-	tl::expected<cell, ErrorContext>           At(cell row_key, cell column_key) const;
-	tl::expected<counted_string, ErrorContext> StringAt(cell row_key, cell column_key) const;
-	cell                                       At(uint32_t row, uint32_t column) const;
-	counted_string const&                      StringAt(uint32_t row, uint32_t column) const;
+	// A key the grid does not hold is an outcome, not an error. At by key asserts
+	// a value grid and StringAt by key a text grid: the caller holds the definition.
+	std::optional<uint32_t>       RowOf(cell key) const;
+	std::optional<uint32_t>       ColumnOf(cell key) const;
+	std::optional<cell>           At(cell row_key, cell column_key) const;
+	std::optional<counted_string> StringAt(cell row_key, cell column_key) const;
+	cell                          At(uint32_t row, uint32_t column) const;
+	counted_string const&         StringAt(uint32_t row, uint32_t column) const;
 
 	void AddRef() const { _refs.fetch_add(1, std::memory_order_relaxed); }
 	void Release() const;

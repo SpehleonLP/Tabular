@@ -741,7 +741,7 @@ TEST(Document, RowsLoadFromTheFile)
 	auto picked = PickBest(store, 0, pick_query{keys, {}});
 	ASSERT_TRUE(picked.has_value()) << picked.error().format();
 	ASSERT_TRUE(picked->has_value());
-	EXPECT_EQ(store.Value(0, **picked, 1)->i, 20);
+	EXPECT_EQ(store.Value(0, **picked, 1).i, 20);
 }
 
 // The store sorts rows by their order, so the line of a row found at fault
@@ -764,9 +764,8 @@ TEST(Document, ARowsLoadIndexNamesItsLine)
 	uint32_t const want[] = {5, 6, 3};   // labels 1, 2, 3 in row order
 	for (size_t row = 0; row < 3; ++row)
 	{
-		auto index = store.LoadIndexOf(0, row);
-		ASSERT_TRUE(index.has_value()) << index.error().format();
-		EXPECT_EQ(lines[*index + 1], want[row]) << "row " << row;
+		size_t const index = store.LoadIndexOf(0, row);
+		EXPECT_EQ(lines[index + 1], want[row]) << "row " << row;
 	}
 }
 
@@ -794,12 +793,11 @@ r,1,2
 	cell const inputs[] = {cell::Integer(3)};
 	auto picked = PickBest(store, 0, pick_query{keys, inputs});
 	ASSERT_TRUE(picked.has_value() && picked->has_value());
-	auto clip = store.StringAt(0, **picked, 2);
-	ASSERT_TRUE(clip.has_value()) << clip.error().format();
-	EXPECT_EQ(std::string_view(*clip), "c2_combo");
+	EXPECT_EQ(std::string_view(store.StringAt(0, **picked, 2)), "c2_combo");
 
 	auto grid = store.Grid(1);
-	ASSERT_TRUE(grid.has_value()) << grid.error().format();
+	EXPECT_EQ(grid->Rows(), 2u);
+	EXPECT_EQ(grid->Columns(), 2u);
 }
 
 TEST(Document, BodyRefusalNamesFileLine)
@@ -1327,7 +1325,7 @@ TEST(Document, ALastCommandCellIsTheSuffix)
 	EXPECT_EQ(def.columns[1].name, "then");
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
-	EXPECT_EQ(*store.CommandAt(0, 0, 1), "((a b) (c d))") << "the suffix takes the rest of the row";
+	EXPECT_EQ(store.CommandAt(0, 0, 1), "((a b) (c d))") << "the suffix takes the rest of the row";
 }
 
 TEST(Document, AMiddleCommandCellIsOneCell)
@@ -1339,8 +1337,8 @@ TEST(Document, AMiddleCommandCellIsOneCell)
 	EXPECT_EQ(def.columns[0].type, column_type::Command);
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
-	EXPECT_EQ(*store.CommandAt(0, 0, 0), "((a b))");
-	EXPECT_EQ(store.Value(0, 0, 1)->i, 1);
+	EXPECT_EQ(store.CommandAt(0, 0, 0), "((a b))");
+	EXPECT_EQ(store.Value(0, 0, 1).i, 1);
 }
 
 TEST(Document, AWeightColumnMakesTheTableWeighted)
@@ -1446,7 +1444,7 @@ TEST(Document, APivotDeclaresItsTwoColumnsInTheBracket)
 	cell const inputs[] = {cell::Integer(3)};
 	auto picked = PickBest(store, 0, pick_query{keys, inputs});
 	ASSERT_TRUE(picked.has_value() && picked->has_value());
-	EXPECT_EQ(std::string_view(*store.StringAt(0, **picked, 2)), "c2_combo");
+	EXPECT_EQ(std::string_view(store.StringAt(0, **picked, 2)), "c2_combo");
 
 	// The cells column untyped is a hash, and a band when named for an input.
 	auto bands = ReadSchema("[table b (input req flags) (input t double 0..1) (order label) (pivot req t)]\n>label: int\n",
@@ -1500,9 +1498,9 @@ namespace
 // The row of table 0 whose key column 0 holds key.
 size_t RowOf(relation_store const& store, cell key)
 {
-	auto rows = store.Find(0, 0, key);
-	EXPECT_TRUE(rows.has_value() && rows->size() == 1u);
-	return rows.has_value() && rows->size() == 1u ? (*rows)[0] : SIZE_MAX;
+	std::vector<size_t> const rows = store.Find(0, 0, key);
+	EXPECT_EQ(rows.size(), 1u);
+	return rows.size() == 1u ? rows[0] : SIZE_MAX;
 }
 
 }
@@ -1518,12 +1516,12 @@ TEST(Document, ABlankCellTakesTheColumnDefault)
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	size_t const one = RowOf(store, cell::Integer(1));
 	size_t const two = RowOf(store, cell::Integer(2));
-	EXPECT_EQ(store.Value(0, one, 1)->i, Hash("None"));
-	EXPECT_EQ(store.Value(0, one, 2)->i, 3);
-	EXPECT_EQ(*store.CommandAt(0, one, 3), "((idle))");
-	EXPECT_EQ(store.Value(0, two, 1)->i, Hash("Hurt")) << "a written cell is not defaulted";
-	EXPECT_EQ(store.Value(0, two, 2)->i, 4);
-	EXPECT_EQ(*store.CommandAt(0, two, 3), "((run) (stop))");
+	EXPECT_EQ(store.Value(0, one, 1).i, Hash("None"));
+	EXPECT_EQ(store.Value(0, one, 2).i, 3);
+	EXPECT_EQ(store.CommandAt(0, one, 3), "((idle))");
+	EXPECT_EQ(store.Value(0, two, 1).i, Hash("Hurt")) << "a written cell is not defaulted";
+	EXPECT_EQ(store.Value(0, two, 2).i, 4);
+	EXPECT_EQ(store.CommandAt(0, two, 3), "((run) (stop))");
 }
 
 TEST(Document, ADefaultNamingAKeyTakesThatRowsKey)
@@ -1535,7 +1533,7 @@ TEST(Document, ADefaultNamingAKeyTakesThatRowsKey)
 	for (auto [mode, next] : {std::pair{"idle", "idle"}, std::pair{"walk", "idle"}, std::pair{"eat", "eat"}})
 	{
 		size_t const row = RowOf(store, cell::Integer(Hash(mode)));
-		EXPECT_EQ(store.Value(0, row, 1)->i, Hash(next)) << mode;
+		EXPECT_EQ(store.Value(0, row, 1).i, Hash(next)) << mode;
 	}
 }
 
@@ -1551,7 +1549,7 @@ TEST(Document, ABlankBandIsTheInputsWholeRange)
 	EXPECT_EQ(blank->rows()[0].text, written->rows()[0].text);
 	relation_store a(std::move(blank->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(a, *blank, 1, condition_reader())), "");
-	EXPECT_EQ(a.Value(0, RowOf(a, cell::Integer(3)), 2)->i, 30);
+	EXPECT_EQ(a.Value(0, RowOf(a, cell::Integer(3)), 2).i, 30);
 }
 
 TEST(Document, ABlankBandOnAnUnrangedInputIsRefused)
@@ -1594,7 +1592,7 @@ int64_t Picked(relation_store const& store, std::string_view mode, double hp)
 	cell const inputs[] = {cell::Real(hp)};
 	auto       picked   = PickBest(store, 0, pick_query{keys, inputs});
 	EXPECT_TRUE(picked.has_value() && picked->has_value()) << mode << " " << hp;
-	return picked.has_value() && picked->has_value() ? store.Value(0, **picked, 2)->i : 0;
+	return picked.has_value() && picked->has_value() ? store.Value(0, **picked, 2).i : 0;
 }
 
 }
@@ -1813,8 +1811,8 @@ walk,0..1,0..1,walk,(hold)
 				auto       pb       = PickBest(sb, 0, pick_query{keys, inputs});
 				ASSERT_TRUE(pa.has_value() && pa->has_value()) << mode << " " << threat << " " << energy;
 				ASSERT_TRUE(pb.has_value() && pb->has_value()) << mode << " " << threat << " " << energy;
-				EXPECT_EQ(sa.Value(0, **pa, 3)->i, sb.Value(0, **pb, 3)->i) << mode << " " << threat << " " << energy;
-				EXPECT_EQ(*sa.CommandAt(0, **pa, 4), *sb.CommandAt(0, **pb, 4)) << mode << " " << threat << " " << energy;
+				EXPECT_EQ(sa.Value(0, **pa, 3).i, sb.Value(0, **pb, 3).i) << mode << " " << threat << " " << energy;
+				EXPECT_EQ(sa.CommandAt(0, **pa, 4), sb.CommandAt(0, **pb, 4)) << mode << " " << threat << " " << energy;
 				++swept;
 			}
 		}
@@ -1824,7 +1822,7 @@ walk,0..1,0..1,walk,(hold)
 	cell const lowEnergy[] = {cell::Real(0.1), cell::Real(0.1)};
 	auto       held        = PickBest(sa, 0, pick_query{walkKey, lowEnergy});
 	ASSERT_TRUE(held.has_value() && held->has_value());
-	EXPECT_EQ(*sa.CommandAt(0, **held, 4), "((hold))") << "the fragment's * answers what walk's own row leaves";
+	EXPECT_EQ(sa.CommandAt(0, **held, 4), "((hold))") << "the fragment's * answers what walk's own row leaves";
 }
 
 TEST(Document, OnlyABestTableDropsAStarCopy)

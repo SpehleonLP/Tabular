@@ -86,8 +86,7 @@ int64_t BestClip(relation_store const& store, int64_t label, int64_t mode)
 		return -1;
 	}
 	auto clip = store.Value(0, **picked, 2);
-	EXPECT_TRUE(clip.has_value()) << RefusalOf(clip);
-	return clip ? clip->i : -1;
+	return clip.i;
 }
 
 // A guarded table: label (key), window (band over t), when (script), clip.
@@ -153,8 +152,7 @@ int64_t GuardedClip(relation_store const& store, int64_t label, double t, int64_
 		return -1;
 	}
 	auto clip = store.Value(0, **picked, 3);
-	EXPECT_TRUE(clip.has_value()) << RefusalOf(clip);
-	return clip ? clip->i : -1;
+	return clip.i;
 }
 
 bool CountCall(void* data, void const*, ErrorContext*)
@@ -270,15 +268,11 @@ TEST(PickBest, RetractingTheDefaultsOwnerIsNeverRefused)
 	EXPECT_EQ(BestClip(store, 1, 2), -1) << "no ranked row matches and the default is gone";
 }
 
-TEST(PickBest, QueriesOfTheWrongShapeAreRefused)
+TEST(PickBest, AnInputOfTheWrongValueIsRefused)
 {
 	relation_store store = StoreFrom(kRanked);
 	ASSERT_TRUE(LoadRanked(store, {{1, 0, 10}}).has_value());
 	cell const oneKey[]   = {cell::Integer(1)};
-	cell const twoKeys[]  = {cell::Integer(1), cell::Integer(2)};
-	cell const oneInput[] = {cell::Integer(1)};
-	EXPECT_TRUE(Mentions(RefusalOf(PickBest(store, 0, pick_query{twoKeys, oneInput})), "2 keys"));
-	EXPECT_TRUE(Mentions(RefusalOf(PickBest(store, 0, pick_query{oneKey, {}})), "0 inputs"));
 	for (int64_t bad : {INT64_C(-1), INT64_C(0x100000000)})
 	{
 		cell const input[] = {cell::Integer(bad)};
@@ -288,33 +282,39 @@ TEST(PickBest, QueriesOfTheWrongShapeAreRefused)
 	}
 }
 
+TEST(PickAll, ASignExtendedFlagsKeyIsRefusedNotLookedUp)
+{
+	// A host may build a key from a script's signed field: -1 widens with sign.
+	relation_store store = StoreFrom(R"(
+[table masks
+  (order mask)
+  (pick all)]
+>mask: flags, clip: int
+)");
+	cell const good[] = {cell::Integer(1)};
+	ASSERT_TRUE(PickAll(store, 0, pick_query{good, {}}).has_value());
+	for (int64_t bad : {INT64_C(-1), INT64_C(0x100000000)})
+	{
+		cell const key[] = {cell::Integer(bad)};
+		auto picked = PickAll(store, 0, pick_query{key, {}});
+		ASSERT_FALSE(picked.has_value()) << bad;
+		EXPECT_TRUE(Mentions(picked.error().format(), "mask")) << picked.error().format();
+	}
+}
+
 TEST(PickBest, AHeldVersionPicksItsOwnRows)
 {
 	relation_store store = StoreFrom(kRanked);
 	ASSERT_TRUE(LoadRanked(store, {{1, 0, 10}}).has_value());
 	auto held = store.Version(0);
-	ASSERT_TRUE(held.has_value());
 	ASSERT_TRUE(LoadRanked(store, {{1, 0, 20}}).has_value());
 	cell const keys[]   = {cell::Integer(1)};
 	cell const inputs[] = {cell::Integer(0)};
-	auto old = PickBest(**held, pick_query{keys, inputs});
+	auto old = PickBest(*held, pick_query{keys, inputs});
 	ASSERT_TRUE(old.has_value() && *old);
-	auto clip = (*held)->Value(**old, 2);
-	ASSERT_TRUE(clip.has_value()) << RefusalOf(clip);
-	EXPECT_EQ(clip->i, 10);
+	auto clip = held->Value(**old, 2);
+	EXPECT_EQ(clip.i, 10);
 	EXPECT_EQ(BestClip(store, 1, 0), 20);
-}
-
-TEST(PickBest, AWritableTableCannotBePicked)
-{
-	// A writable table cannot be declared in a file, so it is built from commands.
-	add_column const   columns[] = {{"x", column_type::Int}};
-	create_table const live{"live", columns};
-	auto               built = BuildSchema(std::span<create_table const>(&live, 1));
-	ASSERT_TRUE(built.has_value()) << built.error().format();
-	relation_store store(std::move(*built));
-	auto picked = PickBest(store, 0, pick_query{});
-	ASSERT_FALSE(picked.has_value());
 }
 
 namespace
@@ -470,7 +470,7 @@ TEST(PickAll, OrderAcrossOwnersSurvivesAnIdenticalReload)
 		std::vector<int64_t> out;
 		for (size_t r : *rows)
 		{
-			out.push_back(store.Value(0, r, 1)->i);
+			out.push_back(store.Value(0, r, 1).i);
 		}
 		return out;
 	};
@@ -499,18 +499,6 @@ TEST(PickPolicy, NanIsRefusedForARangedInputInEveryPolicy)
 	relation_store ord = store("or");
 	EXPECT_TRUE(Mentions(RefusalOf(PickAll(all, 0, pick_query{keys, inputs})), "is NaN"));
 	EXPECT_TRUE(Mentions(RefusalOf(PickOr(ord, 0, pick_query{keys, inputs})), "is NaN"));
-}
-
-TEST(PickPolicy, EachTableIsPickedOneWay)
-{
-	relation_store phase = PhaseStore();
-	cell const keys[]   = {cell::Integer(2)};
-	cell const inputs[] = {cell::Real(0.1)};
-	EXPECT_TRUE(Mentions(RefusalOf(PickBest(phase, 0, pick_query{keys, inputs})), "not picked with best"));
-	EXPECT_TRUE(Mentions(RefusalOf(PickAll(phase, 0, pick_query{keys, inputs})), "not picked with all"));
-	relation_store ranked = StoreFrom(kRanked);
-	cell const mode[] = {cell::Integer(0)};
-	EXPECT_TRUE(Mentions(RefusalOf(PickOr(ranked, 0, pick_query{keys, mode})), "not picked with or"));
 }
 
 namespace
@@ -550,8 +538,7 @@ int64_t TwoKeyClip(relation_store const& store, int64_t a, int64_t b, int64_t mo
 		return -1;
 	}
 	auto clip = store.Value(0, **picked, 3);
-	EXPECT_TRUE(clip.has_value()) << RefusalOf(clip);
-	return clip ? clip->i : -1;
+	return clip.i;
 }
 
 }
@@ -666,8 +653,7 @@ int64_t BandClip(relation_store const& store, int64_t label, int64_t mode, doubl
 		return -1;
 	}
 	auto clip = store.Value(0, **picked, 4);
-	EXPECT_TRUE(clip.has_value()) << RefusalOf(clip);
-	return clip ? clip->i : -1;
+	return clip.i;
 }
 
 closure Never()

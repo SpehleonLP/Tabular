@@ -1066,7 +1066,7 @@ int64_t ValueAt(table_rows const& rows, uint32_t row, uint32_t column)
 // domain; an or or a weighted table declares none, so its key is over its rows.
 // Rows-declared keys then contribute the sub-tuples the rows name, crossed
 // with the rest, as a load's domain does.
-tl::expected<void, ErrorContext> ClauseDomain(machine_def const& def, resolved_clause const& clause,
+void ClauseDomain(machine_def const& def, resolved_clause const& clause,
 	std::span<detail::prepared_clause const> earlier, relation_store const& store, watch_list& watch,
 	detail::key_domains& out)
 {
@@ -1142,18 +1142,12 @@ tl::expected<void, ErrorContext> ClauseDomain(machine_def const& def, resolved_c
 		counted_ptr<TableVersion const> foreign;
 		if (declared.kind == domain_kind::Column)
 		{
-			auto version = store.Version(declared.table);
-			if (!version)
-			{
-				return tl::make_unexpected(std::move(version.error()));
-			}
-			foreign = *version;
+			foreign = store.Version(declared.table);
 			watch.Add(declared.table, *foreign);
 		}
 		detail::DeclaredDomain(declared, foreign ? &version_access::Def(*foreign) : nullptr,
 			foreign ? &version_access::Rows(*foreign) : nullptr, k, out);
 	}
-	return {};
 }
 
 // Cuts domains to the tuples version has rows for, in order.
@@ -1169,8 +1163,8 @@ void KeepTuplesWithRuns(TableVersion const& version, detail::key_domains& domain
 		{
 			key[k] = cell::Integer(tuple[k]);
 		}
-		auto run = version.FindOrdered(key);
-		if (!run || run->first == run->last)
+		row_range const run = version.FindOrdered(key);
+		if (run.first == run.last)
 		{
 			continue;
 		}
@@ -1186,22 +1180,13 @@ tl::expected<detail::prepared_clause, ErrorContext> ProveClause(machine_def cons
 	std::vector<run_note>* report)
 {
 	table_def const& t = store.definition().tables()[clause.table];
-	auto version = store.Version(clause.table);
-	if (!version)
-	{
-		return tl::make_unexpected(std::move(version.error()));
-	}
-	watch.Add(clause.table, **version);
 	detail::prepared_clause out;
-	out.version = *version;
+	out.version = store.Version(clause.table);
+	watch.Add(clause.table, *out.version);
 	table_rows const& rows = version_access::Rows(*out.version);
 
 	detail::key_domains domains;
-	auto domain = ClauseDomain(def, clause, earlier, store, watch, domains);
-	if (!domain)
-	{
-		return tl::make_unexpected(std::move(domain.error()));
-	}
+	ClauseDomain(def, clause, earlier, store, watch, domains);
 	detail::ResolveDomain(rows, domains);
 	// An override's or a bridge's table need not be total (Part 4, and owner
 	// 2026-11-20 for a bridge): a tuple its rows have no run for is a miss at run

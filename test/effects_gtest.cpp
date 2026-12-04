@@ -549,9 +549,8 @@ TEST(FallThroughKey, ABlankCellIsAllowedOnlyInAFallThroughKey)
 {
 	effects_fixture f(kGrazer, {kBrainRows, kEnterRows, kExitRows});
 	ASSERT_TRUE(f.machine);
-	auto blank = f.store.Value(Brain, 0, 1);
-	ASSERT_TRUE(blank.has_value()) << RefusalOf(blank);
-	EXPECT_EQ(blank->i, 0) << "idle's first row, event blank";
+	cell const blank = f.store.Value(Brain, 0, 1);
+	EXPECT_EQ(blank.i, 0) << "idle's first row, event blank";
 	// The same blank in mode is refused, as every other blank value cell is.
 	csv_rows load;
 	load.table     = Brain;
@@ -1469,8 +1468,7 @@ TEST(FallThroughKey, APivotedTablesBlankCellIsTheBlank)
 		{
 			return "";
 		}
-		auto text = store.StringAt(0, **picked, 3);
-		return text ? std::string(std::string_view(*text)) : std::string();
+		return std::string(std::string_view(store.StringAt(0, **picked, 3)));
 	};
 	EXPECT_EQ(clip(0), "plain");
 	EXPECT_EQ(clip(Hash("hit")), "hurt");

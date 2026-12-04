@@ -47,8 +47,7 @@ std::string Load(relation_store& store, std::string_view text, uint64_t owner = 
 std::string CommandOf(relation_store const& store, size_t row)
 {
 	auto command = store.CommandAt(0, row, 1);
-	EXPECT_TRUE(command.has_value()) << (command ? std::string() : command.error().format());
-	return command ? std::string(*command) : std::string();
+	return std::string(command);
 }
 
 }
@@ -67,7 +66,7 @@ TEST(SuffixCsv, TheCellsAreOneListOfCommands)
 	// Rows sort by hash; find each by its key.
 	for (size_t r = 0; r < 3; ++r)
 	{
-		int64_t const mode = store.Value(0, r, 0)->i;
+		int64_t const mode = store.Value(0, r, 0).i;
 		if (mode == Hash("eat"))
 		{
 			EXPECT_EQ(CommandOf(store, r), "((anim chew) (message food \"eat\"))");
@@ -104,7 +103,7 @@ TEST(SuffixCsv, AnEmptySuffixIsTheEmptyList)
 	ASSERT_EQ(store.RowCount(0), 4u);
 	for (size_t r = 0; r < 4; ++r)
 	{
-		if (store.Value(0, r, 0)->i != Hash("eat"))
+		if (store.Value(0, r, 0).i != Hash("eat"))
 		{
 			EXPECT_EQ(CommandOf(store, r), "()") << "no suffix cell, a blank one or only padding: nothing to do";
 		}
@@ -231,9 +230,9 @@ from, phase, mode, to, steps: command
 		"bridge.csv"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
 	ASSERT_EQ(store.RowCount(0), 3u);
-	EXPECT_EQ(*store.CommandAt(0, 0, 4), "((message this hard-land) :lock hard-land :unlock stand-from-hard-land idle)");
-	EXPECT_EQ(*store.CommandAt(0, 1, 4), "(HeadDown)");
-	EXPECT_EQ(*store.CommandAt(0, 2, 4), "(HeadUp (message this \"chewed\"))");
+	EXPECT_EQ(store.CommandAt(0, 0, 4), "((message this hard-land) :lock hard-land :unlock stand-from-hard-land idle)");
+	EXPECT_EQ(store.CommandAt(0, 1, 4), "(HeadDown)");
+	EXPECT_EQ(store.CommandAt(0, 2, 4), "(HeadUp (message this \"chewed\"))");
 }
 
 // The store checks the shape whichever surface writes the row.
@@ -298,9 +297,9 @@ id: int, speed: double, steps: command
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "speed, id, steps\n1.5, 7, (go, fast), (stop)\n", "moves.csv"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
 	ASSERT_EQ(store.RowCount(0), 1u);
-	EXPECT_EQ(store.Value(0, 0, 0)->i, 7);
-	EXPECT_EQ(store.Value(0, 0, 1)->d, 1.5);
-	EXPECT_EQ(*store.CommandAt(0, 0, 2), "((go fast) (stop))") << "the cell boundary inside (go fast) means nothing";
+	EXPECT_EQ(store.Value(0, 0, 0).i, 7);
+	EXPECT_EQ(store.Value(0, 0, 1).d, 1.5);
+	EXPECT_EQ(store.CommandAt(0, 0, 2), "((go fast) (stop))") << "the cell boundary inside (go fast) means nothing";
 }
 
 TEST(SuffixSchema, TheSuffixIsOneMoreCommandColumnAfterTheDeclaredOnes)
@@ -377,7 +376,7 @@ on_spawn: command, id: int
 	for (size_t r = 0; r < 4; ++r)
 	{
 		auto command = store.CommandAt(0, r, 0);
-		got.push_back(command ? std::string(*command) : command.error().format());
+		got.push_back(std::string(command));
 	}
 	EXPECT_EQ(got, (std::vector<std::string>{"((anim chew))", "((anim chew))", "()", "(idle)"}));
 	auto blank = LoadCsv(store, csv_rows{0, 1, "id, on_spawn\n1,\n", "plain.csv"});

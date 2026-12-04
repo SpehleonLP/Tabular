@@ -231,9 +231,7 @@ cell ValueOf(TableVersion const& version, size_t row, std::string_view column)
 	{
 		if (version.definition().columns[c].name == column)
 		{
-			auto value = version.Value(row, c);
-			EXPECT_TRUE(value.has_value()) << RefusalOf(value);
-			return value ? *value : cell::Integer(0);
+			return version.Value(row, c);
 		}
 	}
 	ADD_FAILURE() << "no column " << column;
@@ -366,12 +364,11 @@ TEST(GrazerStep, TheEntryClausePicksTheEnteredStatesRowAndReturnsItsCommand)
 	clause_answer const entry = grazer.Answer(trigger::Entry, 0);
 	ASSERT_EQ(entry.outcome, clause_outcome::Answered);
 	TableVersion const& enter = f.Version(trigger::Entry, 0);
-	auto command = enter.CommandAt(entry.row, uint32_t(enter.definition().columns.size() - 1));
-	ASSERT_TRUE(command.has_value()) << RefusalOf(command);
-	EXPECT_EQ(*command, "((anim run))");
+	std::string_view const command = enter.CommandAt(entry.row, uint32_t(enter.definition().columns.size() - 1));
+	EXPECT_EQ(command, "((anim run))");
 	ASSERT_EQ(results.size(), 1u);
 	EXPECT_EQ(results[0].list, trigger::Entry);
-	EXPECT_EQ(results[0].command, *command);
+	EXPECT_EQ(results[0].command, command);
 }
 
 TEST(GrazerStep, ACornerCheckThatCannotAnswerHoldsTheBrain)
@@ -1089,9 +1086,8 @@ TEST(StepParity, TheSpecGrazerMatchesPickBestStepByStep)
 		// on the blank run itself. Whether the value has a run of its own is
 		// read off the version, for fellThrough.
 		std::vector<cell> const keys = {before, cell::Integer(host.message)};
-		auto const run = brain.FindOrdered(keys);
-		ASSERT_TRUE(run.has_value()) << RefusalOf(run);
-		bool const falls   = host.message != 0 && run->first == run->last;
+		row_range const run = brain.FindOrdered(keys);
+		bool const falls   = host.message != 0 && run.first == run.last;
 		std::vector<cell> const inputs = {cell::Real(host.energy), cell::Integer(host.food_near)};
 		auto const oracle = PickBest(brain, pick_query{keys, inputs, &host});
 		Step(grazer, &host, uint64_t(i));

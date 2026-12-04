@@ -58,15 +58,13 @@ tl::expected<void, ErrorContext> InsertFlags(relation_store& store, uint64_t own
 int64_t IntAt(relation_store const& store, uint32_t table, size_t row, uint32_t column)
 {
 	auto v = store.Value(table, row, column);
-	EXPECT_TRUE(v.has_value());
-	return v ? v->i : INT64_MIN;
+	return v.i;
 }
 
 double RealAt(relation_store const& store, uint32_t table, size_t row, uint32_t column)
 {
 	auto v = store.Value(table, row, column);
-	EXPECT_TRUE(v.has_value());
-	return v ? v->d : -1.0;
+	return v.d;
 }
 
 }
@@ -229,15 +227,6 @@ TEST(RelationStore, HashOutOfRangeIsRefused)
 
 	EXPECT_FALSE(store.Insert(spawn_row(1, INT64_C(0x100000000), 0, 0, 0).row).has_value());
 	EXPECT_EQ(store.RowCount(0), 1u);
-}
-
-TEST(RelationStore, ValueOfABadAddressIsRefused)
-{
-	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row).has_value());
-	EXPECT_FALSE(store.Value(5, 0, 0).has_value());
-	EXPECT_FALSE(store.Value(0, 1, 0).has_value());
-	EXPECT_FALSE(store.Value(0, 0, 4).has_value());
 }
 
 TEST(RelationStore, MovedStoreKeepsItsRows)
@@ -433,8 +422,7 @@ TEST(RelationStore, CommandTextIsCopied)
 		text.assign("overwritten");
 	}
 	auto command = store.CommandAt(0, 0, 2);
-	ASSERT_TRUE(command.has_value()) << command.error().message;
-	EXPECT_EQ(*command, "(message :what \"panic\")");
+	EXPECT_EQ(command, "(message :what \"panic\")");
 }
 
 TEST(RelationStore, ConditionsAndCommandsFollowTheirRowsWhenSorted)
@@ -449,9 +437,9 @@ TEST(RelationStore, ConditionsAndCommandsFollowTheirRowsWhenSorted)
 
 	ASSERT_EQ(store.RowCount(0), 2u);
 	int64_t fifteen = 15;
-	EXPECT_EQ(*store.CommandAt(0, 0, 2), "(a)");
+	EXPECT_EQ(store.CommandAt(0, 0, 2), "(a)");
 	EXPECT_TRUE(*store.Holds(0, 0, 1, &fifteen));
-	EXPECT_EQ(*store.CommandAt(0, 1, 2), "(c)");
+	EXPECT_EQ(store.CommandAt(0, 1, 2), "(c)");
 	EXPECT_FALSE(*store.Holds(0, 1, 1, &fifteen));
 }
 
@@ -493,23 +481,6 @@ TEST(RelationStore, InsertTakesANullFunctionAsNoCondition)
 	EXPECT_TRUE(*holds);
 	EXPECT_FALSE(InsertRule(store, 1, 11, closure{nullptr, nullptr, [](void*) {}}, "(a)").has_value())
 		<< "a release with no function is refused";
-}
-
-TEST(RelationStore, WrongColumnKindIsRefused)
-{
-	int released = 0;
-	relation_store store = MakeRules();
-	ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(0, &released), "(a)").has_value());
-	int64_t zero = 0;
-
-	auto conditionAsValue = store.Value(0, 0, 1);
-	ASSERT_FALSE(conditionAsValue.has_value());
-	EXPECT_TRUE(Mentions(conditionAsValue.error().message, "'when'")) << conditionAsValue.error().message;
-
-	EXPECT_FALSE(store.Holds(0, 0, 0, &zero).has_value());
-	EXPECT_FALSE(store.Holds(0, 0, 2, &zero).has_value());
-	EXPECT_FALSE(store.CommandAt(0, 0, 1).has_value());
-	EXPECT_FALSE(store.Value(0, 0, 2).has_value());
 }
 
 TEST(RelationStore, InsertRefusesAnEmptyCommand)

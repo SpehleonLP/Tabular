@@ -145,8 +145,7 @@ TEST(RelationGeneration, AnAcceptedLoadPublishesAVersionAndRaisesItsGeneration)
 	ASSERT_TRUE(LoadIds(store, File, 1, {cell::Integer(7)}).has_value());
 	EXPECT_EQ(store.Generation(File), before[File] + 2);
 	auto version = store.Version(File);
-	ASSERT_TRUE(version.has_value());
-	EXPECT_EQ((*version)->Generation(), store.Generation(File));
+	EXPECT_EQ(version->Generation(), store.Generation(File));
 }
 
 TEST(RelationGeneration, ARefusedLoadChangesNothing)
@@ -191,6 +190,5 @@ TEST(RelationGeneration, AGridRisesOnAcceptedLoadsAndStaysOnRefusedOnes)
 	ASSERT_TRUE(LoadArray(store, 1, 10).has_value());
 	EXPECT_GT(store.Generation(Array), loaded);
 	auto grid = store.Grid(Array);
-	ASSERT_TRUE(grid.has_value());
-	EXPECT_EQ((*grid)->Generation(), store.Generation(Array));
+	EXPECT_EQ(grid->Generation(), store.Generation(Array));
 }

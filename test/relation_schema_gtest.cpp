@@ -101,15 +101,8 @@ TEST(RelationSchema, FindTableAndColumnByName)
 	ASSERT_TRUE(column.has_value());
 	EXPECT_EQ(*column, 3u);
 
-	auto missingTable = s->FindTable("nope");
-	ASSERT_FALSE(missingTable.has_value());
-	EXPECT_TRUE(Mentions(missingTable.error().message, "nope")) << missingTable.error().message;
-
-	auto missingColumn = s->FindColumn(*table, "z");
-	ASSERT_FALSE(missingColumn.has_value());
-	EXPECT_TRUE(Mentions(missingColumn.error().message, "'z'")) << missingColumn.error().message;
-
-	EXPECT_FALSE(s->FindColumn(7, "x").has_value());
+	EXPECT_FALSE(s->FindTable("nope").has_value());
+	EXPECT_FALSE(s->FindColumn(*table, "z").has_value());
 }
 
 TEST(RelationSchema, DuplicateTableNameIsRefused)

@@ -42,9 +42,8 @@ TEST(RelationColumns, Vec2RoundTripsThroughLoad)
 	cell const values[] = {cell::Integer(1), cell::Vector(0.25f, 0.5f)};
 	ASSERT_TRUE(store.Load(load_rows{.table = 0, .owner = 1, .count = 1, .values = values}).has_value());
 	auto at = store.Value(0, 0, 1);
-	ASSERT_TRUE(at.has_value());
-	EXPECT_EQ(at->v[0], 0.25f);
-	EXPECT_EQ(at->v[1], 0.5f);
+	EXPECT_EQ(at.v[0], 0.25f);
+	EXPECT_EQ(at.v[1], 0.5f);
 }
 
 TEST(RelationColumns, Vec2IsNeitherAKeyNorInAnOrder)
@@ -94,10 +93,9 @@ TEST(RelationColumns, AStringOutlivesTheTextItWasLoadedFrom)
 	ASSERT_TRUE(store.Load(load_rows{0, 1, 1, values, {}, nullptr, {}, strings}).has_value());
 	text.assign("XXXXXX");
 	auto name = store.StringAt(0, 0, 0);
-	ASSERT_TRUE(name.has_value()) << name.error().message;
-	EXPECT_EQ(std::string_view(*name), "forest");
-	auto version = *store.Version(0);
-	EXPECT_EQ(std::string_view(*version->StringAt(0, 0)), "forest");
+	EXPECT_EQ(std::string_view(name), "forest");
+	auto version = store.Version(0);
+	EXPECT_EQ(std::string_view(version->StringAt(0, 0)), "forest");
 }
 
 TEST(RelationColumns, AStringKeyIsFoundByContent)
@@ -107,9 +105,9 @@ TEST(RelationColumns, AStringKeyIsFoundByContent)
 	string_in const strings[] = {std::string_view("meadow"), std::string_view("moor")};
 	ASSERT_TRUE(store.Load(load_rows{0, 1, 2, values, {}, nullptr, {}, strings}).has_value());
 	std::string probe = std::string("mo") + "or";
-	EXPECT_EQ(*store.Find(0, 0, std::string_view(probe)), std::vector<size_t>{1});
-	EXPECT_EQ(*(*store.Version(0))->Find(0, std::string_view("meadow")), std::vector<size_t>{0});
-	EXPECT_TRUE(store.Find(0, 0, std::string_view("marsh"))->empty());
+	EXPECT_EQ(store.Find(0, 0, std::string_view(probe)), std::vector<size_t>{1});
+	EXPECT_EQ(store.Version(0)->Find(0, std::string_view("meadow")), std::vector<size_t>{0});
+	EXPECT_TRUE(store.Find(0, 0, std::string_view("marsh")).empty());
 }
 
 TEST(RelationColumns, AnInternedCountedStringIsStoredAsTheSameHandle)
@@ -117,12 +115,12 @@ TEST(RelationColumns, AnInternedCountedStringIsStoredAsTheSameHandle)
 	relation_store store = Places(false);
 	counted_string const shared = counted_string::MakeShared(std::string_view("meadow"));
 	ASSERT_TRUE(InsertPlace(store, 1, shared, 1).has_value());
-	EXPECT_EQ(store.StringAt(0, 0, 0)->ptr_compare(shared), 0);
+	EXPECT_EQ(store.StringAt(0, 0, 0).ptr_compare(shared), 0);
 
 	counted_string const unique = counted_string::MakeUnique(std::string_view("moor"));
 	ASSERT_TRUE(InsertPlace(store, 1, unique, 2).has_value());
-	EXPECT_NE(store.StringAt(0, 1, 0)->ptr_compare(unique), 0) << "a unique string is interned by content";
-	EXPECT_EQ(*store.Find(0, 0, std::string_view(unique)), std::vector<size_t>{1});
+	EXPECT_NE(store.StringAt(0, 1, 0).ptr_compare(unique), 0) << "a unique string is interned by content";
+	EXPECT_EQ(store.Find(0, 0, std::string_view(unique)), std::vector<size_t>{1});
 }
 
 TEST(RelationColumns, StringKeyFollowsRowsShiftedByAnOrderedInsert)
@@ -130,8 +128,8 @@ TEST(RelationColumns, StringKeyFollowsRowsShiftedByAnOrderedInsert)
 	relation_store store = Places(false);
 	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("b"), 2).has_value());
 	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("a"), 1).has_value());   // lands before "b"
-	EXPECT_EQ(*store.Find(0, 0, std::string_view("a")), std::vector<size_t>{0});
-	EXPECT_EQ(*store.Find(0, 0, std::string_view("b")), std::vector<size_t>{1});
+	EXPECT_EQ(store.Find(0, 0, std::string_view("a")), std::vector<size_t>{0});
+	EXPECT_EQ(store.Find(0, 0, std::string_view("b")), std::vector<size_t>{1});
 }
 
 TEST(RelationColumns, WritableStringsSurviveRetractingAnotherOwner)
@@ -141,17 +139,17 @@ TEST(RelationColumns, WritableStringsSurviveRetractingAnotherOwner)
 	ASSERT_TRUE(InsertPlace(store, 2, std::string_view("gone"), 2).has_value());
 	store.Retract(retract_owner{2});
 	ASSERT_EQ(store.RowCount(0), 1u);
-	EXPECT_EQ(std::string_view(*store.StringAt(0, 0, 0)), "kept");
-	EXPECT_EQ(*store.Find(0, 0, std::string_view("kept")), std::vector<size_t>{0});
-	EXPECT_TRUE(store.Find(0, 0, std::string_view("gone"))->empty());
+	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "kept");
+	EXPECT_EQ(store.Find(0, 0, std::string_view("kept")), std::vector<size_t>{0});
+	EXPECT_TRUE(store.Find(0, 0, std::string_view("gone")).empty());
 }
 
 TEST(RelationColumns, EmptyStringIsStoredAndFound)
 {
 	relation_store store = Places(false);
 	ASSERT_TRUE(InsertPlace(store, 1, std::string_view(""), 1).has_value());
-	EXPECT_EQ(std::string_view(*store.StringAt(0, 0, 0)), "");
-	EXPECT_EQ(*store.Find(0, 0, std::string_view("")), std::vector<size_t>{0});
+	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "");
+	EXPECT_EQ(store.Find(0, 0, std::string_view("")), std::vector<size_t>{0});
 }
 
 // CSV cells are views into the file, so a cell is a prefix of everything after it: storing
@@ -162,11 +160,11 @@ TEST(RelationColumns, AStringViewIntoALongerBufferKeepsItsLength)
 	auto whole = counted_string::MakeShared(buffer);
 	relation_store store = Places(false);
 	ASSERT_TRUE(InsertPlace(store, 1, std::string_view(buffer).substr(0, 29), 1).has_value());
-	EXPECT_EQ(std::string_view(*store.StringAt(0, 0, 0)), "relation-columns-prefix-probe");
-	EXPECT_EQ(*store.Find(0, 0, std::string_view("relation-columns-prefix-probe")), std::vector<size_t>{0});
+	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "relation-columns-prefix-probe");
+	EXPECT_EQ(store.Find(0, 0, std::string_view("relation-columns-prefix-probe")), std::vector<size_t>{0});
 }
 
-TEST(RelationColumns, AStringIsNotInAnOrderAndNotAValue)
+TEST(RelationColumns, AStringIsNotInAnOrder)
 {
 	add_column const columns[] = {{"name", column_type::String, false}};
 	uint32_t const   first[]   = {0};
@@ -174,10 +172,4 @@ TEST(RelationColumns, AStringIsNotInAnOrderAndNotAValue)
 	auto inOrder = OneTable(columns, &order, false);
 	ASSERT_FALSE(inOrder.has_value());
 	EXPECT_TRUE(Mentions(inOrder.error().message, "cannot be in an order")) << inOrder.error().message;
-
-	relation_store store = Places(false);
-	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("a"), 1).has_value());
-	EXPECT_FALSE(store.Value(0, 0, 0).has_value()) << "a string column is read with StringAt";
-	EXPECT_FALSE(store.Find(0, 0, cell::Integer(0)).has_value()) << "a string key is looked up by text";
-	EXPECT_FALSE(store.StringAt(0, 0, 1).has_value()) << "column 1 is an int";
 }

@@ -113,8 +113,7 @@ int64_t ZoneClip(relation_store const& store, double previous, double now)
 	{
 		return -1;
 	}
-	auto clip = store.Value(0, **picked, 2);
-	return clip ? clip->i : -1;
+	return store.Value(0, **picked, 2).i;
 }
 
 }
@@ -284,20 +283,12 @@ TEST(EdgePick, PickBestHoldsAnEdgeOnlyWhenTheInputCrossedIntoItsBand)
 	EXPECT_EQ(ZoneClip(store, -5, -1), 11);
 }
 
-TEST(EdgePick, APickOfAnEdgeTableNeedsThePreviousInputsAndChecksThem)
+TEST(EdgePick, APickOfAnEdgeTableChecksThePreviousInputs)
 {
 	relation_store store = StoreFrom(kZone);
 	ASSERT_EQ(RefusalOf(LoadText(store, 0, "label,zone,clip\n1,0.4..0.5,10\n1,,11\n")), "(accepted)");
 	cell const keys[]   = {cell::Integer(1)};
 	cell const inputs[] = {cell::Real(0.45)};
-	// The wrong-sized, non-empty span first: without the size check it would
-	// read in bounds and answer, so a missing check fails here, by assertion,
-	// before the empty span below could be read past its end.
-	cell const two[] = {cell::Real(0.1), cell::Real(0.1)};
-	std::string const wrongSize = RefusalOf(PickBest(store, 0, pick_query{keys, inputs, nullptr, two}));
-	ASSERT_TRUE(Mentions(wrongSize, "given 2 previous inputs")) << wrongSize;
-	std::string const none = RefusalOf(PickBest(store, 0, pick_query{keys, inputs}));
-	ASSERT_TRUE(Mentions(none, "a pick of 'zone' reads an edge and was given 0 previous inputs; the table declares 1")) << none;
 	cell const nan[] = {cell::Real(kNaN)};
 	std::string const refused = RefusalOf(PickBest(store, 0, pick_query{keys, inputs, nullptr, nan}));
 	EXPECT_TRUE(Mentions(refused, "input 'zone' of 'zone' is NaN")) << refused;
@@ -357,7 +348,6 @@ TEST(EdgePick, PickOrAndPickAllReadEdgesToo)
 	auto all = PickAll(store, 1, pick_query{{}, inputs, nullptr, previous_});
 	ASSERT_TRUE(all.has_value()) << RefusalOf(all);
 	EXPECT_EQ(*all, (std::vector<size_t>{0, 1, 2}));
-	EXPECT_FALSE(PickAll(store, 1, pick_query{{}, inputs}).has_value()) << "no previous inputs";
 }
 
 // ---- Machines ----------------------------------------------------------------------
@@ -755,7 +745,6 @@ void WalkParity(std::string_view source, uint64_t seed)
 	ASSERT_TRUE(f.binding);
 	auto walk  = f.store.Version(0);
 	auto pulse = f.store.Version(1);
-	ASSERT_TRUE(walk && pulse);
 	std::mt19937_64 rng(seed);
 	edge_host       host;
 	host.threat     = 0.1;
@@ -774,8 +763,8 @@ void WalkParity(std::string_view source, uint64_t seed)
 		// walk's two bands read the threat, each through its own input.
 		cell const walkInputs[]   = {inputs[0], inputs[0]};
 		cell const walkPrevious[] = {previous[0], previous[0]};
-		auto const oracle = PickBest(**walk, pick_query{keys, walkInputs, nullptr, walkPrevious});
-		auto const ored   = PickOr(**pulse, pick_query{{}, inputs, nullptr, previous});
+		auto const oracle = PickBest(*walk, pick_query{keys, walkInputs, nullptr, walkPrevious});
+		auto const ored   = PickOr(*pulse, pick_query{{}, inputs, nullptr, previous});
 		Step(walker, &host, uint64_t(i));
 		auto where = [&]() { return "step " + std::to_string(i) + " x " + std::to_string(host.threat) + " previous "
 			+ std::to_string(last) + " "; };
@@ -824,7 +813,6 @@ TEST(EdgeParity, TwoInputsWalkedTogetherMatchPickBestStepByStep)
 	edge_fixture f = Startle();
 	ASSERT_TRUE(f.binding);
 	auto startle = f.store.Version(0);
-	ASSERT_TRUE(startle.has_value());
 	std::mt19937_64 rng(0x2d);
 	edge_host       host;
 	instance        grazer = CreateInstance(*f.binding, 1, 0, &host);
@@ -840,7 +828,7 @@ TEST(EdgeParity, TwoInputsWalkedTogetherMatchPickBestStepByStep)
 		cell const keys[]     = {before};
 		cell const inputs[]   = {cell::Real(host.threat), cell::Real(host.energy)};
 		cell const previous[] = {cell::Real(lastThreat), cell::Real(lastEnergy)};
-		auto const oracle     = PickBest(**startle, pick_query{keys, inputs, nullptr, previous});
+		auto const oracle     = PickBest(*startle, pick_query{keys, inputs, nullptr, previous});
 		Step(grazer, &host, uint64_t(i));
 		auto where = [&]() { return "step " + std::to_string(i) + " threat " + std::to_string(host.threat) + " from "
 			+ std::to_string(lastThreat) + " energy " + std::to_string(host.energy) + " "; };
@@ -890,7 +878,6 @@ TEST(EdgeParity, ARankedEdgeRowThatDoesNotHoldFallsToTheGroupBelow)
 	edge_fixture f(kRanked, {kRankedRows});
 	ASSERT_TRUE(f.binding);
 	auto ranked = f.store.Version(0);
-	ASSERT_TRUE(ranked.has_value());
 	edge_host host;
 	instance  ranker = CreateInstance(*f.binding, 1, 0, &host);
 	double    last   = host.threat;
@@ -899,7 +886,7 @@ TEST(EdgeParity, ARankedEdgeRowThatDoesNotHoldFallsToTheGroupBelow)
 		cell const keys[]     = {ranker.State(0)};
 		cell const inputs[]   = {cell::Real(now), cell::Integer(1)};
 		cell const previous[] = {cell::Real(last), cell::Integer(1)};
-		auto const oracle     = PickBest(**ranked, pick_query{keys, inputs, nullptr, previous});
+		auto const oracle     = PickBest(*ranked, pick_query{keys, inputs, nullptr, previous});
 		host.threat = now;
 		Step(ranker, &host, at);
 		last = now;
@@ -942,12 +929,11 @@ TEST(EdgeParity, APivotedOrTableWithAnEdgeCellsColumnPicksAndStepsAlike)
 	edge_fixture f(kPivotedPulse, {"Low,High\n0.40..0.42,\n0..0.2,0.6..1\n"}, {0});
 	ASSERT_TRUE(f.binding);
 	auto pulse = f.store.Version(0);
-	ASSERT_TRUE(pulse.has_value());
 	auto bits = [&](double previous, double now)
 	{
 		cell const inputs[]    = {cell::Real(now)};
 		cell const previous_[] = {cell::Real(previous)};
-		auto ored = PickOr(**pulse, pick_query{{}, inputs, nullptr, previous_});
+		auto ored = PickOr(*pulse, pick_query{{}, inputs, nullptr, previous_});
 		EXPECT_TRUE(ored.has_value()) << RefusalOf(ored);
 		return ored ? *ored : 0xFFFFFFFFu;
 	};
@@ -965,7 +951,7 @@ TEST(EdgeParity, APivotedOrTableWithAnEdgeCellsColumnPicksAndStepsAlike)
 		host.threat = WalkValue(rng, host.threat);
 		cell const inputs[]    = {cell::Real(host.threat)};
 		cell const previous[]  = {cell::Real(last)};
-		auto const ored        = PickOr(**pulse, pick_query{{}, inputs, nullptr, previous});
+		auto const ored        = PickOr(*pulse, pick_query{{}, inputs, nullptr, previous});
 		Step(pulser, &host, uint64_t(i));
 		clause_answer const got = pulser.Answer(trigger::Step, 0);
 		if (ored)

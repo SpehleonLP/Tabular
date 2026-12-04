@@ -239,7 +239,8 @@ tl::expected<void, ErrorContext> LoadCsv(relation_store& store, csv_rows const& 
 		auto             found = store.definition().FindColumn(command.table, name);
 		if (!found)
 		{
-			return tl::make_unexpected(std::move(found.error()).with(label(file.line_of_row(0))));
+			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "table '", def.name, "' has no column '", name, "'")
+				.with(label(file.line_of_row(0))));
 		}
 		if (named[*found])
 		{

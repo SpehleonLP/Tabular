@@ -214,8 +214,8 @@ TEST(GrazerMachine, TheRunDirectoryNamesVersionRowsOfEachTuplesRun)
 			for (uint32_t i = step.runs.layout.listStart[c]; i < step.runs.layout.listStart[c + 1]; ++i)
 			{
 				uint32_t const row = step.runs.layout.lists[i];
-				EXPECT_EQ(step.version->Value(row, 0)->i, step.tuples[t * 2]) << "row " << row;
-				EXPECT_EQ(step.version->Value(row, 1)->i, step.tuples[t * 2 + 1]) << "row " << row;
+				EXPECT_EQ(step.version->Value(row, 0).i, step.tuples[t * 2]) << "row " << row;
+				EXPECT_EQ(step.version->Value(row, 1).i, step.tuples[t * 2 + 1]) << "row " << row;
 				++listedRows;
 			}
 		}

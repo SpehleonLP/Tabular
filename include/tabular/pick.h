@@ -25,6 +25,15 @@ struct pick_query
 	std::span<cell const> previous = {};
 };
 
+// A query matches the table it is given: the pick the table was declared with,
+// one key per key column, one input per declared input, and previous values
+// for a table with an edge. Each pick asserts it, since the caller reads them
+// off the table's definition. What a pick can refuse is a value: an input a
+// running script drove to NaN or to a flag set wider than 32 bits, a Hash or
+// Flags key that is not a 32-bit value (a script's signed field sign-extends),
+// or a script condition that cannot answer. PickWeighted has no inputs and no
+// conditions, so a bad key is all it can refuse.
+//
 // A row holds when every band holds for its input and its script condition,
 // if any, holds; bands are tested first. A script condition that cannot answer
 // fails the pick with its error: it is never read as "does not hold".

@@ -8,12 +8,6 @@
 
 using namespace tabular;
 
-// The message mentions the text: errors must name what they refuse.
-static bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 namespace
 {
 
@@ -52,16 +46,14 @@ tl::expected<void, ErrorContext> Spawn(relation_store& store, uint64_t owner, in
 
 int64_t IntAt(relation_store const& store, size_t row, uint32_t column)
 {
-	auto v = store.Value(0, row, column);
-	EXPECT_TRUE(v.has_value());
-	return v ? v->i : INT64_MIN;
+	cell const v = store.Value(0, row, column);
+	return v.i;
 }
 
 double RealAt(relation_store const& store, size_t row, uint32_t column)
 {
-	auto v = store.Value(0, row, column);
-	EXPECT_TRUE(v.has_value());
-	return v ? v->d : -1.0;
+	cell const v = store.Value(0, row, column);
+	return v.d;
 }
 
 }
@@ -74,12 +66,10 @@ TEST(RelationFind, FindsEveryRowWithTheKeyInRowOrder)
 	ASSERT_TRUE(Spawn(store, 2, 20, 500, 0, 0).has_value());
 
 	auto bySection = store.Find(0, 1, cell::Integer(500));
-	ASSERT_TRUE(bySection.has_value()) << bySection.error().message;
-	EXPECT_EQ(*bySection, (std::vector<size_t>{0, 2}));
+	EXPECT_EQ(bySection, (std::vector<size_t>{0, 2}));
 
 	auto byPackage = store.Find(0, 0, cell::Integer(10));
-	ASSERT_TRUE(byPackage.has_value());
-	EXPECT_EQ(*byPackage, (std::vector<size_t>{0, 1}));
+	EXPECT_EQ(byPackage, (std::vector<size_t>{0, 1}));
 }
 
 TEST(RelationFind, MissingKeyFindsNothing)
@@ -87,23 +77,7 @@ TEST(RelationFind, MissingKeyFindsNothing)
 	relation_store store = SpawnPoints();
 	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0).has_value());
 	auto found = store.Find(0, 1, cell::Integer(999));
-	ASSERT_TRUE(found.has_value());
-	EXPECT_TRUE(found->empty());
-}
-
-TEST(RelationFind, NonKeyColumnIsRefused)
-{
-	relation_store store = SpawnPoints();
-	auto found = store.Find(0, 2, cell::Real(0));
-	ASSERT_FALSE(found.has_value());
-	EXPECT_TRUE(Mentions(found.error().message, "'x'")) << found.error().message;
-}
-
-TEST(RelationFind, OutOfRangeTableOrColumnIsRefused)
-{
-	relation_store store = SpawnPoints();
-	EXPECT_FALSE(store.Find(3, 0, cell::Integer(0)).has_value());
-	EXPECT_FALSE(store.Find(0, 9, cell::Integer(0)).has_value());
+	EXPECT_TRUE(found.empty());
 }
 
 TEST(RelationFind, FindAfterRetractReturnsNewPositions)
@@ -116,10 +90,9 @@ TEST(RelationFind, FindAfterRetractReturnsNewPositions)
 	store.Retract(retract_owner{1});
 
 	auto found = store.Find(0, 1, cell::Integer(500));
-	ASSERT_TRUE(found.has_value());
-	EXPECT_EQ(*found, (std::vector<size_t>{0, 1}));
-	EXPECT_EQ(IntAt(store, (*found)[0], 0), 20);
-	EXPECT_EQ(IntAt(store, (*found)[1], 0), 30);
+	EXPECT_EQ(found, (std::vector<size_t>{0, 1}));
+	EXPECT_EQ(IntAt(store, found[0], 0), 20);
+	EXPECT_EQ(IntAt(store, found[1], 0), 30);
 }
 
 TEST(RelationFind, ExtremeValuesLookUpAndRetract)
@@ -131,18 +104,15 @@ TEST(RelationFind, ExtremeValuesLookUpAndRetract)
 	ASSERT_TRUE(Spawn(store, 1, 7, 7, 0, 0).has_value());
 
 	auto byHash = store.Find(0, 0, cell::Integer(highBitHash));
-	ASSERT_TRUE(byHash.has_value());
-	EXPECT_EQ(*byHash, (std::vector<size_t>{0}));
+	EXPECT_EQ(byHash, (std::vector<size_t>{0}));
 	auto byMax = store.Find(0, 1, cell::Integer(maxHash));
-	ASSERT_TRUE(byMax.has_value());
-	EXPECT_EQ(*byMax, (std::vector<size_t>{0}));
+	EXPECT_EQ(byMax, (std::vector<size_t>{0}));
 	EXPECT_EQ(store.OwnerOf(0, 0), UINT64_MAX);
 
 	store.Retract(retract_owner{UINT64_MAX});
 	EXPECT_EQ(store.RowCount(0), 1u);
 	auto gone = store.Find(0, 0, cell::Integer(highBitHash));
-	ASSERT_TRUE(gone.has_value());
-	EXPECT_TRUE(gone->empty());
+	EXPECT_TRUE(gone.empty());
 }
 
 TEST(RelationFind, NegativeIntKeysLookUp)
@@ -158,27 +128,9 @@ TEST(RelationFind, NegativeIntKeysLookUp)
 		ASSERT_TRUE(store.Insert(insert_row{0, 1, values, {}, {}}).has_value());
 	}
 	auto found = store.Find(0, 0, cell::Integer(-5));
-	ASSERT_TRUE(found.has_value()) << found.error().message;
-	EXPECT_EQ(*found, (std::vector<size_t>{1}));
+	EXPECT_EQ(found, (std::vector<size_t>{1}));
 	auto lowest = store.Find(0, 0, cell::Integer(INT64_MIN));
-	ASSERT_TRUE(lowest.has_value());
-	EXPECT_EQ(*lowest, (std::vector<size_t>{0}));
-}
-
-TEST(RelationFind, OutOfRangeHashLookupIsRefused)
-{
-	relation_store store = OrderedSpawnPoints();
-	ASSERT_TRUE(Spawn(store, 1, INT64_C(0x80000000), 500, 0, 0).has_value());
-
-	// The sign-extended spelling of the stored hash: refused, not a silent miss.
-	auto byKey = store.Find(0, 0, cell::Integer(INT64_C(-2147483648)));
-	ASSERT_FALSE(byKey.has_value());
-	EXPECT_TRUE(Mentions(byKey.error().message, "'package'")) << byKey.error().message;
-
-	cell const prefix[] = {cell::Integer(-1)};
-	auto byOrder = store.FindOrdered(0, prefix);
-	ASSERT_FALSE(byOrder.has_value());
-	EXPECT_TRUE(Mentions(byOrder.error().message, "'section'")) << byOrder.error().message;
+	EXPECT_EQ(lowest, (std::vector<size_t>{0}));
 }
 
 TEST(RelationFind, KeyLookupIsRightAfterAnInsertInTheMiddle)
@@ -201,8 +153,7 @@ TEST(RelationFind, KeyLookupIsRightAfterAnInsertInTheMiddle)
 	}
 
 	auto found = store.Find(0, 1, cell::Integer(7));
-	ASSERT_TRUE(found.has_value());
-	EXPECT_EQ(*found, (std::vector<size_t>{0, 1, 2}));
+	EXPECT_EQ(found, (std::vector<size_t>{0, 1, 2}));
 	EXPECT_EQ(IntAt(store, 1, 0), 20);
 }
 
@@ -216,20 +167,17 @@ TEST(RelationFind, OrderedPrefixFindsAContiguousRange)
 
 	cell const meadow[] = {cell::Integer(500)};
 	auto inMeadow = store.FindOrdered(0, meadow);
-	ASSERT_TRUE(inMeadow.has_value()) << inMeadow.error().message;
-	EXPECT_EQ(inMeadow->first, 0u);
-	EXPECT_EQ(inMeadow->last, 2u);
+	EXPECT_EQ(inMeadow.first, 0u);
+	EXPECT_EQ(inMeadow.last, 2u);
 
 	cell const exact[] = {cell::Integer(500), cell::Integer(20)};
 	auto one = store.FindOrdered(0, exact);
-	ASSERT_TRUE(one.has_value());
-	EXPECT_EQ(one->last - one->first, 1u);
-	EXPECT_EQ(IntAt(store, one->first, 0), 20);
+	EXPECT_EQ(one.last - one.first, 1u);
+	EXPECT_EQ(IntAt(store, one.first, 0), 20);
 
 	cell const nowhere[] = {cell::Integer(550)};
 	auto none = store.FindOrdered(0, nowhere);
-	ASSERT_TRUE(none.has_value());
-	EXPECT_EQ(none->first, none->last);
+	EXPECT_EQ(none.first, none.last);
 }
 
 TEST(RelationFind, EmptyPrefixMatchesEveryRow)
@@ -238,26 +186,8 @@ TEST(RelationFind, EmptyPrefixMatchesEveryRow)
 	ASSERT_TRUE(Spawn(store, 1, 10, 600, 0, 0).has_value());
 	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0).has_value());
 	auto all = store.FindOrdered(0, {});
-	ASSERT_TRUE(all.has_value());
-	EXPECT_EQ(all->first, 0u);
-	EXPECT_EQ(all->last, 2u);
-}
-
-TEST(RelationFind, BadOrderedLookupsAreRefused)
-{
-	relation_store unordered = SpawnPoints();
-	cell const key[] = {cell::Integer(1)};
-	auto noOrder = unordered.FindOrdered(0, key);
-	ASSERT_FALSE(noOrder.has_value());
-	EXPECT_TRUE(Mentions(noOrder.error().message, "no order")) << noOrder.error().message;
-
-	relation_store ordered = OrderedSpawnPoints();
-	cell const tooLong[] = {cell::Integer(1), cell::Integer(2), cell::Integer(3)};
-	auto longer = ordered.FindOrdered(0, tooLong);
-	ASSERT_FALSE(longer.has_value());
-	EXPECT_TRUE(Mentions(longer.error().message, "3")) << longer.error().message;
-
-	EXPECT_FALSE(ordered.FindOrdered(5, key).has_value());
+	EXPECT_EQ(all.first, 0u);
+	EXPECT_EQ(all.last, 2u);
 }
 
 // The owner's example: a package contributes spawn points, is reloaded with
@@ -280,12 +210,11 @@ TEST(RelationFind, SpawnPointsSurvivePackageReload)
 
 	cell const inMeadowKey[] = {cell::Integer(meadow)};
 	auto inMeadow = store.FindOrdered(0, inMeadowKey);
-	ASSERT_TRUE(inMeadow.has_value());
-	ASSERT_EQ(inMeadow->last - inMeadow->first, 2u);
+	ASSERT_EQ(inMeadow.last - inMeadow.first, 2u);
 	// Ordered by (section, package): package 10 (grazers) sorts before 20 (plants).
-	EXPECT_EQ(store.OwnerOf(0, inMeadow->first), grazers);
-	EXPECT_EQ(RealAt(store, inMeadow->first, 2), 9.0);
-	EXPECT_EQ(RealAt(store, inMeadow->first, 3), 9.5);
-	EXPECT_EQ(store.OwnerOf(0, inMeadow->first + 1), plants);
-	EXPECT_EQ(RealAt(store, inMeadow->first + 1, 2), 5.0);
+	EXPECT_EQ(store.OwnerOf(0, inMeadow.first), grazers);
+	EXPECT_EQ(RealAt(store, inMeadow.first, 2), 9.0);
+	EXPECT_EQ(RealAt(store, inMeadow.first, 3), 9.5);
+	EXPECT_EQ(store.OwnerOf(0, inMeadow.first + 1), plants);
+	EXPECT_EQ(RealAt(store, inMeadow.first + 1, 2), 5.0);
 }

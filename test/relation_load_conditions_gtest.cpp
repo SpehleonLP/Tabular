@@ -74,10 +74,9 @@ TEST(RelationLoadConditions, ASurvivorSharedByTwoVersionsIsReleasedOnce)
 		ASSERT_TRUE(LoadRules(store, 1, {{10, MakeProbe(1, &survivor)}}).has_value());
 		ASSERT_TRUE(LoadRules(store, 2, {{20, MakeProbe(1, &replaced)}}).has_value());
 		auto before = store.Version(0);
-		ASSERT_TRUE(before.has_value());
 		ASSERT_TRUE(LoadRules(store, 2, {{30, MakeProbe(1, &added)}}).has_value());
 		EXPECT_EQ(replaced, 0) << "the held version still has owner 2's old row";
-		*before = nullptr;
+		before = nullptr;
 		EXPECT_EQ(replaced, 1);
 		EXPECT_EQ(survivor, 0) << "the current version still holds owner 1's row";
 	}
@@ -155,7 +154,7 @@ TEST(RelationLoadConditions, AVersionHeldPastItsStoreReleasesWhenDropped)
 	{
 		relation_store store = MakeRules(false);
 		ASSERT_TRUE(LoadRules(store, 1, {{10, MakeProbe(1, &released)}}).has_value());
-		held = *store.Version(0);
+		held = store.Version(0);
 	}
 	EXPECT_EQ(released, 0);
 	int64_t five = 5;
@@ -169,10 +168,9 @@ TEST(RelationLoadConditions, HoldsOnAVersionReportsTheClosuresError)
 	int released = 0;
 	relation_store store = MakeRules(false);
 	ASSERT_TRUE(LoadRules(store, 1, {{10, MakeProbe(1, &released)}}).has_value());
-	auto version = *store.Version(0);
+	auto version = store.Version(0);
 	int64_t negative = -1;
 	auto holds = version->Holds(0, 1, &negative);
 	ASSERT_FALSE(holds.has_value());
 	EXPECT_TRUE(Mentions(holds.error().message, "negative")) << holds.error().message;
-	EXPECT_FALSE(version->Holds(0, 0, &negative).has_value()) << "column 0 is not a condition";
 }

@@ -6,6 +6,7 @@
 #include "tabular/draw.h"
 
 #include <algorithm>
+#include <cassert>
 #include <array>
 #include <cmath>
 #include <span>
@@ -18,53 +19,55 @@ namespace tabular
 namespace
 {
 
-char const* PolicyName(pick_policy p)
+// The query matches the table's shape: the policy the table was declared with,
+// one key per key column, one input per declared input, and previous values
+// for an edge. The caller holds the table's definition and builds the query
+// from it, so a mismatch is its own bug.
+void CheckShape(table_def const& def, pick_query const& query, pick_policy wanted)
 {
-	switch (p)
-	{
-	case pick_policy::None: return "none";
-	case pick_policy::Best: return "best";
-	case pick_policy::All:  return "all";
-	case pick_policy::Or:   return "or";
-	case pick_policy::Weighted: return "weighted";
-	}
-	return "unknown";
+	assert(def.pick == wanted);
+	assert(query.keys.size() == def.key_count);
+	assert(query.inputs.size() == def.inputs.size());
+	// An edge cannot be told without where its input came from, and reading
+	// "no previous values" as "no crossing" would answer as if the input sat still.
+	assert(!def.edges || query.previous.size() == def.inputs.size());
 }
 
-// The key run the query selects, once the query matches the table's shape.
-tl::expected<row_range, ErrorContext> RunOf(TableVersion const& version, pick_query const& query, pick_policy wanted)
+// A Hash or Flags key is a 32-bit value widened without sign. A host may build
+// one from a script's signed field, so a sign-extended copy is refused here,
+// before the lookup, as a wide flags input is; FindOrdered asserts it.
+tl::expected<void, ErrorContext> CheckKeys(table_def const& def, pick_query const& query)
 {
-	table_def const& def = version_access::Def(version);
-	if (def.pick != wanted)
+	for (size_t k = 0; k < query.keys.size(); ++k)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' is a ", PolicyName(def.pick),
-			" table, not picked with ", PolicyName(wanted)));
+		column_def const& column = def.columns[def.order[static_cast<uint32_t>(k)]];
+		if (Is32BitColumn(column.type) && !Fits32(query.keys[k].i))
+		{
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "key '", column.name, "' of '", def.name, "' is a ",
+				column.type == column_type::Hash ? "hash" : "flag set",
+				", a 32-bit value widened without sign; got ", query.keys[k].i));
+		}
 	}
-	if (query.keys.size() != def.key_count)
+	return {};
+}
+
+// The inputs are values a host read from a running script or entity, so a bad
+// one (a flag set wider than 32 bits, NaN for a clamp or a period) is refused
+// by the pick, not asserted.
+tl::expected<void, ErrorContext> CheckInputs(table_def const& def, pick_query const& query)
+{
+	auto keys = CheckKeys(def, query);
+	if (!keys)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a pick of '", def.name, "' with ", query.keys.size(),
-			" keys; the table has ", def.key_count));
-	}
-	if (query.inputs.size() != def.inputs.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a pick of '", def.name, "' with ", query.inputs.size(),
-			" inputs; the table declares ", def.inputs.size()));
+		return keys;
 	}
 	detail::bad_input const bad = detail::FirstBadInput(def, query.inputs);
 	if (bad.index != UINT32_MAX)
 	{
 		return tl::make_unexpected(detail::BadInputError(def, bad, query.inputs));
 	}
-	// An edge cannot be told without where its input came from, and reading
-	// "no previous values" as "no crossing" would answer as if the input sat
-	// still: refused, as a missing input is.
 	if (def.edges)
 	{
-		if (query.previous.size() != def.inputs.size())
-		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a pick of '", def.name, "' reads an edge and was given ",
-				query.previous.size(), " previous inputs; the table declares ", def.inputs.size()));
-		}
 		// Only an input an edge reads is crossed from its previous value; the
 		// others' previous values are never looked at, so they are not judged.
 		for (column_def const& col : def.columns)
@@ -81,6 +84,13 @@ tl::expected<row_range, ErrorContext> RunOf(TableVersion const& version, pick_qu
 			}
 		}
 	}
+	return {};
+}
+
+// The key run the query selects, once the query matches the table's shape.
+row_range KeyRun(TableVersion const& version, pick_query const& query)
+{
+	table_def const& def = version_access::Def(version);
 	if (def.key_count == 0)
 	{
 		return row_range{0, version.RowCount()};
@@ -99,7 +109,19 @@ tl::expected<row_range, ErrorContext> RunOf(TableVersion const& version, pick_qu
 	}
 	return detail::FindFallingThrough(query.keys, scratch, fall,
 		[&](std::span<cell const> keys) { return version.FindOrdered(keys); },
-		[](tl::expected<row_range, ErrorContext> const& run) { return run && run->first == run->last; });
+		[](row_range const& run) { return run.first == run.last; });
+}
+
+tl::expected<row_range, ErrorContext> RunOf(TableVersion const& version, pick_query const& query, pick_policy wanted)
+{
+	table_def const& def = version_access::Def(version);
+	CheckShape(def, query, wanted);
+	auto inputs = CheckInputs(def, query);
+	if (!inputs)
+	{
+		return tl::make_unexpected(std::move(inputs.error()));
+	}
+	return KeyRun(version, query);
 }
 
 // Bands first, so a script runs only for a row whose native conditions hold.
@@ -505,57 +527,41 @@ tl::expected<uint32_t, ErrorContext> PickOr(TableVersion const& version, pick_qu
 tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(TableVersion const& version, pick_query const& query,
 	uint64_t seed, uint64_t site)
 {
-	auto run = RunOf(version, query, pick_policy::Weighted);
-	if (!run)
+	// A weighted table declares no inputs; its keys are all a pick can refuse.
+	table_def const& def = version_access::Def(version);
+	CheckShape(def, query, pick_policy::Weighted);
+	auto keys = CheckKeys(def, query);
+	if (!keys)
 	{
-		return tl::make_unexpected(std::move(run.error()));
+		return tl::make_unexpected(std::move(keys.error()));
 	}
-	if (run->first == run->last)
+	row_range const run = KeyRun(version, query);
+	if (run.first == run.last)
 	{
 		return std::optional<size_t>();
 	}
-	return std::optional<size_t>(detail::DrawRow(version, run->first, run->last, seed, site));
+	return std::optional<size_t>(detail::DrawRow(version, run.first, run.last, seed, site));
 }
 
 tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(relation_store const& store, uint32_t table,
 	pick_query const& query, uint64_t seed, uint64_t site)
 {
-	auto version = store.Version(table);
-	if (!version)
-	{
-		return tl::make_unexpected(std::move(version.error()));
-	}
-	return PickWeighted(**version, query, seed, site);
+	return PickWeighted(*store.Version(table), query, seed, site);
 }
 
 tl::expected<std::optional<size_t>, ErrorContext> PickBest(relation_store const& store, uint32_t table, pick_query const& query)
 {
-	auto version = store.Version(table);
-	if (!version)
-	{
-		return tl::make_unexpected(std::move(version.error()));
-	}
-	return PickBest(**version, query);
+	return PickBest(*store.Version(table), query);
 }
 
 tl::expected<std::vector<size_t>, ErrorContext> PickAll(relation_store const& store, uint32_t table, pick_query const& query)
 {
-	auto version = store.Version(table);
-	if (!version)
-	{
-		return tl::make_unexpected(std::move(version.error()));
-	}
-	return PickAll(**version, query);
+	return PickAll(*store.Version(table), query);
 }
 
 tl::expected<uint32_t, ErrorContext> PickOr(relation_store const& store, uint32_t table, pick_query const& query)
 {
-	auto version = store.Version(table);
-	if (!version)
-	{
-		return tl::make_unexpected(std::move(version.error()));
-	}
-	return PickOr(**version, query);
+	return PickOr(*store.Version(table), query);
 }
 
 }

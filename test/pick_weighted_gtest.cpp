@@ -75,13 +75,13 @@ tl::expected<void, ErrorContext> LoadLoot(relation_store& store, std::vector<loo
 int64_t Drawn(relation_store const& store, int64_t kind, uint64_t seed, uint64_t site)
 {
 	cell const keys[] = {cell::Integer(kind)};
-	auto       picked = PickWeighted(store, 0, pick_query{keys, {}}, seed, site);
+	auto picked = PickWeighted(store, 0, pick_query{keys, {}}, seed, site);
 	EXPECT_TRUE(picked.has_value()) << RefusalOf(picked);
 	if (!picked || !*picked)
 	{
 		return -1;
 	}
-	return store.Value(0, **picked, 2)->i;
+	return store.Value(0, **picked, 2).i;
 }
 
 }
@@ -169,7 +169,7 @@ TEST(PickWeighted, ATableWithNoKeysIsOneDistribution)
 	{
 		auto picked = PickWeighted(store, 0, pick_query{{}, {}}, 11, site);
 		ASSERT_TRUE(picked.has_value() && *picked) << RefusalOf(picked);
-		heads += store.Value(0, **picked, 1)->i == 0 ? 1 : 0;
+		heads += store.Value(0, **picked, 1).i == 0 ? 1 : 0;
 	}
 	EXPECT_NEAR(heads, 2000, 200);
 }
@@ -179,40 +179,14 @@ TEST(PickWeighted, TheVersionAndTheStoreAgree)
 	relation_store store = StoreFrom(kLoot);
 	ASSERT_EQ(RefusalOf(LoadLoot(store, {{1, 1, 10}, {1, 3, 20}})), "(accepted)");
 	auto version = store.Version(0);
-	ASSERT_TRUE(version.has_value());
 	cell const keys[] = {cell::Integer(1)};
 	for (uint64_t site = 0; site < 100; ++site)
 	{
-		auto fromVersion = PickWeighted(**version, pick_query{keys, {}}, 4, site);
+		auto fromVersion = PickWeighted(*version, pick_query{keys, {}}, 4, site);
 		auto fromStore   = PickWeighted(store, 0, pick_query{keys, {}}, 4, site);
 		ASSERT_TRUE(fromVersion.has_value() && fromStore.has_value());
 		EXPECT_EQ(*fromVersion, *fromStore);
 	}
-}
-
-TEST(PickWeighted, AnotherPolicyIsRefusedBothWays)
-{
-	relation_store weighted = StoreFrom(kLoot);
-	cell const     keys[]   = {cell::Integer(1)};
-	std::string const best  = RefusalOf(PickBest(weighted, 0, pick_query{keys, {}}));
-	EXPECT_TRUE(Mentions(best, "weighted")) << best;
-	EXPECT_TRUE(Mentions(RefusalOf(PickAll(weighted, 0, pick_query{keys, {}})), "weighted"));
-	EXPECT_TRUE(Mentions(RefusalOf(PickOr(weighted, 0, pick_query{keys, {}})), "weighted"));
-
-	constexpr std::string_view bestSchema = R"(
-[table plain (order kind)]
->kind: int
-)";
-	relation_store plain = StoreFrom(bestSchema);
-	std::string const refused = RefusalOf(PickWeighted(plain, 0, pick_query{keys, {}}, 1, 1));
-	EXPECT_TRUE(Mentions(refused, "best")) << refused;
-}
-
-TEST(PickWeighted, AWrongKeyCountIsRefused)
-{
-	relation_store store = StoreFrom(kLoot);
-	std::string const refused = RefusalOf(PickWeighted(store, 0, pick_query{{}, {}}, 1, 1));
-	EXPECT_TRUE(Mentions(refused, "keys")) << refused;
 }
 
 // A version is a function of the owners' loads, not of their order: an owner
@@ -248,7 +222,7 @@ TEST(PickWeighted, OwnersRowsOfOneKeyLayOutByOwnerIdThenLoadIndex)
 	std::vector<int64_t> items;
 	for (size_t r = 0; r < store.RowCount(0); ++r)
 	{
-		items.push_back(store.Value(0, r, 2)->i);
+		items.push_back(store.Value(0, r, 2).i);
 	}
 	EXPECT_EQ(items, (std::vector<int64_t>{11, 12, 21, 22}));
 }

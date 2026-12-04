@@ -53,7 +53,7 @@ std::vector<int64_t> Sections(relation_store const& store)
 	std::vector<int64_t> out;
 	for (size_t r = 0; r < store.RowCount(0); ++r)
 	{
-		out.push_back(store.Value(0, r, 1)->i);
+		out.push_back(store.Value(0, r, 1).i);
 	}
 	return out;
 }
@@ -86,8 +86,8 @@ TEST(RelationLoad, LoadSortsByTheOrderAndKeepsTiesInFileOrder)
 	auto loaded = store.Load(Rows(1, v, c, {{5, 3, 0.0, "(a)"}, {5, 1, 0.0, "(b)"}, {2, 9, 0.0, "(c)"}, {5, 1, 0.0, "(d)"}}));
 	ASSERT_TRUE(loaded.has_value()) << loaded.error().message;
 	EXPECT_EQ(Sections(store), (std::vector<int64_t>{9, 1, 1, 3}));
-	EXPECT_EQ(*store.CommandAt(0, 1, 3), "(b)");
-	EXPECT_EQ(*store.CommandAt(0, 2, 3), "(d)");
+	EXPECT_EQ(store.CommandAt(0, 1, 3), "(b)");
+	EXPECT_EQ(store.CommandAt(0, 2, 3), "(d)");
 }
 
 TEST(RelationLoad, ReloadReplacesOnlyThatOwnersRows)
@@ -110,10 +110,9 @@ TEST(RelationLoad, LoadRebuildsTheKeyIndex)
 	std::vector<std::string_view> c1, c2;
 	ASSERT_TRUE(store.Load(Rows(1, v1, c1, {{7, 1, 0.0, "(n)"}, {8, 2, 0.0, "(n)"}})).has_value());
 	ASSERT_TRUE(store.Load(Rows(1, v2, c2, {{8, 5, 0.0, "(n)"}, {7, 6, 0.0, "(n)"}})).has_value());
-	auto found = store.Find(0, 0, cell::Integer(8));
-	ASSERT_TRUE(found.has_value()) << found.error().message;
-	ASSERT_EQ(found->size(), 1u);
-	EXPECT_EQ(store.Value(0, (*found)[0], 1)->i, 5);
+	std::vector<size_t> const found = store.Find(0, 0, cell::Integer(8));
+	ASSERT_EQ(found.size(), 1u);
+	EXPECT_EQ(store.Value(0, found[0], 1).i, 5);
 }
 
 TEST(RelationLoad, GenerationChangesOncePerLoadAndNotForAnEmptyOne)
@@ -141,7 +140,7 @@ TEST(RelationLoad, LoadIsAllOrNothing)
 	EXPECT_TRUE(Mentions(loaded.error().message, "owner 1")) << loaded.error().message;
 	EXPECT_EQ(store.RowCount(0), 1u);
 	EXPECT_EQ(store.Generation(0), before);
-	EXPECT_EQ(store.Find(0, 0, cell::Integer(1))->size(), 1u);
+	EXPECT_EQ(store.Find(0, 0, cell::Integer(1)).size(), 1u);
 }
 
 TEST(RelationLoad, DuplicateKeyWithinOneLoadIsRefused)
@@ -162,7 +161,7 @@ TEST(RelationLoad, ReloadingTheSameKeyUnderTheSameOwnerIsNotAClash)
 	std::vector<std::string_view> c1, c2;
 	ASSERT_TRUE(store.Load(Rows(1, v1, c1, {{4, 4, 0.0, "(old)"}})).has_value());
 	ASSERT_TRUE(store.Load(Rows(1, v2, c2, {{4, 4, 0.0, "(new)"}})).has_value());
-	EXPECT_EQ(*store.CommandAt(0, 0, 3), "(new)");
+	EXPECT_EQ(store.CommandAt(0, 0, 3), "(new)");
 }
 
 TEST(RelationLoad, BadLoadsAreRefused)
@@ -195,23 +194,21 @@ TEST(RelationLoad, AHeldVersionIsNeverModified)
 	std::vector<std::string_view> c1, c2;
 	ASSERT_TRUE(store.Load(Rows(1, v1, c1, {{1, 1, 0.0, "(old)"}, {1, 2, 0.0, "(old)"}})).has_value());
 	auto held = store.Version(0);
-	ASSERT_TRUE(held.has_value()) << held.error().message;
 
 	ASSERT_TRUE(store.Load(Rows(1, v2, c2, {{1, 9, 0.0, "(new)"}})).has_value());
 	store.Retract(retract_owner{1});
 
 	// The reload and the retract made new versions; the held one still reads as loaded.
-	ASSERT_EQ((*held)->RowCount(), 2u);
-	EXPECT_EQ((*held)->Value(1, 1)->i, 2);
-	EXPECT_EQ(*(*held)->CommandAt(0, 3), "(old)");
-	EXPECT_EQ((*held)->Find(0, cell::Integer(1))->size(), 2u);
+	ASSERT_EQ(held->RowCount(), 2u);
+	EXPECT_EQ(held->Value(1, 1).i, 2);
+	EXPECT_EQ(held->CommandAt(0, 3), "(old)");
+	EXPECT_EQ(held->Find(0, cell::Integer(1)).size(), 2u);
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
-TEST(RelationLoad, AWritableTableHasNoVersionAndRefusesLoad)
+TEST(RelationLoad, AWritableTableRefusesLoad)
 {
 	relation_store store = Store(false, false);
-	EXPECT_FALSE(store.Version(0).has_value());
 	std::vector<cell> v;
 	std::vector<std::string_view> c;
 	auto loaded = store.Load(Rows(1, v, c, {{1, 1, 0.0, "(n)"}}));

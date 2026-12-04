@@ -46,13 +46,12 @@ sorted_keys SortKeys(std::span<cell const> in)
 	return out;
 }
 
-tl::expected<uint32_t, ErrorContext> Find(immutable_array<std::pair<int64_t, uint32_t>> const& keys, cell key,
-	column_def const& axis, table_def const& def)
+std::optional<uint32_t> Find(immutable_array<std::pair<int64_t, uint32_t>> const& keys, cell key)
 {
 	auto found = std::lower_bound(keys.begin(), keys.end(), std::pair<int64_t, uint32_t>{key.i, 0});
 	if (found == keys.end() || found->first != key.i)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "grid '", def.name, "' has no ", axis.name, " ", key.i));
+		return std::nullopt;
 	}
 	return found->second;
 }
@@ -76,50 +75,36 @@ uint32_t GridVersion::Columns() const            { return _data->columns; }
 uint64_t GridVersion::Owner() const              { return _data->owner; }
 uint64_t GridVersion::Generation() const         { return _data->generation; }
 
-tl::expected<uint32_t, ErrorContext> GridVersion::RowOf(cell key) const
+std::optional<uint32_t> GridVersion::RowOf(cell key) const
 {
-	return Find(_data->rowKeys, key, _data->def.grid_rows, _data->def);
+	return Find(_data->rowKeys, key);
 }
 
-tl::expected<uint32_t, ErrorContext> GridVersion::ColumnOf(cell key) const
+std::optional<uint32_t> GridVersion::ColumnOf(cell key) const
 {
-	return Find(_data->columnKeys, key, _data->def.grid_columns, _data->def);
+	return Find(_data->columnKeys, key);
 }
 
-tl::expected<cell, ErrorContext> GridVersion::At(cell row_key, cell column_key) const
+std::optional<cell> GridVersion::At(cell row_key, cell column_key) const
 {
-	if (IsTextGrid(_data->def.grid_cells))
+	assert(!IsTextGrid(_data->def.grid_cells));
+	std::optional<uint32_t> const r = RowOf(row_key);
+	std::optional<uint32_t> const c = ColumnOf(column_key);
+	if (!r || !c)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "grid '", _data->def.name, "' holds text; read it with StringAt"));
-	}
-	auto r = RowOf(row_key);
-	if (!r)
-	{
-		return tl::make_unexpected(std::move(r.error()));
-	}
-	auto c = ColumnOf(column_key);
-	if (!c)
-	{
-		return tl::make_unexpected(std::move(c.error()));
+		return std::nullopt;
 	}
 	return At(*r, *c);
 }
 
-tl::expected<counted_string, ErrorContext> GridVersion::StringAt(cell row_key, cell column_key) const
+std::optional<counted_string> GridVersion::StringAt(cell row_key, cell column_key) const
 {
-	if (!IsTextGrid(_data->def.grid_cells))
+	assert(IsTextGrid(_data->def.grid_cells));
+	std::optional<uint32_t> const r = RowOf(row_key);
+	std::optional<uint32_t> const c = ColumnOf(column_key);
+	if (!r || !c)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "grid '", _data->def.name, "' holds values; read it with At"));
-	}
-	auto r = RowOf(row_key);
-	if (!r)
-	{
-		return tl::make_unexpected(std::move(r.error()));
-	}
-	auto c = ColumnOf(column_key);
-	if (!c)
-	{
-		return tl::make_unexpected(std::move(c.error()));
+		return std::nullopt;
 	}
 	return StringAt(*r, *c);
 }
@@ -256,17 +241,9 @@ tl::expected<void, ErrorContext> relation_store::LoadGrid(load_grid const& comma
 	return {};
 }
 
-tl::expected<counted_ptr<GridVersion const>, ErrorContext> relation_store::Grid(uint32_t table) const
+counted_ptr<GridVersion const> relation_store::Grid(uint32_t table) const
 {
-	auto defs = _storage->definition.tables();
-	if (table >= defs.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
-	}
-	if (!defs[table].is_grid)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", defs[table].name, "' is not a grid"));
-	}
+	assert(table < _storage->definition.tables().size() && _storage->definition.tables()[table].is_grid);
 	return counted_ptr<GridVersion const>(_storage->grids[table]); // owned: the slot is republished by the next write
 }
 

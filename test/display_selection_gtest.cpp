@@ -94,7 +94,7 @@ int64_t OwnerOf(relation_store const& store, std::string_view display, int64_t l
 	{
 		return 0;
 	}
-	return store.Value(Owner, **picked, 2)->i;
+	return store.Value(Owner, **picked, 2).i;
 }
 
 // Lifaundi in player mode with crafting installed, on the window.

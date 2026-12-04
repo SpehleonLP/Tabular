@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <iterator>
 #include <unordered_map>
@@ -492,7 +493,7 @@ tl::expected<table_def, ErrorContext> BuildTable(create_table const& declared, s
 
 }
 
-tl::expected<uint32_t, ErrorContext> schema::FindTable(std::string_view name) const
+std::optional<uint32_t> schema::FindTable(std::string_view name) const
 {
 	for (uint32_t i = 0; i < _tables.size(); ++i)
 	{
@@ -501,15 +502,12 @@ tl::expected<uint32_t, ErrorContext> schema::FindTable(std::string_view name) co
 			return i;
 		}
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no table named '", name, "'"));
+	return std::nullopt;
 }
 
-tl::expected<uint32_t, ErrorContext> schema::FindColumn(uint32_t table, std::string_view name) const
+std::optional<uint32_t> schema::FindColumn(uint32_t table, std::string_view name) const
 {
-	if (table >= _tables.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
-	}
+	assert(table < _tables.size());
 	auto const& columns = _tables[table].columns;
 	for (uint32_t i = 0; i < columns.size(); ++i)
 	{
@@ -518,7 +516,7 @@ tl::expected<uint32_t, ErrorContext> schema::FindColumn(uint32_t table, std::str
 			return i;
 		}
 	}
-	return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "table '", _tables[table].name, "' has no column '", name, "'"));
+	return std::nullopt;
 }
 
 namespace
@@ -950,14 +948,9 @@ uint64_t relation_store::OwnerOf(uint32_t table, size_t row) const
 	return _storage->RowsOf(table).owners[row];
 }
 
-tl::expected<size_t, ErrorContext> relation_store::LoadIndexOf(uint32_t table, size_t row) const
+size_t relation_store::LoadIndexOf(uint32_t table, size_t row) const
 {
-	table_def const& def = _storage->definition.tables()[table];
-	if (!def.read_only || def.is_grid)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name,
-			"' is not a read-only table, so its rows have no place in a load"));
-	}
+	assert(_storage->definition.tables()[table].read_only && !_storage->definition.tables()[table].is_grid);
 	// A load replaces every row its owner had, so the index within the owner's
 	// rows is the index within the one load that brought them.
 	return _storage->RowsOf(table).ownerRows[row];
@@ -1690,79 +1683,43 @@ tl::expected<bool, ErrorContext> relation_store::Storage::Publish(uint32_t table
 	return true;
 }
 
-tl::expected<counted_ptr<TableVersion const>, ErrorContext> relation_store::Version(uint32_t table) const
+counted_ptr<TableVersion const> relation_store::Version(uint32_t table) const
 {
-	auto defs = _storage->definition.tables();
-	if (table >= defs.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "no table ", table));
-	}
-	if (_storage->GridOf(table))
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", defs[table].name, "' is a grid; read it with Grid"));
-	}
-	if (!_storage->versions[table])
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", defs[table].name, "' is mutable, not a best table, and no domain comes from it, so it has no version"));
-	}
+	// A table's version exists for a read-only table, a best table and a table a
+	// best table's domain reads: the caller asks for one it has seen in the schema.
+	assert(table < _storage->definition.tables().size() && !_storage->GridOf(table) && _storage->versions[table]);
 	return counted_ptr<TableVersion const>(_storage->versions[table]); // owned: the slot is republished by the next write
 }
 
 namespace
 {
 
-// Checks a (row, column) address and the column's kind, so each reader can
-// refuse a bad address with the same message.
-tl::expected<column_def const*, ErrorContext> CheckAddress(table_def const& def, size_t rowCount,
-	size_t row, uint32_t column, column_type const* wanted, char const* wantedName)
+// Asserts a (row, column) address and the column's kind. The caller holds the
+// definition and the row count, so a bad one is its own bug.
+void CheckAddress(table_def const& def, size_t rowCount, size_t row, uint32_t column, column_type const* wanted)
 {
-	if (row >= rowCount)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no row ", row));
-	}
-	if (column >= def.columns.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no column ", column));
-	}
-	column_def const& c = def.columns[column];
-	bool matches = wanted ? c.type == *wanted : IsValueColumn(c.type);
-	if (!matches)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", c.name, "' of '", def.name, "' is not a ", wantedName));
-	}
-	return &c;
+	assert(row < rowCount && column < def.columns.size());
+	assert(wanted ? def.columns[column].type == *wanted : IsValueColumn(def.columns[column].type));
 }
 
-tl::expected<cell, ErrorContext> ReadValue(table_def const& def, table_rows const& rows, size_t row, uint32_t column)
+cell ReadValue(table_def const& def, table_rows const& rows, size_t row, uint32_t column)
 {
-	auto checked = CheckAddress(def, rows.RowCount(), row, column, nullptr, "value column");
-	if (!checked)
-	{
-		return tl::make_unexpected(std::move(checked.error()));
-	}
+	CheckAddress(def, rows.RowCount(), row, column, nullptr);
 	return rows.cells[row * rows.valueCount + rows.slot[column]];
 }
 
-tl::expected<std::string_view, ErrorContext> ReadCommand(table_def const& def, table_rows const& rows, size_t row, uint32_t column)
+std::string_view ReadCommand(table_def const& def, table_rows const& rows, size_t row, uint32_t column)
 {
-	column_type const wanted  = column_type::Command;
-	auto              checked = CheckAddress(def, rows.RowCount(), row, column, &wanted, "command");
-	if (!checked)
-	{
-		return tl::make_unexpected(std::move(checked.error()));
-	}
+	column_type const wanted = column_type::Command;
+	CheckAddress(def, rows.RowCount(), row, column, &wanted);
 	return std::string_view(rows.commands[row * rows.commandCount + rows.slot[column]]);
 }
 
 tl::expected<bool, ErrorContext> ReadHolds(table_def const& def, table_rows const& rows, size_t row, uint32_t column,
 	void const* this_in)
 {
-	column_type const wanted  = column_type::Condition;
-	auto              checked = CheckAddress(def, rows.RowCount(), row, column, &wanted, "condition");
-	if (!checked)
-	{
-		return tl::make_unexpected(std::move(checked.error()));
-	}
+	column_type const wanted = column_type::Condition;
+	CheckAddress(def, rows.RowCount(), row, column, &wanted);
 	ErrorContext error;
 	bool const   holds = detail::CallCondition(rows, row, column, this_in, error);
 	// An error may arrive as context alone, from a closure wrapping another's.
@@ -1773,30 +1730,25 @@ tl::expected<bool, ErrorContext> ReadHolds(table_def const& def, table_rows cons
 	return holds;
 }
 
-tl::expected<counted_string, ErrorContext> ReadString(table_def const& def, table_rows const& rows, size_t row, uint32_t column)
+counted_string ReadString(table_def const& def, table_rows const& rows, size_t row, uint32_t column)
 {
-	column_type const wanted  = column_type::String;
-	auto              checked = CheckAddress(def, rows.RowCount(), row, column, &wanted, "string");
-	if (!checked)
-	{
-		return tl::make_unexpected(std::move(checked.error()));
-	}
+	column_type const wanted = column_type::String;
+	CheckAddress(def, rows.RowCount(), row, column, &wanted);
 	return rows.strings[row * rows.stringCount + rows.slot[column]];
 }
 
-tl::expected<std::vector<size_t>, ErrorContext> FindText(table_def const& def, table_rows const& rows, uint32_t column,
-	std::string_view text)
+// A 32-bit column's key is a CityHash32 or a flag set widened without sign; a
+// sign-extended copy would be a different key that never matches. Picks refuse
+// a key that does not fit before they look the run up (CheckKeys in pick.cpp),
+// and every other caller builds keys from hashes and domain values.
+bool KeyFits(column_def const& column, int64_t v)
 {
-	if (column >= def.columns.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no column ", column));
-	}
-	column_def const& c = def.columns[column];
-	if (c.type != column_type::String || !c.key)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", c.name, "' of '", def.name,
-			"' is not a string key, so it cannot be looked up by text"));
-	}
+	return !Is32BitColumn(column.type) || Fits32(v);
+}
+
+std::vector<size_t> FindText(table_def const& def, table_rows const& rows, uint32_t column, std::string_view text)
+{
+	assert(column < def.columns.size() && def.columns[column].type == column_type::String && def.columns[column].key);
 	std::vector<size_t> out;
 	auto const& index = rows.stringIndex[column];
 	auto        found = index.find(text);
@@ -1807,28 +1759,10 @@ tl::expected<std::vector<size_t>, ErrorContext> FindText(table_def const& def, t
 	return out;
 }
 
-tl::expected<std::vector<size_t>, ErrorContext> FindKey(table_def const& def, table_rows const& rows, uint32_t column, cell value)
+std::vector<size_t> FindKey(table_def const& def, table_rows const& rows, uint32_t column, cell value)
 {
-	if (column >= def.columns.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::OutOfRange, "table '", def.name, "' has no column ", column));
-	}
-	if (!def.columns[column].key)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", def.columns[column].name, "' of '", def.name,
-			"' is not a key, so it cannot be looked up"));
-	}
-	if (def.columns[column].type == column_type::String)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "column '", def.columns[column].name, "' of '", def.name,
-			"' is a string; look it up by text"));
-	}
-	auto fits = Check32(def.columns[column], def, value.i);
-	if (!fits)
-	{
-		return tl::make_unexpected(std::move(fits.error()));
-	}
-
+	assert(column < def.columns.size() && def.columns[column].key && def.columns[column].type != column_type::String);
+	assert(KeyFits(def.columns[column], value.i));
 	std::vector<size_t> out;
 	auto const& index = rows.index[column];
 	auto        found = index.find(value.i);
@@ -1839,24 +1773,12 @@ tl::expected<std::vector<size_t>, ErrorContext> FindKey(table_def const& def, ta
 	return out;
 }
 
-tl::expected<row_range, ErrorContext> FindPrefix(table_def const& def, table_rows const& rows, std::span<cell const> prefix)
+row_range FindPrefix(table_def const& def, table_rows const& rows, std::span<cell const> prefix)
 {
-	if (rows.orderSlots.empty())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::FailedPrecondition, "table '", def.name, "' has no order to look up by"));
-	}
-	if (prefix.size() > rows.orderSlots.size())
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "a prefix of ", prefix.size(), " values for table '", def.name,
-			"', whose order has ", rows.orderSlots.size(), " columns"));
-	}
+	assert(!rows.orderSlots.empty() && prefix.size() <= rows.orderSlots.size());
 	for (size_t k = 0; k < prefix.size(); ++k)
 	{
-		auto fits = Check32(def.columns[def.order[static_cast<uint32_t>(k)]], def, prefix[k].i);
-		if (!fits)
-		{
-			return tl::make_unexpected(std::move(fits.error()));
-		}
+		assert(KeyFits(def.columns[def.order[static_cast<uint32_t>(k)]], prefix[k].i));
 	}
 	size_t count = rows.RowCount();
 	return row_range{
@@ -1872,74 +1794,54 @@ size_t   TableVersion::RowCount() const           { return _data->rows.RowCount(
 uint64_t TableVersion::OwnerOf(size_t row) const  { return _data->rows.owners[row]; }
 uint64_t TableVersion::Generation() const         { return _data->rows.generation; }
 
-tl::expected<cell, ErrorContext> TableVersion::Value(size_t row, uint32_t column) const
+cell TableVersion::Value(size_t row, uint32_t column) const
 {
 	return ReadValue(_data->def, _data->rows, row, column);
 }
 
-tl::expected<std::string_view, ErrorContext> TableVersion::CommandAt(size_t row, uint32_t column) const
+std::string_view TableVersion::CommandAt(size_t row, uint32_t column) const
 {
 	return ReadCommand(_data->def, _data->rows, row, column);
 }
 
-tl::expected<std::vector<size_t>, ErrorContext> TableVersion::Find(uint32_t column, cell value) const
+std::vector<size_t> TableVersion::Find(uint32_t column, cell value) const
 {
 	return FindKey(_data->def, _data->rows, column, value);
 }
 
-tl::expected<row_range, ErrorContext> TableVersion::FindOrdered(std::span<cell const> prefix) const
+row_range TableVersion::FindOrdered(std::span<cell const> prefix) const
 {
 	return FindPrefix(_data->def, _data->rows, prefix);
 }
 
-tl::expected<cell, ErrorContext> relation_store::Value(uint32_t table, size_t row, uint32_t column) const
+cell relation_store::Value(uint32_t table, size_t row, uint32_t column) const
 {
-	auto rows = _storage->RowTable(table);
-	if (!rows)
-	{
-		return tl::make_unexpected(std::move(rows.error()));
-	}
-	return ReadValue(_storage->definition.tables()[table], **rows, row, column);
+	return ReadValue(_storage->definition.tables()[table], _storage->RowTable(table), row, column);
 }
 
-tl::expected<counted_string, ErrorContext> TableVersion::StringAt(size_t row, uint32_t column) const
+counted_string TableVersion::StringAt(size_t row, uint32_t column) const
 {
 	return ReadString(_data->def, _data->rows, row, column);
 }
 
-tl::expected<std::vector<size_t>, ErrorContext> TableVersion::Find(uint32_t column, std::string_view text) const
+std::vector<size_t> TableVersion::Find(uint32_t column, std::string_view text) const
 {
 	return FindText(_data->def, _data->rows, column, text);
 }
 
-tl::expected<counted_string, ErrorContext> relation_store::StringAt(uint32_t table, size_t row, uint32_t column) const
+counted_string relation_store::StringAt(uint32_t table, size_t row, uint32_t column) const
 {
-	auto rows = _storage->RowTable(table);
-	if (!rows)
-	{
-		return tl::make_unexpected(std::move(rows.error()));
-	}
-	return ReadString(_storage->definition.tables()[table], **rows, row, column);
+	return ReadString(_storage->definition.tables()[table], _storage->RowTable(table), row, column);
 }
 
-tl::expected<std::vector<size_t>, ErrorContext> relation_store::Find(uint32_t table, uint32_t column, std::string_view text) const
+std::vector<size_t> relation_store::Find(uint32_t table, uint32_t column, std::string_view text) const
 {
-	auto rows = _storage->RowTable(table);
-	if (!rows)
-	{
-		return tl::make_unexpected(std::move(rows.error()));
-	}
-	return FindText(_storage->definition.tables()[table], **rows, column, text);
+	return FindText(_storage->definition.tables()[table], _storage->RowTable(table), column, text);
 }
 
 tl::expected<bool, ErrorContext> relation_store::Holds(uint32_t table, size_t row, uint32_t column, void const* this_in) const
 {
-	auto rows = _storage->RowTable(table);
-	if (!rows)
-	{
-		return tl::make_unexpected(std::move(rows.error()));
-	}
-	return ReadHolds(_storage->definition.tables()[table], **rows, row, column, this_in);
+	return ReadHolds(_storage->definition.tables()[table], _storage->RowTable(table), row, column, this_in);
 }
 
 tl::expected<bool, ErrorContext> TableVersion::Holds(size_t row, uint32_t column, void const* this_in) const
@@ -1947,34 +1849,19 @@ tl::expected<bool, ErrorContext> TableVersion::Holds(size_t row, uint32_t column
 	return ReadHolds(_data->def, _data->rows, row, column, this_in);
 }
 
-tl::expected<std::string_view, ErrorContext> relation_store::CommandAt(uint32_t table, size_t row, uint32_t column) const
+std::string_view relation_store::CommandAt(uint32_t table, size_t row, uint32_t column) const
 {
-	auto rows = _storage->RowTable(table);
-	if (!rows)
-	{
-		return tl::make_unexpected(std::move(rows.error()));
-	}
-	return ReadCommand(_storage->definition.tables()[table], **rows, row, column);
+	return ReadCommand(_storage->definition.tables()[table], _storage->RowTable(table), row, column);
 }
 
-tl::expected<std::vector<size_t>, ErrorContext> relation_store::Find(uint32_t table, uint32_t column, cell value) const
+std::vector<size_t> relation_store::Find(uint32_t table, uint32_t column, cell value) const
 {
-	auto rows = _storage->RowTable(table);
-	if (!rows)
-	{
-		return tl::make_unexpected(std::move(rows.error()));
-	}
-	return FindKey(_storage->definition.tables()[table], **rows, column, value);
+	return FindKey(_storage->definition.tables()[table], _storage->RowTable(table), column, value);
 }
 
-tl::expected<row_range, ErrorContext> relation_store::FindOrdered(uint32_t table, std::span<cell const> prefix) const
+row_range relation_store::FindOrdered(uint32_t table, std::span<cell const> prefix) const
 {
-	auto rows = _storage->RowTable(table);
-	if (!rows)
-	{
-		return tl::make_unexpected(std::move(rows.error()));
-	}
-	return FindPrefix(_storage->definition.tables()[table], **rows, prefix);
+	return FindPrefix(_storage->definition.tables()[table], _storage->RowTable(table), prefix);
 }
 
 }

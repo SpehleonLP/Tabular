@@ -280,9 +280,7 @@ cell ValueOf(TableVersion const& version, size_t row, std::string_view column)
 	{
 		if (version.definition().columns[c].name == column)
 		{
-			auto value = version.Value(row, c);
-			EXPECT_TRUE(value.has_value()) << RefusalOf(value);
-			return value ? *value : cell::Integer(0);
+			return version.Value(row, c);
 		}
 	}
 	ADD_FAILURE() << "no column " << column;
@@ -292,9 +290,7 @@ cell ValueOf(TableVersion const& version, size_t row, std::string_view column)
 std::string CommandOf(TableVersion const& version, size_t row)
 {
 	uint32_t const column = uint32_t(version.definition().columns.size() - 1);
-	auto command = version.CommandAt(row, column);
-	EXPECT_TRUE(command.has_value()) << RefusalOf(command);
-	return command ? std::string(*command) : std::string();
+	return std::string(version.CommandAt(row, column));
 }
 
 
@@ -426,9 +422,7 @@ std::unique_ptr<World> Life()
 // The version a binding's clause was proved against.
 counted_ptr<TableVersion const> Current(World const& w, uint32_t table)
 {
-	auto version = w.store.Version(table);
-	EXPECT_TRUE(version.has_value()) << RefusalOf(version);
-	return version ? counted_ptr<TableVersion const>(*version) : counted_ptr<TableVersion const>{};
+	return w.store.Version(table);
 }
 
 // The oracle's answer, read as the outcome a clause must have.

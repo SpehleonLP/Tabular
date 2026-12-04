@@ -63,8 +63,7 @@ std::string Clip(relation_store const& store, int64_t label, int64_t mode)
 		return "";
 	}
 	auto clip = store.StringAt(0, **picked, 2);
-	EXPECT_TRUE(clip.has_value()) << (clip ? std::string() : clip.error().format());
-	return clip ? std::string(std::string_view(*clip)) : std::string();
+	return std::string(std::string_view(clip));
 }
 
 std::string Error(tl::expected<void, ErrorContext> const& r)

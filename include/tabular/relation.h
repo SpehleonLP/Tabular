@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -277,8 +278,10 @@ public:
 
 	std::span<table_def const> tables() const { return {_tables.begin(), _tables.size()}; }
 
-	tl::expected<uint32_t, ErrorContext> FindTable(std::string_view name) const;
-	tl::expected<uint32_t, ErrorContext> FindColumn(uint32_t table, std::string_view name) const;
+	// A name that is not there is an outcome, not an error: it came from a file.
+	// FindColumn's table is one the schema holds.
+	std::optional<uint32_t> FindTable(std::string_view name) const;
+	std::optional<uint32_t> FindColumn(uint32_t table, std::string_view name) const;
 
 private:
 	explicit schema(immutable_array<table_def>&& tables) : _tables(std::move(tables)) {}
@@ -428,13 +431,20 @@ public:
 	uint64_t         OwnerOf(size_t row) const;
 	uint64_t         Generation() const;
 
-	tl::expected<cell, ErrorContext>                Value(size_t row, uint32_t column) const;
-	tl::expected<std::string_view, ErrorContext>    CommandAt(size_t row, uint32_t column) const;
+	// Every reader below asserts its address: row and column in range, and the
+	// column of the kind the reader reads (a value column for Value, a Command
+	// column for CommandAt, a String column for StringAt and Find by text, a key
+	// column for Find, a table with an order for FindOrdered). The caller holds
+	// the table's definition and row count, so a wrong address is its own bug.
+	// Find by value and FindOrdered take 32-bit values for a Hash or Flags column.
+	cell                                            Value(size_t row, uint32_t column) const;
+	std::string_view                                CommandAt(size_t row, uint32_t column) const;
+	// A condition a script drove can fail to answer, so this one can fail.
 	tl::expected<bool, ErrorContext>                Holds(size_t row, uint32_t column, void const* this_in) const;
-	tl::expected<counted_string, ErrorContext>      StringAt(size_t row, uint32_t column) const;
-	tl::expected<std::vector<size_t>, ErrorContext> Find(uint32_t column, std::string_view text) const;
-	tl::expected<std::vector<size_t>, ErrorContext> Find(uint32_t column, cell value) const;
-	tl::expected<row_range, ErrorContext>           FindOrdered(std::span<cell const> prefix) const;
+	counted_string                                  StringAt(size_t row, uint32_t column) const;
+	std::vector<size_t>                             Find(uint32_t column, std::string_view text) const;
+	std::vector<size_t>                             Find(uint32_t column, cell value) const;
+	row_range                                       FindOrdered(std::span<cell const> prefix) const;
 
 	void AddRef() const { _refs.fetch_add(1, std::memory_order_relaxed); }
 	void Release() const;
@@ -496,27 +506,29 @@ public:
 	// A grid's whole next version, checked and then put in place; on refusal
 	// the current one is untouched. Grid tables only.
 	tl::expected<void, ErrorContext>                           LoadGrid(load_grid const& command);
-	// A grid's current version; refused for a table that is not a grid.
-	tl::expected<counted_ptr<GridVersion const>, ErrorContext> Grid(uint32_t table) const;
+	// A grid's current version; the table is a grid.
+	counted_ptr<GridVersion const> Grid(uint32_t table) const;
 
 	// The current version of a versioned table (a read-only table, a mutable
 	// best table, or a mutable table a best table's key domain comes from), for
-	// a reader that holds it across changes; refused for any other table.
-	tl::expected<counted_ptr<TableVersion const>, ErrorContext> Version(uint32_t table) const;
+	// a reader that holds it across changes; any other table has none.
+	counted_ptr<TableVersion const> Version(uint32_t table) const;
 
 	size_t   RowCount(uint32_t table) const;
 	uint64_t OwnerOf(uint32_t table, size_t row) const;
 	// A read-only table's row's index among the rows of the load that brought
 	// it, so a front end can name the line its author wrote for a row it finds
-	// at fault after the load. Refused for any other table.
-	tl::expected<size_t, ErrorContext> LoadIndexOf(uint32_t table, size_t row) const;
+	// at fault after the load. The table is a read-only one.
+	size_t LoadIndexOf(uint32_t table, size_t row) const;
 
-	// A value column's cell. Condition, Command and String columns are read
-	// with Holds, CommandAt and StringAt instead.
-	tl::expected<cell, ErrorContext>             Value(uint32_t table, size_t row, uint32_t column) const;
-	tl::expected<bool, ErrorContext>             Holds(uint32_t table, size_t row, uint32_t column, void const* this_in) const;
-	tl::expected<std::string_view, ErrorContext> CommandAt(uint32_t table, size_t row, uint32_t column) const;
-	tl::expected<counted_string, ErrorContext>   StringAt(uint32_t table, size_t row, uint32_t column) const;
+	// The readers below take a table that is in the schema and not a grid, a row
+	// and column in range, and a column of the kind they read (see TableVersion);
+	// each asserts it. A value column's cell: Condition, Command and String
+	// columns are read with Holds, CommandAt and StringAt instead.
+	cell                             Value(uint32_t table, size_t row, uint32_t column) const;
+	tl::expected<bool, ErrorContext> Holds(uint32_t table, size_t row, uint32_t column, void const* this_in) const;
+	std::string_view                 CommandAt(uint32_t table, size_t row, uint32_t column) const;
+	counted_string                   StringAt(uint32_t table, size_t row, uint32_t column) const;
 
 	// Changes whenever the table's rows change, and only then. A consumer
 	// compares it with the value it last saw to learn that it must re-read.
@@ -524,14 +536,14 @@ public:
 
 	// Rows whose key column equals value, in row order. Only key columns can
 	// be searched; a lookup, not a scan.
-	tl::expected<std::vector<size_t>, ErrorContext> Find(uint32_t table, uint32_t column, cell value) const;
+	std::vector<size_t> Find(uint32_t table, uint32_t column, cell value) const;
 
 	// Rows whose String key column holds text, in row order.
-	tl::expected<std::vector<size_t>, ErrorContext> Find(uint32_t table, uint32_t column, std::string_view text) const;
+	std::vector<size_t> Find(uint32_t table, uint32_t column, std::string_view text) const;
 
 	// Rows whose leading order columns equal prefix, by binary search. The
 	// prefix may be shorter than the order; an empty one matches every row.
-	tl::expected<row_range, ErrorContext> FindOrdered(uint32_t table, std::span<cell const> prefix) const;
+	row_range FindOrdered(uint32_t table, std::span<cell const> prefix) const;
 
 private:
 	struct Storage;

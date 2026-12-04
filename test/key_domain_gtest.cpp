@@ -669,7 +669,7 @@ int64_t Answer(relation_store const& store, int64_t topic, int64_t live, double 
 		return -1;
 	}
 	auto answer = store.Value(0, **picked, 4);
-	return answer ? answer->i : -1;
+	return answer.i;
 }
 
 }
@@ -680,12 +680,11 @@ TEST(MutableBest, AMutableBestTableIsPickedThroughAVersion)
 	ASSERT_EQ(RefusalOf(InsertRule(store, 1, 5, 0, 0.0f, 1.0f, closure{}, 50)), "(accepted)");
 	ASSERT_EQ(RefusalOf(InsertRule(store, 2, 5, 1, 0.0f, 0.5f, closure{}, 51)), "(accepted)");
 	auto held = store.Version(0);
-	ASSERT_TRUE(held.has_value()) << RefusalOf(held);
 	EXPECT_EQ(Answer(store, 5, 1, 0.25), 51);
 	EXPECT_EQ(Answer(store, 5, 1, 0.75), 50);
 	EXPECT_EQ(Answer(store, 5, 0, 0.25), 50);
 	ASSERT_EQ(RefusalOf(InsertRule(store, 3, 5, 2, 0.0f, 1.0f, closure{}, 52)), "(accepted)");
-	EXPECT_EQ((*held)->RowCount(), 2u) << "a held version never changes";
+	EXPECT_EQ(held->RowCount(), 2u) << "a held version never changes";
 	EXPECT_EQ(store.RowCount(0), 3u);
 	EXPECT_FALSE(store.Load(load_rows{0, 1, 0, {}}).has_value()) << "a mutable table refuses a load";
 }
@@ -746,7 +745,7 @@ TEST(MutableBest, RetractThenReinsertRestoresTheVersion)
 		std::vector<std::pair<uint64_t, int64_t>> out;
 		for (size_t r = 0; r < store.RowCount(0); ++r)
 		{
-			out.push_back({store.OwnerOf(0, r), store.Value(0, r, 4)->i});
+			out.push_back({store.OwnerOf(0, r), store.Value(0, r, 4).i});
 		}
 		return out;
 	};
@@ -792,7 +791,7 @@ TEST(MutableBest, ManyInsertsWithOneKeyKeepTheirInsertionOrder)
 	ASSERT_EQ(store.RowCount(0), 21u);
 	for (size_t r = 0; r < store.RowCount(0); ++r)
 	{
-		EXPECT_EQ(store.Value(0, r, 4)->i, static_cast<int64_t>(r)) << "row " << r;
+		EXPECT_EQ(store.Value(0, r, 4).i, static_cast<int64_t>(r)) << "row " << r;
 	}
 }
 

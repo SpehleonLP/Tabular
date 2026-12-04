@@ -700,8 +700,8 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 		for (size_t q = 0; q < queries; ++q)
 		{
 			cell const key[] = {cell::Integer(int64_t(q % sections))};
-			auto range = spawn->FindOrdered(0, key);
-			found += range ? range->last - range->first : 0;
+			row_range const range = spawn->FindOrdered(0, key);
+			found += range.last - range.first;
 		}
 	});
 	if (found == 0)

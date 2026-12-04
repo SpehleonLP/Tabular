@@ -57,13 +57,13 @@ TEST(RowsCsv, ReadsEveryTypeInHeaderOrder)
 		"-0.25, (spawn moth), meadow, -1, 3\n"), "");
 	ASSERT_EQ(store.RowCount(0), 2u);
 	// Sorted by (package, section): section -1 first.
-	EXPECT_EQ(store.Value(0, 0, 0)->i, Hash("meadow"));
-	EXPECT_EQ(store.Value(0, 0, 1)->i, -1);
-	EXPECT_EQ(store.Value(0, 0, 2)->i, 3);
-	EXPECT_EQ(store.Value(0, 0, 4)->d, -0.25);
-	EXPECT_EQ(*store.CommandAt(0, 0, 3), "((spawn moth))") << "a command column holds a list of commands";
-	EXPECT_EQ(store.Value(0, 1, 2)->i, 16);
-	EXPECT_EQ(store.Value(0, 1, 4)->d, 1.5);
+	EXPECT_EQ(store.Value(0, 0, 0).i, Hash("meadow"));
+	EXPECT_EQ(store.Value(0, 0, 1).i, -1);
+	EXPECT_EQ(store.Value(0, 0, 2).i, 3);
+	EXPECT_EQ(store.Value(0, 0, 4).d, -0.25);
+	EXPECT_EQ(store.CommandAt(0, 0, 3), "((spawn moth))") << "a command column holds a list of commands";
+	EXPECT_EQ(store.Value(0, 1, 2).i, 16);
+	EXPECT_EQ(store.Value(0, 1, 4).d, 1.5);
 }
 
 TEST(RowsCsv, ReloadReplacesTheOwnersRows)
@@ -74,9 +74,9 @@ TEST(RowsCsv, ReloadReplacesTheOwnersRows)
 	uint64_t before = store.Generation(0);
 	ASSERT_EQ(Load(store, std::string(header) + "a,3,0,0,()\n"), "");
 	EXPECT_EQ(store.RowCount(0), 1u);
-	EXPECT_EQ(store.Value(0, 0, 1)->i, 3);
+	EXPECT_EQ(store.Value(0, 0, 1).i, 3);
 	EXPECT_EQ(store.Generation(0), before + 1);
-	EXPECT_EQ(store.Find(0, 0, cell::Integer(Hash("a")))->size(), 1u);
+	EXPECT_EQ(store.Find(0, 0, cell::Integer(Hash("a"))).size(), 1u);
 }
 
 TEST(RowsCsv, BadCellsNameTheLineAndColumn)
@@ -181,7 +181,7 @@ TEST(RowsCsv, AHashIsOfTheBytesAsWrittenLikeNameHash)
 	relation_store store = Store();
 	std::string_view const name = "\xEF\xAC\x81" "eld";
 	ASSERT_EQ(Load(store, "package,section,mask,x,on_spawn\n" + std::string(name) + ",1,0,0,()\n"), "");
-	EXPECT_EQ(store.Value(0, 0, 0)->i, Hash(name));
+	EXPECT_EQ(store.Value(0, 0, 0).i, Hash(name));
 }
 
 namespace
@@ -212,8 +212,8 @@ TEST(RowsCsv, Vec2IsWrittenAsARange)
 {
 	relation_store store = VecStore();
 	ASSERT_EQ(LoadMarks(store, "id,at\n1,0.25..0.5\n"), "");
-	EXPECT_EQ(store.Value(0, 0, 1)->v[0], 0.25f);
-	EXPECT_EQ(store.Value(0, 0, 1)->v[1], 0.5f);
+	EXPECT_EQ(store.Value(0, 0, 1).v[0], 0.25f);
+	EXPECT_EQ(store.Value(0, 0, 1).v[1], 0.5f);
 }
 
 TEST(RowsCsv, MalformedVec2IsRefusedNamingTheColumn)
@@ -231,8 +231,8 @@ TEST(RowsCsv, Vec2AcceptsSignsAndExponentsAndRefusesInnerSpaces)
 {
 	relation_store store = VecStore();
 	ASSERT_EQ(LoadMarks(store, "id,at\n1,-1..-0.5\n2,1e3..2\n"), "");
-	EXPECT_EQ(store.Value(0, 0, 1)->v[1], -0.5f);
-	EXPECT_EQ(store.Value(0, 1, 1)->v[0], 1000.0f);
+	EXPECT_EQ(store.Value(0, 0, 1).v[1], -0.5f);
+	EXPECT_EQ(store.Value(0, 1, 1).v[0], 1000.0f);
 	relation_store spaced = VecStore();
 	EXPECT_TRUE(Mentions(LoadMarks(spaced, "id,at\n1,1 .. 2\n"), "'at'"));
 }
@@ -245,8 +245,8 @@ TEST(RowsCsv, AStringCellIsItsTrimmedText)
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "id,name\n1,  north meadow \n", "places.csv"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
-	EXPECT_EQ(std::string_view(*store.StringAt(0, 0, 0)), "north meadow");
-	EXPECT_EQ(*store.Find(0, 0, std::string_view("north meadow")), std::vector<size_t>{0});
+	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "north meadow");
+	EXPECT_EQ(store.Find(0, 0, std::string_view("north meadow")), std::vector<size_t>{0});
 }
 
 TEST(RowsCsv, AnEmptyStringCellIsRefused)
@@ -268,8 +268,8 @@ TEST(RowsCsv, StringCellsAreTrimmedButKeepInnerSpaces)
 	relation_store store(std::move(*s));
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "name,id\n  forest  edge \t,1\n", "places.csv"});
 	ASSERT_TRUE(loaded.has_value()) << loaded.error().format();
-	EXPECT_EQ(std::string_view(*store.StringAt(0, 0, 0)), "forest  edge");
-	EXPECT_EQ(*store.Find(0, 0, std::string_view("forest  edge")), std::vector<size_t>{0});
+	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "forest  edge");
+	EXPECT_EQ(store.Find(0, 0, std::string_view("forest  edge")), std::vector<size_t>{0});
 
 	relation_store blank(ReadSchema("[table places (pick none)]\nname: string, id: int\n", "places.tabular").value());
 	auto refused = LoadCsv(blank, csv_rows{0, 1, "name,id\n \t ,1\n", "places.csv"});

@@ -373,7 +373,7 @@ TEST(Hierarchy, PickBestFallsThroughInTheSameOrder)
 			cell::Integer(kind.empty() ? 0 : Hash(kind))};
 		auto row = PickBest(f.store, 0, pick_query{keys, {}});
 		EXPECT_TRUE(row.has_value() && row->has_value()) << RefusalOf(row);
-		return row && *row ? f.store.Value(0, **row, 4)->i : 0;
+		return row && *row ? f.store.Value(0, **row, 4).i : 0;
 	};
 	EXPECT_EQ(next("move", "walk", "hit"), Hash("sit"));
 	EXPECT_EQ(next("move", "run", "hit"), Hash("walk"));
@@ -414,7 +414,7 @@ TEST(Hierarchy, TwoFallThroughKeysGiveWayInKeyOrderTheFirstAsTheLowestBit)
 		cell const keys[] = {cell::Integer(a.empty() ? 0 : Hash(a)), cell::Integer(b.empty() ? 0 : Hash(b))};
 		auto row = PickBest(store, 0, pick_query{keys, {}});
 		EXPECT_TRUE(row.has_value() && row->has_value()) << RefusalOf(row);
-		return row && *row ? store.Value(0, **row, 2)->i : 0;
+		return row && *row ? store.Value(0, **row, 2).i : 0;
 	};
 	EXPECT_EQ(said("x", "y"), Hash("both")) << "exact";
 	EXPECT_EQ(said("p", "y"), Hash("b-held")) << "try 1: (blank, y)";
