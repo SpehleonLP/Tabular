@@ -783,6 +783,94 @@ bool CheckBest(check_subject const& subject, key_domains const& domains, std::ve
 	return ok;
 }
 
+bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
+{
+	table_def const&  def  = *subject.def;
+	table_rows const& rows = *subject.rows;
+	bool              ok   = true;
+
+	auto value = [&](size_t r, uint32_t column) -> int64_t
+	{
+		return column == UINT32_MAX ? 0 : rows.cells[r * rows.valueCount + rows.slot[column]].i;
+	};
+	auto from  = [&](size_t r) { return value(r, def.from_column); };
+	auto gate  = [&](size_t r, size_t g) { return value(r, def.gates[g]); };
+	auto isFresh = [&](size_t r) { return subject.fresh[r] != SIZE_MAX; };
+	auto label = [&](size_t r)
+	{
+		return isFresh(r) ? subject.names.Name(subject.fresh[r])
+		                  : cc(std::string("owner "), rows.owners[r], "'s row (from ", from(r), ", gates ", gate(r, 0), " ", gate(r, 1), ")");
+	};
+	auto claimant = [&](size_t r)
+	{
+		return isFresh(r) ? cc(std::string("owner "), rows.owners[r], "'s ", label(r)) : label(r);
+	};
+	// Whether a holds for every input b holds for: a's from is any or b's, and
+	// per gate a's bits are any, or b's are set and all among a's.
+	auto covers = [&](size_t a, size_t b)
+	{
+		if (from(a) != 0 && from(a) != from(b))
+		{
+			return false;
+		}
+		for (size_t g = 0; g < def.gates.size(); ++g)
+		{
+			int64_t const mine = gate(a, g);
+			int64_t const its  = gate(b, g);
+			if (mine != 0 && (its == 0 || (its & ~mine) != 0))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	auto equal = [&](size_t a, size_t b)
+	{
+		return from(a) == from(b) && gate(a, 0) == gate(b, 0) && gate(a, 1) == gate(b, 1);
+	};
+	auto refuse = [&](size_t freshRow, std::string&& text)
+	{
+		ok = false;
+		subject.names.Push(errors, SectionSegment(def), freshRow, {}, std::move(text));
+	};
+
+	// Rows are sorted by target, so a run is the rows that share one. Union
+	// coverage is not checked: whether two rows together shadow a third is not
+	// what the row order says, and the pick would still answer.
+	uint32_t const toSlot = rows.orderSlots[0];
+	size_t         end    = 0;
+	for (size_t start = 0; start < rows.RowCount(); start = end)
+	{
+		int64_t const to = rows.cells[start * rows.valueCount + toSlot].i;
+		for (end = start + 1; end < rows.RowCount() && rows.cells[end * rows.valueCount + toSlot].i == to; ++end)
+		{
+		}
+		for (size_t b = start + 1; b < end; ++b)
+		{
+			for (size_t a = start; a < b; ++a)
+			{
+				// Two owners' equal rows are a claim on the same inputs, decided
+				// only by an order among owners; named before the covering, which
+				// would report the same pair as a shadowed row.
+				if (rows.owners[a] != rows.owners[b] && equal(a, b))
+				{
+					refuse(isFresh(b) ? subject.fresh[b] : subject.fresh[a],
+						cc(std::string("table '"), def.name, "' key (", to, "): ", claimant(a), " and ", claimant(b),
+							" have equal from and gates; two owners may not claim the same inputs"));
+					break;
+				}
+				if (covers(a, b))
+				{
+					refuse(subject.fresh[b], cc(std::string("table '"), def.name, "' key (", to, "): ", label(b),
+						" is never picked; ", label(a), " covers it"));
+					break;
+				}
+			}
+		}
+	}
+	return ok;
+}
+
 bool CheckRuns(check_subject const& subject, key_domains const& domains, bool everyTuple,
 	std::vector<load_entry>& errors, std::vector<run_note>* report, std::vector<row_span>& runs)
 {

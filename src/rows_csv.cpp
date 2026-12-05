@@ -184,6 +184,12 @@ std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_
 	{
 		return cell::Integer(0);
 	}
+	// A bridge row's blank from is any from. Hash 0 stays refused as a name
+	// (hash_names), so the blank is the only way to write it.
+	if (text.empty() && column == def.from_column)
+	{
+		return cell::Integer(0);
+	}
 	// A blank edge is no edge, as a blank condition is no condition.
 	if (text.empty() && def.columns[column].edge)
 	{

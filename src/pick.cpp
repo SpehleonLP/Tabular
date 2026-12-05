@@ -539,6 +539,68 @@ tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(TableVersion cons
 	return std::optional<size_t>(detail::DrawRow(version, run.first, run.last, seed, site));
 }
 
+bridge_answer PickBridge(TableVersion const& version, pick_query const& query)
+{
+	table_def const&  def  = version_access::Def(version);
+	table_rows const& rows = version_access::Rows(version);
+	CheckShape(def, query, pick_policy::Bridge);
+	// A host reads a bridge's inputs off the table it declared, so a flag set
+	// wider than 32 bits or a key that is not a 32-bit value is its own bug.
+	assert(CheckInputs(def, query).has_value());
+
+	row_range const run = KeyRun(version, query);
+
+	// The row's value of a column; a row's bits and the input's, as 32-bit sets.
+	auto valueOf = [&](size_t row, uint32_t column) { return rows.cells[row * rows.valueCount + rows.slot[column]].i; };
+	auto inputOf = [&](uint32_t column) { return query.inputs[def.columns[column].input].i; };
+
+	bridge_answer answer;
+	for (size_t r = run.first; r < run.last; ++r)
+	{
+		// The from condition: 0 holds for any input.
+		if (def.from_column != UINT32_MAX)
+		{
+			int64_t const from = valueOf(r, def.from_column);
+			if (from != 0 && from != inputOf(def.from_column))
+			{
+				continue;
+			}
+		}
+		// A gate holds when it is 0 or shares a bit with its input. A row that
+		// fails any gate but the wait gate is no candidate at all.
+		bool waitHolds = true;
+		bool others    = true;
+		for (uint32_t gate : def.gates)
+		{
+			if (gate == UINT32_MAX)
+			{
+				continue;
+			}
+			int64_t const bits  = valueOf(r, gate);
+			bool const    holds = bits == 0 || (bits & inputOf(gate)) != 0;
+			if (gate == def.wait)
+			{
+				waitHolds = holds;
+			}
+			else
+			{
+				others = others && holds;
+			}
+		}
+		if (!others)
+		{
+			continue;
+		}
+		if (waitHolds)
+		{
+			return bridge_answer{bridge_outcome::Hit, r, 0};
+		}
+		// The last such row is the one named, and a later hit still wins.
+		answer = bridge_answer{bridge_outcome::Pending, r, static_cast<uint32_t>(valueOf(r, def.wait))};
+	}
+	return answer;
+}
+
 tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(relation_store const& store, uint32_t table,
 	pick_query const& query, uint64_t seed, uint64_t site)
 {

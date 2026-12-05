@@ -58,6 +58,28 @@ tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(TableVersion cons
 tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(relation_store const& store, uint32_t table,
 	pick_query const& query, uint64_t seed, uint64_t site);
 
+// What a bridge pick answered: Hit, the first row of the target's run whose from
+// and gates all hold; Pending, no row hits but at least one fails only on the
+// wait gate; Miss, neither.
+enum class bridge_outcome : uint8_t { Hit, Pending, Miss };
+
+struct bridge_answer
+{
+	bridge_outcome outcome   = bridge_outcome::Miss;
+	size_t         row       = SIZE_MAX;   // Hit: the row; Pending: the last row held but for the wait gate
+	uint32_t       wait_bits = 0;          // Pending: that row's wait-gate bits
+};
+
+// PickBridge: keys = {to}; inputs in declared order (the from input as a hash
+// cell, each gate's input as a flags cell). A row's from holds when it is 0
+// (any) or equals the input; a gate holds when its bits are 0 or share a bit
+// with the input. Rows are tried in row order and the first that holds wins, so
+// an earlier wildcard beats a later specific row. It cannot fail: the query
+// matches the table's shape (asserted) and its flag inputs fit 32 bits
+// (asserted), as the caller reads them off a table that declared them. Allocates
+// nothing.
+bridge_answer PickBridge(TableVersion const& version, pick_query const& query);
+
 }
 
 #endif // TABULAR_PICK_H

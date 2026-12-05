@@ -122,6 +122,14 @@ struct check_subject
 bool CheckBest(check_subject const& subject, key_domains const& domains, std::vector<load_entry>& errors,
 	std::vector<run_note>* report, kept_runs* keep = nullptr);
 
+// A bridge table's candidate version: in each target's run, no two owners' rows
+// have equal from and gates, and no row is dead (an earlier row of the run holds
+// for every input it does). Every fault is an Error in errors, naming both rows,
+// at the load's row at fault. There is no totality to check: a target no row
+// holds for crossfades. Union coverage of a row by several earlier rows is not
+// checked.
+bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors);
+
 // A table picked without a layout (an or or a weighted table), over a
 // machine clause's domain: runs receives each in-domain run's version rows,
 // one per tuple in domain order, a tuple no run has as an empty span. A run

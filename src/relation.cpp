@@ -1279,6 +1279,13 @@ bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell con
 			}
 		}
 	}
+	// A bridge row from a value to itself is no bridge; a blank from is 0 and
+	// never equals a target, which hashes to something.
+	if (def.pick == pick_policy::Bridge && def.from_column != UINT32_MAX
+		&& values[slots.slot[def.from_column]].i == values[slots.slot[def.order[0]]].i)
+	{
+		refuse(def.columns[def.order[0]], std::string("the row goes from a value to itself; a bridge to the state it leaves is no bridge"));
+	}
 	return ok;
 }
 
@@ -1868,6 +1875,10 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 				Refuse(errors, {SectionSegment(def)}, std::string(why));
 				total = false;
 			}
+		}
+		if (def.pick == pick_policy::Bridge)
+		{
+			total = detail::CheckBridge(detail::check_subject{table, &def, &next, fresh, names, change}, errors);
 		}
 		total = CheckDependents(table, next, errors, report, change) && total;
 		if (!total)
