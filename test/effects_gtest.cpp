@@ -576,18 +576,18 @@ TEST(FallThroughKey, ALoadDemandsTheBlankRunOfEveryTupleOfTheOtherKeys)
 	load.condition = &Conditions;
 	std::string const noBlank = Replace(kBrainRows, "walk,  ,           0..1,   0,    0..10, ,         walk\n", "");
 	load.text = noBlank;
-	std::string const error = RefusalOf(LoadCsv(store, load));
-	EXPECT_TRUE(Mentions(error, "table 'grazer_brain' key (" + std::to_string(Hash("walk"))
+	auto const error = LoadCsv(store, load);
+	EXPECT_TRUE(HasError(error.record, "validation", "table 'grazer_brain' key (" + std::to_string(Hash("walk"))
 		+ ", 0): energy 0, dist 0 has no row with no flags and no script condition; no row has this key, and the key "
-		"is in the table's domain")) << error;
+		"is in the table's domain")) << error.text();
 
 	// A run keyed on a value is in the domain because it is there, so it is
 	// checked: food_found's distance bands leave a gap.
 	std::string const gap = Replace(kBrainRows, "walk,  food_found, 0..1,   0,    2..10, ,         walk\n", "");
 	load.text = gap;
-	std::string const gapError = RefusalOf(LoadCsv(store, load));
-	EXPECT_TRUE(Mentions(gapError, "table 'grazer_brain' key (" + std::to_string(Hash("walk")) + ", "
-		+ std::to_string(Hash("food_found")) + "): energy 0, dist 2 has no row")) << gapError;
+	auto const gapError = LoadCsv(store, load);
+	EXPECT_TRUE(HasError(gapError.record, "validation", "table 'grazer_brain' key (" + std::to_string(Hash("walk")) + ", "
+		+ std::to_string(Hash("food_found")) + "): energy 0, dist 2 has no row")) << gapError.text();
 }
 
 TEST(FallThroughKey, ARunKeyedOnAValueWhoseOtherKeysLeftTheDomainIsAnOrphan)
@@ -618,9 +618,9 @@ namespace
 {
 
 // The grazer with one edit, as a definition-build refusal.
-std::string BuildRefusal(std::string_view from, std::string_view to)
+outcome<schema_document> BuildRefusal(std::string_view from, std::string_view to)
 {
-	return RefusalOf(ReadDocument(Replace(kGrazer, from, to), "machine.tabular"));
+	return ReadDocument(Replace(kGrazer, from, to), "machine.tabular");
 }
 
 }
@@ -629,10 +629,10 @@ std::string BuildRefusal(std::string_view from, std::string_view to)
 // input is a getter's.
 TEST(FallThroughKey, AMachineDeclaresNoMessage)
 {
-	std::string const error = BuildRefusal("  (input distance double 0..10)]",
+	auto const error = BuildRefusal("  (input distance double 0..10)]",
 		"  (input distance double 0..10)\n  (message (type event))]");
-	EXPECT_TRUE(Mentions(error, "message")) << error;
-	EXPECT_NE(error, "(accepted)") << "an unknown key fails the document";
+	EXPECT_TRUE(HasError(error.record, "validation", "message")) << error.text();
+	EXPECT_FALSE(error.has_value()) << "an unknown key fails the document";
 }
 
 // Any hash source may feed a fall-through key: a value with no run falls
@@ -653,21 +653,21 @@ TEST(FallThroughKey, AnyHashSourceMayFeedIt)
 
 TEST(FallThroughKey, ItDeclaresNoOtherDomain)
 {
-	std::string const both = BuildRefusal("(order mode event)]", "(order mode event)\n  (domain event scared calm)]");
-	EXPECT_TRUE(Mentions(both, "key 'event' of table 'grazer_brain' falls through, so its domain is open")) << both;
+	auto const both = BuildRefusal("(order mode event)]", "(order mode event)\n  (domain event scared calm)]");
+	EXPECT_TRUE(HasError(both.record, "validation", "key 'event' of table 'grazer_brain' falls through, so its domain is open")) << both.text();
 }
 
 TEST(FallThroughKey, IsAHashKeyAndATableHasAtMostEight)
 {
-	std::string const flags = RefusalOf(ReadDocument(R"(
+	auto const flags = (ReadDocument(R"(
 [table t
   (order m)]
 >m?: int, v: int
 )", "t.tabular"));
-	EXPECT_TRUE(Mentions(flags, "key 'm' of table 't' is a int; a fall-through key is a hash")) << flags;
+	EXPECT_TRUE(HasError(flags.record, "validation", "key 'm' of table 't' is a int; a fall-through key is a hash")) << flags.text();
 	// Several give way in key order (Part 4); a miss may try every
 	// combination of blanks, so their number is capped.
-	auto keys = [](int n)
+	auto keys = [](int n) -> outcome<schema_document>
 	{
 		std::string columns;
 		std::string order;
@@ -677,29 +677,29 @@ TEST(FallThroughKey, IsAHashKeyAndATableHasAtMostEight)
 			columns += ">" + name + "?, ";
 			order += (k ? " " : "") + name;
 		}
-		return RefusalOf(ReadDocument("[table t\n  (order " + order + ")]\n" + columns + "v: int\n", "t.tabular"));
+		return ReadDocument("[table t\n  (order " + order + ")]\n" + columns + "v: int\n", "t.tabular");
 	};
-	EXPECT_EQ(keys(2), "(accepted)");
-	EXPECT_EQ(keys(8), "(accepted)");
-	std::string const nine = keys(9);
-	EXPECT_TRUE(Mentions(nine, "key 'k8' of table 't' is fall-through key 9; a table has at most 8")) << nine;
+	EXPECT_EQ(RefusalOf(keys(2)), "(accepted)");
+	EXPECT_EQ(RefusalOf(keys(8)), "(accepted)");
+	auto const nine = keys(9);
+	EXPECT_TRUE(HasError(nine.record, "validation", "key 'k8' of table 't' is fall-through key 9; a table has at most 8")) << nine.text();
 	// Each key past the cap is numbered by its place, not all as the ninth.
-	std::string const ten = keys(10);
-	EXPECT_TRUE(Mentions(ten, "key 'k8' of table 't' is fall-through key 9;")) << ten;
-	EXPECT_TRUE(Mentions(ten, "key 'k9' of table 't' is fall-through key 10;")) << ten;
+	auto const ten = keys(10);
+	EXPECT_TRUE(HasError(ten.record, "validation", "key 'k8' of table 't' is fall-through key 9;")) << ten.text();
+	EXPECT_TRUE(HasError(ten.record, "validation", "key 'k9' of table 't' is fall-through key 10;")) << ten.text();
 }
 
 TEST(FallThroughKey, OnlyABestTablesKeyFallsThrough)
 {
-	std::string const weighted = RefusalOf(ReadDocument(R"(
+	auto const weighted = (ReadDocument(R"(
 [table t
   (pick weighted w)
   (order a)]
 >a?, w: double
 )", "t.tabular"));
-	EXPECT_TRUE(Mentions(weighted, "key 'a' of table 't' falls through, and only a best table's key falls through"))
-		<< weighted;
-	EXPECT_FALSE(Mentions(weighted, "declares a domain")) << "the author declared no domain: " << weighted;
+	EXPECT_TRUE(HasError(weighted.record, "validation", "key 'a' of table 't' falls through, and only a best table's key falls through"))
+		<< weighted.text();
+	EXPECT_FALSE(HasError(weighted.record, "validation", "declares a domain")) << "the author declared no domain: " << weighted.text();
 }
 
 // ---- Messages out of Tabular ---------------------------------------------------------
@@ -1157,11 +1157,10 @@ TEST(MachineExit, ExitReadsTheStateBeingLeftAndEntryWritesLast)
 
 TEST(MachineExit, AnExitClauseMayNotSetAHashState)
 {
-	std::string const error = RefusalOf(ReadDocument(Replace(kDoor, "left=code last=code",
+	auto const error = (ReadDocument(Replace(kDoor, "left=code last=code",
 		"mode=mode left=code"), "machine.tabular"));
-	EXPECT_TRUE(Mentions(error, "exit clause 0 (table 'leave')")) << error;
-	EXPECT_TRUE(Mentions(error, "an exit clause sets hash state column 'mode'")) << error;
-	EXPECT_TRUE(Mentions(error, "a transition belongs in the step list")) << error;
+	EXPECT_TRUE(HasErrorAtSegment(error.record, "validation", "an exit clause sets hash state column 'mode'", "exit clause 0 (table 'leave')")) << error.text();
+	EXPECT_TRUE(HasErrorAtSegment(error.record, "validation", "a transition belongs in the step list", "exit clause 0 (table 'leave')")) << error.text();
 }
 
 // ---- Results -------------------------------------------------------------------------
@@ -1565,14 +1564,14 @@ TEST(FallThroughKey, AColumnDomainFromOneHoldsItsValuesWithoutTheBlank)
 		rows.table = table;
 		rows.owner = owner;
 		rows.text  = text;
-		return RefusalOf(LoadCsv(store, rows));
+		return LoadCsv(store, rows);
 	};
-	EXPECT_EQ(load(0, 1, "msg,v\n,0\n"), "(accepted)") << "a's blank run alone: b's domain has no value yet";
-	EXPECT_EQ(load(1, 1, "msg,w\nwalk,1\nsneeze,2\n"), "(accepted)");
-	EXPECT_EQ(load(0, 2, "msg,v\nwalk,1\nsneeze,2\n"), "(accepted)")
+	EXPECT_EQ(RefusalOf(load(0, 1, "msg,v\n,0\n")), "(accepted)") << "a's blank run alone: b's domain has no value yet";
+	EXPECT_EQ(RefusalOf(load(1, 1, "msg,w\nwalk,1\nsneeze,2\n")), "(accepted)");
+	EXPECT_EQ(RefusalOf(load(0, 2, "msg,v\nwalk,1\nsneeze,2\n")), "(accepted)")
 		<< "b is total over a's values; a's blank is the blank run's, not a value b could key";
-	std::string const gap = load(0, 3, "msg,v\nhop,3\n");
-	EXPECT_TRUE(Mentions(gap, "table 'b'")) << "b has no hop run: " << gap;
+	auto const gap = load(0, 3, "msg,v\nhop,3\n");
+	EXPECT_TRUE(HasError(gap.record, "validation", "table 'b'")) << "b has no hop run: " << gap.text();
 }
 
 TEST(FallThroughKey, AnOrdinaryKeyMayNotReadAnEarlierClausesFallThroughKey)
@@ -1584,11 +1583,10 @@ TEST(FallThroughKey, AnOrdinaryKeyMayNotReadAnEarlierClausesFallThroughKey)
 >kind, v: int
 [machine grazer)");
 	std::string const reader = Replace(tables, "mode=next,,\nexit,", "mode=next,,\nstep,mood,kind=clause.0.event,,,,\nexit,");
-	std::string const error = RefusalOf(ReadDocument(reader, "machine.tabular"));
-	EXPECT_TRUE(Mentions(error, "step clause 1 (table 'mood')")) << error;
-	EXPECT_TRUE(Mentions(error, "key 'kind' reads column 'event' of clause 0, the fall-through key of table 'grazer_brain'"))
-		<< error;
-	EXPECT_TRUE(Mentions(error, "its blank run")) << error;
+	auto const error = ReadDocument(reader, "machine.tabular");
+	EXPECT_TRUE(HasErrorAtSegment(error.record, "validation", "key 'kind' reads column 'event' of clause 0, the fall-through key of table 'grazer_brain'", "step clause 1 (table 'mood')"))
+		<< error.text();
+	EXPECT_TRUE(HasErrorAtSegment(error.record, "validation", "its blank run", "step clause 1 (table 'mood')")) << error.text();
 
 	// Into a fall-through key the blank is a value it holds: 0 looks up the
 	// blank run itself.

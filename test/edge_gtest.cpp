@@ -136,7 +136,8 @@ TEST(EdgeSchema, AnEdgeIsABandColumnAndNoOtherKind)
 	create_table table;
 	table.name    = "t";
 	table.columns = columns;
-	EXPECT_TRUE(Mentions(RefusalOf(BuildSchema(std::span<create_table const>(&table, 1))), "only a band is an edge"));
+	auto const built = BuildSchema(std::span<create_table const>(&table, 1));
+	EXPECT_TRUE(HasError(built.record, "validation", "only a band is an edge")) << built.text();
 }
 
 TEST(EdgeSchema, OrAndAllTablesCarryEdgesAndAPlainBandTableHasNone)
@@ -174,7 +175,8 @@ TEST(EdgeSchema, ABlankEdgeCellIsNoEdgeAndOnlyAnEdgeTakesOne)
   (order label)]
 >label: int, zone: band, clip: int
 )");
-	EXPECT_TRUE(Mentions(RefusalOf(LoadText(plain, 0, "label,zone,clip\n1,,11\n")), "column 'zone' is empty"));
+	auto const emptyZone = LoadText(plain, 0, "label,zone,clip\n1,,11\n");
+	EXPECT_TRUE(HasError(emptyZone.record, "validation", "column 'zone' is empty")) << emptyZone.text();
 	cell const noEdgeRow[] = {cell::Integer(1), NoEdge(), cell::Integer(11)};
 	EXPECT_FALSE(LoadOne(plain, noEdgeRow).has_value()) << "NoEdge is no band";
 
@@ -190,8 +192,8 @@ TEST(EdgeSchema, ABlankEdgeCellIsNoEdgeAndOnlyAnEdgeTakesOne)
 TEST(EdgeLayout, ARunWhoseOnlyCatchAllIsAnEdgeIsNotTotal)
 {
 	relation_store store = StoreFrom(kZone);
-	std::string const refused = RefusalOf(LoadText(store, 0, "label,zone,clip\n1,0.3..0.5,10\n"));
-	EXPECT_TRUE(Mentions(refused, "key (1): zone 0 has no row with no script condition and no edge")) << refused;
+	auto const refused = LoadText(store, 0, "label,zone,clip\n1,0.3..0.5,10\n");
+	EXPECT_TRUE(HasError(refused.record, "validation", "key (1): zone 0 has no row with no script condition and no edge")) << refused.text();
 }
 
 TEST(EdgeLayout, AnEdgeRowBeforeACatchAllIsNotDeadAndOneAfterItIs)
@@ -199,9 +201,8 @@ TEST(EdgeLayout, AnEdgeRowBeforeACatchAllIsNotDeadAndOneAfterItIs)
 	relation_store store = StoreFrom(kZone);
 	EXPECT_EQ(RefusalOf(LoadText(store, 0, "label,zone,clip\n1,0.3..0.5,10\n1,,11\n")), "(accepted)");
 	relation_store late = StoreFrom(kZone);
-	std::string const refused = RefusalOf(LoadText(late, 0, "label,zone,clip\n1,,11\n1,0.3..0.5,10\n"));
-	EXPECT_TRUE(Mentions(refused, "is never picked")) << refused;
-	EXPECT_TRUE(Mentions(refused, "line 2 covers it")) << refused;
+	auto const refused = LoadText(late, 0, "label,zone,clip\n1,,11\n1,0.3..0.5,10\n");
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"is never picked", "line 2 covers it"})) << refused.text();
 }
 
 TEST(EdgeLayout, AnEdgeNoInputCanCrossIntoIsDead)
@@ -209,8 +210,8 @@ TEST(EdgeLayout, AnEdgeNoInputCanCrossIntoIsDead)
 	// The band is the whole range: no clamped value lies outside it, so no
 	// previous value can cross into it.
 	relation_store store = StoreFrom(kZone);
-	std::string const refused = RefusalOf(LoadText(store, 0, "label,zone,clip\n1,0..1,10\n1,,11\n"));
-	EXPECT_TRUE(Mentions(refused, "is never picked; its bands hold for no input")) << refused;
+	auto const refused = LoadText(store, 0, "label,zone,clip\n1,0..1,10\n1,,11\n");
+	EXPECT_TRUE(HasError(refused.record, "validation", "is never picked; its bands hold for no input")) << refused.text();
 }
 
 TEST(EdgeLayout, AnEdgeHoldsWhereACrossingCanEndNotOnlyInsideItsBand)
@@ -223,12 +224,12 @@ TEST(EdgeLayout, AnEdgeHoldsWhereACrossingCanEndNotOnlyInsideItsBand)
 		{"clip", column_type::Int}};
 	uint32_t const   order[]   = {0};
 	relation_store   store     = StoreFrom("zone", inputs, columns, order);
-	std::string const dead = RefusalOf(LoadText(store, 0, "label,zone,window,clip\n1,,0.6..1,9\n1,0.6..1,0..1,10\n1,,0..1,11\n"));
-	EXPECT_TRUE(Mentions(dead, "is never picked")) << dead;
+	auto const dead = LoadText(store, 0, "label,zone,window,clip\n1,,0.6..1,9\n1,0.6..1,0..1,10\n1,,0..1,11\n");
+	EXPECT_TRUE(HasError(dead.record, "validation", "is never picked")) << dead.text();
 	// Downward into 0..0.2 ends below 0.2, so a plain row over 0..0.2 before it
 	// leaves it no cell either.
-	std::string const deadBelow = RefusalOf(LoadText(store, 0, "label,zone,window,clip\n1,,0..0.2,9\n1,0..0.2,0..1,10\n1,,0..1,11\n"));
-	EXPECT_TRUE(Mentions(deadBelow, "is never picked")) << deadBelow;
+	auto const deadBelow = LoadText(store, 0, "label,zone,window,clip\n1,,0..0.2,9\n1,0..0.2,0..1,10\n1,,0..1,11\n");
+	EXPECT_TRUE(HasError(deadBelow.record, "validation", "is never picked")) << deadBelow.text();
 	// A short band crossed downwards ends anywhere below it, so a plain row
 	// covering only the band itself does not shadow it.
 	EXPECT_EQ(RefusalOf(LoadText(store, 0, "label,zone,window,clip\n1,,0.4..0.42,9\n1,0.4..0.42,0..1,10\n1,,0..1,11\n")),
@@ -246,17 +247,17 @@ TEST(EdgeLayout, AnOverlapRefusalWithAnEdgeRowSaysWhereAnEdgeHolds)
 	ASSERT_EQ(RefusalOf(LoadText(store, 0, "label,near,zone,window,clip\n1,0,,0..1,9\n1,1,0.4..0.42,0..1,10\n", 1)), "(accepted)");
 	// Owner 1's edge holds wherever a crossing into 0.4..0.42 ends, which is
 	// all of 0..1, so owner 2's 0.8..1 under equal flags overlaps it.
-	std::string const refused = RefusalOf(LoadText(store, 0, "label,near,zone,window,clip\n1,1,,0.8..1,12\n", 2));
-	EXPECT_TRUE(Mentions(refused, "zone edge 0.4..0.42")) << refused;
-	EXPECT_TRUE(Mentions(refused, "; two owners may not claim the same inputs; an edge holds wherever a crossing into it can end"))
-		<< refused;
+	auto const refused = LoadText(store, 0, "label,near,zone,window,clip\n1,1,,0.8..1,12\n", 2);
+	EXPECT_TRUE(HasError(refused.record, "validation", "zone edge 0.4..0.42")) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "; two owners may not claim the same inputs; an edge holds wherever a crossing into it can end"))
+		<< refused.text();
 
 	// Two plain rows overlapping say nothing of edges.
 	relation_store plain = StoreFrom(kZone);
 	ASSERT_EQ(RefusalOf(LoadText(plain, 0, "label,zone,clip\n1,,9\n", 1)), "(accepted)");
-	std::string const noEdge = RefusalOf(LoadText(plain, 0, "label,zone,clip\n1,,9\n", 2));
-	EXPECT_TRUE(Mentions(noEdge, "two owners may not claim the same inputs")) << noEdge;
-	EXPECT_FALSE(Mentions(noEdge, "an edge holds")) << noEdge;
+	auto const noEdge = LoadText(plain, 0, "label,zone,clip\n1,,9\n", 2);
+	EXPECT_TRUE(HasError(noEdge.record, "validation", "two owners may not claim the same inputs")) << noEdge.text();
+	EXPECT_FALSE(HasError(noEdge.record, "validation", "an edge holds")) << noEdge.text();
 }
 
 // ---- The interpreted picks -------------------------------------------------------
@@ -292,9 +293,9 @@ TEST(EdgePick, APickOfAnEdgeTableChecksThePreviousInputs)
 	cell const keys[]   = {cell::Integer(1)};
 	cell const inputs[] = {cell::Real(0.45)};
 	cell const nan[] = {cell::Real(kNaN)};
-	std::string const refused = RefusalOf(PickBest(store, 0, pick_query{keys, inputs, nullptr, nan}));
-	EXPECT_TRUE(Mentions(refused, "input 'zone' of 'zone' is NaN")) << refused;
-	EXPECT_TRUE(Mentions(refused, "the previous value")) << refused;
+	auto const refused = PickBest(store, 0, pick_query{keys, inputs, nullptr, nan});
+	EXPECT_TRUE(Mentions(RefusalOf(refused), "input 'zone' of 'zone' is NaN")) << RefusalOf(refused);
+	EXPECT_TRUE(Mentions(RefusalOf(refused), "the previous value")) << RefusalOf(refused);
 }
 
 TEST(EdgePick, OnlyThePreviousValuesAnEdgeReadsAreChecked)
@@ -315,9 +316,9 @@ TEST(EdgePick, OnlyThePreviousValuesAnEdgeReadsAreChecked)
 	auto accepted = PickBest(store, 0, pick_query{keys, inputs, nullptr, plainNaN});
 	EXPECT_TRUE(accepted.has_value()) << RefusalOf(accepted);
 	cell const edgeNaN[] = {cell::Real(kNaN), cell::Real(0.1)};
-	std::string const refused = RefusalOf(PickBest(store, 0, pick_query{keys, inputs, nullptr, edgeNaN}));
-	EXPECT_TRUE(Mentions(refused, "input 'zone' of 'zone' is NaN")) << refused;
-	EXPECT_TRUE(Mentions(refused, "the previous value of input 'zone'")) << refused;
+	auto const refused = PickBest(store, 0, pick_query{keys, inputs, nullptr, edgeNaN});
+	EXPECT_TRUE(Mentions(RefusalOf(refused), "input 'zone' of 'zone' is NaN")) << RefusalOf(refused);
+	EXPECT_TRUE(Mentions(RefusalOf(refused), "the previous value of input 'zone'")) << RefusalOf(refused);
 }
 
 TEST(EdgePick, PickOrAndPickAllReadEdgesToo)
@@ -487,12 +488,12 @@ int Startles(std::span<emitted const> results)
 	return n;
 }
 
-std::string MachineRefusal(std::string_view given)
+outcome<schema_document> MachineRefusal(std::string_view given)
 {
 	std::string source(kStartle);
 	std::string const from = "rise=input.threat tired=input.energy";
 	source.replace(source.find(from), from.size(), given);
-	return RefusalOf(ReadDocument(source, "edge.tabular"));
+	return ReadDocument(source, "edge.tabular");
 }
 
 }
@@ -603,12 +604,12 @@ TEST(MachineEdge, AValueThatIsNotReadLeavesThePreviousValueAtTheLastOneRead)
 
 TEST(MachineEdge, AnEdgeReadsAMachineInputThroughItsGetter)
 {
-	EXPECT_EQ(MachineRefusal("rise=input.threat tired=input.energy"), "(accepted)");
-	std::string const literal = MachineRefusal("rise=(literal 0.6) tired=input.energy");
-	EXPECT_TRUE(Mentions(literal, "input 'rise' is read by edge 'rise', which compares it with its value on the "
-		"previous step; it comes from a machine input's getter, and here from a literal")) << literal;
-	std::string const state = MachineRefusal("rise=input.energy tired=input.energy");
-	EXPECT_EQ(state, "(accepted)") << "any getter's input will do";
+	EXPECT_EQ(RefusalOf(MachineRefusal("rise=input.threat tired=input.energy")), "(accepted)");
+	auto const literal = MachineRefusal("rise=(literal 0.6) tired=input.energy");
+	EXPECT_TRUE(HasError(literal.record, "validation", "input 'rise' is read by edge 'rise', which compares it with its value on the "
+		"previous step; it comes from a machine input's getter, and here from a literal")) << literal.text();
+	auto const state = MachineRefusal("rise=input.energy tired=input.energy");
+	EXPECT_EQ(RefusalOf(state), "(accepted)") << "any getter's input will do";
 
 }
 
@@ -629,7 +630,7 @@ list,from,where,given,set,emit,overrides
 step,level,mode=state.mode,,,,
 step,zone,mode=state.mode,zone=clause.0.value,mode=next,,
 )", "edge.tabular");
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "and here from column 'value' of clause 0")) << RefusalOf(refused);
+	EXPECT_TRUE(HasError(refused.record, "validation", "and here from column 'value' of clause 0")) << refused.text();
 	auto fromState = ReadDocument(R"(
 [table zone
   (input zone double 0..1)
@@ -641,7 +642,7 @@ step,zone,mode=state.mode,zone=clause.0.value,mode=next,,
 list,from,where,given,set,emit,overrides
 step,zone,mode=state.mode,zone=state.level,mode=next,,
 )", "edge.tabular");
-	EXPECT_TRUE(Mentions(RefusalOf(fromState), "and here from state column 'level'")) << RefusalOf(fromState);
+	EXPECT_TRUE(HasError(fromState.record, "validation", "and here from state column 'level'")) << fromState.text();
 }
 
 TEST(MachineEdge, PrepareProvesAnEdgeRowConditionalOverTheClausesDomain)
@@ -658,8 +659,8 @@ TEST(MachineEdge, PrepareProvesAnEdgeRowConditionalOverTheClausesDomain)
 	ASSERT_EQ(RefusalOf(LoadText(store, 0, "mode, rise, tired, next\ngraze, 0.5..1, 0..1, startled\ngraze, , 0..1, graze\n"
 		"startled, 0.5..1, 0..1, graze\n")), "(accepted)");
 	ASSERT_EQ(RefusalOf(LoadText(store, 1, kStartleEnterRows)), "(accepted)");
-	std::string const refused = RefusalOf(Prepare(doc->machines()[0], store));
-	EXPECT_TRUE(Mentions(refused, "has no row with no script condition and no edge")) << refused;
+	auto const refused = Prepare(doc->machines()[0], store);
+	EXPECT_TRUE(HasError(refused.record, "validation", "has no row with no script condition and no edge")) << refused.text();
 }
 
 // ---- Parity: Step against PickBest and PickOr over random walks ------------------
@@ -1051,9 +1052,9 @@ TEST(CyclicSchema, ARangedDoubleInputMayWrapAndNoOtherInput)
 	std::string unranged(kStep);
 	std::string const from = "(input zone double 0..1)";
 	unranged.replace(unranged.find(from), from.size(), "(input zone double cyclic)");
-	std::string const noRange = RefusalOf(ReadSchema(unranged, "edge.tabular"));
-	EXPECT_TRUE(Mentions(noRange, "input 'zone' of table 'zone' is cyclic and has no range; a cyclic input's range is its period"))
-		<< noRange;
+	auto const noRange = ReadSchema(unranged, "edge.tabular");
+	EXPECT_TRUE(HasError(noRange.record, "validation", "input 'zone' of table 'zone' is cyclic and has no range; a cyclic input's range is its period"))
+		<< noRange.text();
 
 	// The table input whose bands read a machine input wraps; the machine's
 	// own declaration would be accepted and ignored.
@@ -1061,9 +1062,9 @@ TEST(CyclicSchema, ARangedDoubleInputMayWrapAndNoOtherInput)
 	std::string const machineInputs = "  (input threat double 0..1)\n  (input energy double 0..1)]";
 	machine.replace(machine.find(machineInputs), machineInputs.size(),
 		"  (input threat double 0..1 cyclic)\n  (input energy double 0..1)]");
-	std::string const onMachine = RefusalOf(ReadDocument(machine, "edge.tabular"));
-	EXPECT_TRUE(Mentions(onMachine, "input 'threat' of the machine is cyclic; a table input whose bands read it declares that"))
-		<< onMachine;
+	auto const onMachine = ReadDocument(machine, "edge.tabular");
+	EXPECT_TRUE(HasError(onMachine.record, "validation", "input 'threat' of the machine is cyclic; a table input whose bands read it declares that"))
+		<< onMachine.text();
 }
 
 TEST(CyclicPick, AFootstepFiresAsThePhasePassesItNotWhenThePhaseWraps)
@@ -1110,8 +1111,8 @@ TEST(CyclicPick, ACyclicInputRefusesAnInfinityAsWellAsNaN)
 	cell const keys[]     = {cell::Integer(1)};
 	cell const inputs[]   = {cell::Real(std::numeric_limits<double>::infinity())};
 	cell const previous[] = {cell::Real(0.1)};
-	std::string const refused = RefusalOf(PickBest(store, 0, pick_query{keys, inputs, nullptr, previous}));
-	EXPECT_TRUE(Mentions(refused, "a cyclic input is wrapped into its period, which has no place for it")) << refused;
+	auto const refused = PickBest(store, 0, pick_query{keys, inputs, nullptr, previous});
+	EXPECT_TRUE(Mentions(RefusalOf(refused), "a cyclic input is wrapped into its period, which has no place for it")) << RefusalOf(refused);
 	cell const nan[] = {cell::Real(kNaN)};
 	EXPECT_FALSE(PickBest(store, 0, pick_query{keys, nan, nullptr, previous}).has_value());
 
@@ -1136,14 +1137,15 @@ TEST(CyclicLayout, ACrossingCanEndAnywhereOnThePeriod)
 	};
 	constexpr std::string_view kRows = "label,zone,window,clip\n1,,0.6..1,9\n1,0.6..1,0..1,10\n1,,0..1,11\n";
 	relation_store linear = windowed(false);
-	EXPECT_TRUE(Mentions(RefusalOf(LoadText(linear, 0, kRows)), "is never picked"));
+	auto const never = LoadText(linear, 0, kRows);
+	EXPECT_TRUE(HasError(never.record, "validation", "is never picked")) << never.text();
 	relation_store cyclic = windowed(true);
 	EXPECT_EQ(RefusalOf(LoadText(cyclic, 0, kRows)), "(accepted)");
 
 	// A band that is the whole period still holds for no input.
 	relation_store whole = StoreFrom(Cyclic(kStep));
-	std::string const refused = RefusalOf(LoadText(whole, 0, "label,zone,clip\n1,0..1,10\n1,,11\n"));
-	EXPECT_TRUE(Mentions(refused, "is never picked; its bands hold for no input")) << refused;
+	auto const refused = LoadText(whole, 0, "label,zone,clip\n1,0..1,10\n1,,11\n");
+	EXPECT_TRUE(HasError(refused.record, "validation", "is never picked; its bands hold for no input")) << refused.text();
 }
 
 TEST(CyclicPick, AWholePeriodBandIsNeverCrossedOnTheSeam)
@@ -1197,8 +1199,8 @@ TEST(KeyDomainBound, AJointDomainPastTheBoundIsRefusedNotWrapped)
 	auto               built = BuildSchema(std::span<create_table const>(&t, 1));
 	ASSERT_TRUE(built.has_value()) << built.text();
 	relation_store store(std::move(*built));
-	std::string const refused = RefusalOf(LoadText(store, 0, header + "clip\n" + row + "1\n"));
-	EXPECT_TRUE(Mentions(refused, "key domain")) << refused;
+	auto const refused = LoadText(store, 0, header + "clip\n" + row + "1\n");
+	EXPECT_TRUE(HasError(refused.record, "validation", "key domain")) << refused.text();
 }
 
 TEST(CyclicMachine, AFootstepStepsOncePerPassOfThePhase)

@@ -34,11 +34,6 @@ std::string RefusalOf(tl::expected<T, ErrorContext> const& e)
 	return e ? std::string("(accepted)") : e.error().format();
 }
 
-bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 int64_t Hash(std::string_view text)
 {
 	return static_cast<int64_t>(CityHash32(text.data(), text.size()));
@@ -101,7 +96,7 @@ struct machine_fixture
 	relation_store             store;
 	counted_ptr<Machine const> machine;
 	counted_ptr<Binding const> binding;
-	std::string                refusal;   // Prepare's, when it refused
+	load_record                refusal;   // Prepare's, when it refused
 
 	machine_fixture(std::string_view source, std::vector<std::string_view> const& rows)
 		: document(Parse(source)), store(std::move(document.tables))
@@ -119,7 +114,7 @@ struct machine_fixture
 		auto prepared = Prepare(document.machines()[0], store);
 		if (!prepared)
 		{
-			refusal = prepared.text();
+			refusal = std::move(prepared.record);
 			return;
 		}
 		machine = *prepared;
@@ -228,7 +223,7 @@ constexpr std::string_view kModalLeaveRows = "modal,command\nnone,()\nconfirm,hi
 TEST(EntryPerColumn, AModalOnlyChangeRunsNoPageEntryOrExit)
 {
 	machine_fixture f(kBench, {kBenchRows, kPageEnterRows, kPageLeaveRows, kModalEnterRows, kModalLeaveRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance bench = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Texts(bench.Emitted()), (std::vector<std::string>{"((show-page experiment))", "()"}))
@@ -259,7 +254,7 @@ TEST(EntryPerColumn, AClauseKeyedOnNoStateColumnRunsOnAnyChange)
 		"entry,modal_enter,modal=state.modal,,,command,\n", "entry,modal_enter,modal=state.modal,,,command,\nentry,chime,,,,command,\n");
 	machine_fixture f(source, {kBenchRows, kPageEnterRows, kPageLeaveRows, kModalEnterRows, kModalLeaveRows,
 		"v,command\n1,chime\n"});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance bench = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Dispatch(bench, host, "craft", 2), (std::vector<std::string>{"()", "((show-modal confirm))", "(chime)"}));
@@ -279,7 +274,7 @@ TEST(EntryPerColumn, ClausesThatReadOneAnotherRunAsOne)
 	machine_fixture f(source, {kBenchRows, kPageEnterRows, kPageLeaveRows,
 		"modal,page,command\nnone,1,()\nnone,2,()\nconfirm,1,show-modal confirm on 1\nconfirm,2,()\nresult,1,()\nresult,2,()\n",
 		"page,code\nexperiment,1\nrecipes,2\n", kModalLeaveRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance bench = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Dispatch(bench, host, "craft", 2), (std::vector<std::string>{"()", "((show-modal confirm on 1))"}));
@@ -335,7 +330,7 @@ constexpr std::string_view kSubEnterRows   = "sub,command\nwalk,enter-walk\nrun,
 TEST(Hierarchy, AWalkThatIsHitAnswersFromTheSuperstateAndARunFromItsOwnRow)
 {
 	machine_fixture f(kHfsm, {kBehaviourRows, kSuperEnterRows, kSubEnterRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance walker = CreateInstance(*f.binding, 1, 1, &host);
 	Dispatch(walker, host, "hit", 2);
@@ -355,7 +350,7 @@ TEST(Hierarchy, AWalkThatIsHitAnswersFromTheSuperstateAndARunFromItsOwnRow)
 TEST(Hierarchy, WalkToRunRunsRunsEntryAndNotMoves)
 {
 	machine_fixture f(kHfsm, {kBehaviourRows, kSuperEnterRows, kSubEnterRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance creature = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Texts(creature.Emitted()), (std::vector<std::string>{"(enter-move)", "(enter-walk)"}));
@@ -371,7 +366,7 @@ TEST(Hierarchy, PickBestFallsThroughInTheSameOrder)
 	// The fall-through is the table's, so the interpreted pick tries the same
 	// keys in the same order as a step.
 	machine_fixture f(kHfsm, {kBehaviourRows, kSuperEnterRows, kSubEnterRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	auto next = [&](std::string_view super, std::string_view sub, std::string_view kind)
 	{
 		cell const keys[] = {cell::Integer(Hash(super)), cell::Integer(sub.empty() ? 0 : Hash(sub)),
@@ -433,9 +428,9 @@ TEST(Hierarchy, ALoadDemandsTheRunWithEveryFallThroughKeyBlank)
 	auto s = ReadSchema(kTwo, "two.tabular");
 	ASSERT_TRUE(s.has_value()) << RefusalOf(s);
 	relation_store store(std::move(*s));
-	std::string const refused = RefusalOf(LoadCsv(store, csv_rows{0, 1, "a,b,said\n,y,b-held\nx,,a-held\n"}));
-	EXPECT_TRUE(Mentions(refused, "two")) << refused;
-	EXPECT_NE(refused, "(accepted)") << "the all-blank run is the catch-all, and it is missing";
+	auto const refused = LoadCsv(store, csv_rows{0, 1, "a,b,said\n,y,b-held\nx,,a-held\n"});
+	EXPECT_TRUE(HasError(refused.record, "validation", "two")) << refused.text();
+	EXPECT_FALSE(refused.has_value()) << "the all-blank run is the catch-all, and it is missing";
 }
 
 // ---- Override clauses -------------------------------------------------------------------
@@ -478,7 +473,7 @@ constexpr std::string_view kLabelRows = "mode,code\nidle,10\nwalk,20\nsleep,30\n
 TEST(OverrideClause, AHitReplacesTheSetsAndEmitAndADependentReadsTheCoalescedAnswer)
 {
 	machine_fixture f(kModded, {kBaseRows, kModRows, kLabelRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance grazer = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Texts(Step(grazer, &host, 2)), (std::vector<std::string>{"((anim yawn))"}))
@@ -504,7 +499,7 @@ std::string ModdedFrom(std::string_view mode)
 TEST(OverrideClause, AMissLeavesTheBaseClausesSetsAndEmit)
 {
 	machine_fixture f(ModdedFrom("sleep"), {kBaseRows, kModRows, kLabelRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance grazer = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Texts(Step(grazer, &host, 3)), (std::vector<std::string>{"((anim wake))"}));
@@ -519,7 +514,7 @@ TEST(OverrideClause, AMissIsNeitherAHoldNorReported)
 {
 	// From walk: the mod misses, then the base's idle is a hit.
 	machine_fixture f(ModdedFrom("walk"), {kBaseRows, kModRows, kLabelRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	int reports = 0;
 	host_binding host = KindHost();
 	host.report = [&reports](uint64_t, uint32_t, size_t, ErrorContext const&) { ++reports; };
@@ -542,7 +537,7 @@ TEST(OverrideClause, TheDependentsDomainHoldsTheOverridesValuesToo)
 	machine_fixture f(kModded, {"mode,next,steps,command\nidle,walk,1,()\nwalk,idle,2,()\nsleep,walk,3,()\n",
 		"mode,next,command\nidle,sleep,()\n", "mode,code\nidle,10\nwalk,20\n"});
 	EXPECT_FALSE(f.machine);
-	EXPECT_TRUE(Mentions(f.refusal, "step clause 2 (table 'label')")) << f.refusal;
+	EXPECT_TRUE(HasErrorAtSegment(f.refusal, "validation", "has no row with no script condition", "step clause 2 (table 'label')")) << FormatLoadRecord(f.refusal);
 }
 
 TEST(OverrideClause, TheOverridesTableNeedNotBeTotalButItsRunsAreProved)
@@ -550,37 +545,36 @@ TEST(OverrideClause, TheOverridesTableNeedNotBeTotalButItsRunsAreProved)
 	// The mod names only idle, and Prepare accepts it; a run the mod has is
 	// proved like any clause's, so a hash it writes must be a member.
 	machine_fixture good(kModded, {kBaseRows, kModRows, kLabelRows});
-	EXPECT_TRUE(good.machine) << good.refusal;
+	EXPECT_TRUE(good.machine) << FormatLoadRecord(good.refusal);
 	machine_fixture bad(kModded, {kBaseRows, "mode,next,command\nidle,dream,()\n",
 		"mode,code\nidle,10\nwalk,20\nsleep,30\ndream,40\n"});
 	EXPECT_FALSE(bad.machine);
-	EXPECT_TRUE(Mentions(bad.refusal, "step clause 1 (table 'brain_mod')")) << bad.refusal;
-	EXPECT_TRUE(Mentions(bad.refusal, "which is not one of its members")) << bad.refusal;
+	EXPECT_TRUE(HasErrorAtSegment(bad.refusal, "validation", "which is not one of its members", "step clause 1 (table 'brain_mod')")) << FormatLoadRecord(bad.refusal);
 }
 
 TEST(OverrideClause, ItsShapeIsChecked)
 {
-	auto refusal = [](std::string const& source) { return RefusalOf(ReadDocument(source, "machine.tabular")); };
-	std::string const notNext = refusal(Replace(kModded, "mode=next,command,0\n", "mode=next,command,2\n"));
-	EXPECT_TRUE(Mentions(notNext, "an override names the clause directly before it")) << notNext;
+	auto refusal = [](std::string const& source) { return ReadDocument(source, "machine.tabular"); };
+	auto const notNext = refusal(Replace(kModded, "mode=next,command,0\n", "mode=next,command,2\n"));
+	EXPECT_TRUE(HasError(notNext.record, "validation", "an override names the clause directly before it")) << notNext.text();
 
-	std::string const gap = refusal(Replace(kModded, "step,brain_mod,", "step,label,mode=state.mode,,,,\nstep,brain_mod,"));
-	EXPECT_TRUE(Mentions(gap, "which does not directly precede it")) << gap;
+	auto const gap = refusal(Replace(kModded, "step,brain_mod,", "step,label,mode=state.mode,,,,\nstep,brain_mod,"));
+	EXPECT_TRUE(HasError(gap.record, "validation", "which does not directly precede it")) << gap.text();
 
-	std::string const wider = refusal(Replace(Replace(kModded, ">mode, next, command\n[table label",
+	auto const wider = refusal(Replace(Replace(kModded, ">mode, next, command\n[table label",
 		">mode, next, code: int, command\n[table label"),
 		"step,brain_mod,mode=state.mode,,mode=next,command,0", "step,brain_mod,mode=state.mode,,mode=next code=code,command,0"));
-	EXPECT_TRUE(Mentions(wider, "sets state column 'code', which clause 0 it overrides does not")) << wider;
+	EXPECT_TRUE(HasError(wider.record, "validation", "sets state column 'code', which clause 0 it overrides does not")) << wider.text();
 
-	std::string const twice = refusal(Replace(kModded, "mode=next,command,0\n",
+	auto const twice = refusal(Replace(kModded, "mode=next,command,0\n",
 		"mode=next,command,0\nstep,brain_mod,mode=state.mode,,mode=next,,1\n"));
-	EXPECT_TRUE(Mentions(twice, "which is itself an override")) << twice;
+	EXPECT_TRUE(HasError(twice.record, "validation", "which is itself an override")) << twice.text();
 
-	std::string const emits = refusal(Replace(kModded, "mode=next steps=steps,command,", "mode=next steps=steps,,"));
-	EXPECT_TRUE(Mentions(emits, "the clause emits, and clause 0 it overrides does not")) << emits;
+	auto const emits = refusal(Replace(kModded, "mode=next steps=steps,command,", "mode=next steps=steps,,"));
+	EXPECT_TRUE(HasError(emits.record, "validation", "the clause emits, and clause 0 it overrides does not")) << emits.text();
 
-	std::string const direct = refusal(Replace(kModded, "mode=clause.0.next", "mode=clause.1.next"));
-	EXPECT_TRUE(Mentions(direct, "reads clause 1, which overrides clause 0; read clause 0")) << direct;
+	auto const direct = refusal(Replace(kModded, "mode=clause.0.next", "mode=clause.1.next"));
+	EXPECT_TRUE(HasError(direct.record, "validation", "reads clause 1, which overrides clause 0; read clause 0")) << direct.text();
 }
 
 TEST(OverrideClause, ItNamesAClauseThatAlwaysAnswers)
@@ -590,9 +584,8 @@ TEST(OverrideClause, ItNamesAClauseThatAlwaysAnswers)
 	// nothing to coalesce onto.
 	std::string const source = Replace(Replace(kModded, "(state code int (initial 0))]", "(state code int (initial 0))\n  (input kind hash)]"),
 		"step,brain,mode=state.mode,", "step,brain,mode=input.kind,");
-	std::string const refused = RefusalOf(ReadDocument(source, "machine.tabular"));
-	EXPECT_TRUE(Mentions(refused, "step clause 1 (table 'brain_mod')")) << refused;
-	EXPECT_TRUE(Mentions(refused, "whose key 'mode' of table 'brain' is read from a source that closes nothing")) << refused;
+	auto const refused = ReadDocument(source, "machine.tabular");
+	EXPECT_TRUE(HasErrorAtSegment(refused.record, "validation", "whose key 'mode' of table 'brain' is read from a source that closes nothing", "step clause 1 (table 'brain_mod')")) << refused.text();
 }
 
 // ---- Many surfaces, one machine -----------------------------------------------------------
@@ -688,8 +681,8 @@ TEST(ManySurfaces, OneTableAndTwoTablesWithAnOverrideRunTheSame)
 {
 	machine_fixture one(WithMoves(kOneTable), {kOneTableRows, kMovesRows});
 	machine_fixture two(WithMoves(kTwoTables), {kSuperRows, kSubRows, kMovesRows});
-	ASSERT_TRUE(one.binding) << one.refusal;
-	ASSERT_TRUE(two.binding) << two.refusal;
+	ASSERT_TRUE(one.binding) << FormatLoadRecord(one.refusal);
+	ASSERT_TRUE(two.binding) << FormatLoadRecord(two.refusal);
 	host_object host;
 	instance a = CreateInstance(*one.binding, 1, 1, &host);
 	instance b = CreateInstance(*two.binding, 1, 1, &host);
@@ -723,8 +716,8 @@ TEST(ManySurfaces, ASuperstatesRowForTheEventBeatsASubstatesRowForNone)
 {
 	machine_fixture one(WithMoves(kOneTable), {kOneTableRows, kMovesRows});
 	machine_fixture two(WithMoves(kTwoTables), {kSuperRows, kSubRows, kMovesRows});
-	ASSERT_TRUE(one.binding) << one.refusal;
-	ASSERT_TRUE(two.binding) << two.refusal;
+	ASSERT_TRUE(one.binding) << FormatLoadRecord(one.refusal);
+	ASSERT_TRUE(two.binding) << FormatLoadRecord(two.refusal);
 	for (machine_fixture const* form : {&one, &two})
 	{
 		host_object host;
@@ -759,9 +752,9 @@ TEST(ManySurfaces, HierarchicalStepsAllocateNothing)
 	machine_fixture hfsm(kHfsm, {kBehaviourRows, kSuperEnterRows, kSubEnterRows});
 	machine_fixture two(kTwoTables, {kSuperRows, kSubRows});
 	machine_fixture modded(kModded, {kBaseRows, kModRows, kLabelRows});
-	ASSERT_TRUE(hfsm.binding) << hfsm.refusal;
-	ASSERT_TRUE(two.binding) << two.refusal;
-	ASSERT_TRUE(modded.binding) << modded.refusal;
+	ASSERT_TRUE(hfsm.binding) << FormatLoadRecord(hfsm.refusal);
+	ASSERT_TRUE(two.binding) << FormatLoadRecord(two.refusal);
+	ASSERT_TRUE(modded.binding) << FormatLoadRecord(modded.refusal);
 	host_object host;
 	instance a = CreateInstance(*hfsm.binding, 1, 1, &host);
 	instance b = CreateInstance(*two.binding, 2, 1, &host);
@@ -829,8 +822,8 @@ TEST(ManySurfaces, TheTwoFormsLeaveAndEnterTheSameAcrossModeChanges)
 {
 	machine_fixture one(WithEntryAndExit(kOneTable), {kOneTableRows, kSuperEnter, kSubEnter, kSuperLeave, kSubLeave});
 	machine_fixture two(WithEntryAndExit(kTwoTables), {kSuperRows, kSubRows, kSuperEnter, kSubEnter, kSuperLeave, kSubLeave});
-	ASSERT_TRUE(one.binding) << one.refusal;
-	ASSERT_TRUE(two.binding) << two.refusal;
+	ASSERT_TRUE(one.binding) << FormatLoadRecord(one.refusal);
+	ASSERT_TRUE(two.binding) << FormatLoadRecord(two.refusal);
 	host_object host;
 	instance a = CreateInstance(*one.binding, 1, 1, &host);
 	instance b = CreateInstance(*two.binding, 1, 1, &host);
@@ -899,7 +892,7 @@ constexpr std::string_view kLeaveModRows = "mode,pose,command\nwalk,down,leave w
 TEST(OverrideClause, InAnExitListItRunsWithItsBaseOnTheUnionOfTheirColumns)
 {
 	machine_fixture f(kCrouch, {kCrouchRows, kLeaveRows, kLeaveModRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance walker = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Dispatch(walker, host, "duck", 2), (std::vector<std::string>{"((leave idle))"}))
@@ -918,7 +911,7 @@ TEST(OverrideClause, InAnExitListItRunsWithItsBaseOnTheUnionOfTheirColumns)
 TEST(OverrideClause, CloseRunsAnExitListsOverride)
 {
 	machine_fixture f(kCrouch, {kCrouchRows, kLeaveRows, kLeaveModRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance crouched = CreateInstance(*f.binding, 1, 1, &host);
 	Dispatch(crouched, host, "go", 2);
@@ -949,7 +942,7 @@ TEST(OverrideClause, AnOverrideThatFailsIsReportedAndItsBasesAnswerStands)
 		">mode, when, next, command\n[table label");
 	machine_fixture f(source, {kBaseRows, "mode,when,next,command\nsleep,mod_on,sleep,anim yawn\nsleep,,sleep,anim stroll\n",
 		kLabelRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	int reports = 0;
 	host_binding host = KindHost();
 	host.report = [&reports](uint64_t, uint32_t, size_t, ErrorContext const&) { ++reports; };
@@ -988,7 +981,7 @@ TEST(OverrideClause, AHitWithNoEmitKeepsTheBasesCommand)
 		">mode, steps: int\n[table label"),
 		"mode=next,command,0", "steps=steps,,0");
 	machine_fixture f(source, {kBaseRows, "mode,steps\nsleep,9\n", kLabelRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance grazer = CreateInstance(*f.binding, 1, 1, &host);
 	EXPECT_EQ(Texts(Step(grazer, &host, 2)), (std::vector<std::string>{"((anim wake))"}))
@@ -1010,7 +1003,7 @@ TEST(OverrideClause, AnOverridesOwnFallThroughFeedsTheCoalescedAnswer)
 		"sub=state.sub,,super=next_super sub=next_sub,command,0\n",
 		"sub=state.sub,,super=next_super sub=next_sub,command,0\nstep,sub_code,sub=clause.0.next_sub,,code=code,,\n");
 	machine_fixture f(source, {kSuperRows, kSubRows, "sub,code\nwalk,1\nrun,2\nsit,3\nsleep,4\n"});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance creature = CreateInstance(*f.binding, 1, 1, &host);
 	Dispatch(creature, host, "fast", 2);
@@ -1039,9 +1032,9 @@ TEST(Hierarchy, ANinthFallThroughKeyIsRefused)
 		return "[table wide\n  (order " + order + ")]\n" + header + "said: int\n";
 	};
 	EXPECT_TRUE(ReadSchema(table(8), "wide.tabular").has_value()) << RefusalOf(ReadSchema(table(8), "wide.tabular"));
-	std::string const refused = RefusalOf(ReadSchema(table(9), "wide.tabular"));
-	EXPECT_TRUE(Mentions(refused, "is fall-through key 9")) << refused;
-	EXPECT_TRUE(Mentions(refused, "at most 8")) << refused;
+	auto const refused = ReadSchema(table(9), "wide.tabular");
+	EXPECT_TRUE(HasError(refused.record, "validation", "is fall-through key 9")) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "at most 8")) << refused.text();
 }
 
 TEST(OverrideClause, ANonTotalOverrideTableNeedsARowsDomain)
@@ -1055,9 +1048,9 @@ TEST(OverrideClause, ANonTotalOverrideTableNeedsARowsDomain)
 	auto doc = ReadDocument(source, "machine.tabular");
 	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
 	relation_store store(std::move(doc->tables));
-	std::string const refused = RefusalOf(LoadCsv(store, csv_rows{1, 1, kModRows}));
-	EXPECT_TRUE(Mentions(refused, "table 'brain_mod' key")) << refused;
-	EXPECT_TRUE(Mentions(refused, "the key is in the table's domain")) << refused;
+	auto const refused = LoadCsv(store, csv_rows{1, 1, kModRows});
+	EXPECT_TRUE(HasError(refused.record, "validation", "table 'brain_mod' key")) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "the key is in the table's domain")) << refused.text();
 	EXPECT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mode,next,command\nidle,sleep,()\nwalk,walk,()\nsleep,idle,()\n"})), "(accepted)") << "the same table, total over its members, loads";
 }
 
@@ -1066,9 +1059,8 @@ TEST(OverrideClause, ANonTotalOverrideTableNeedsARowsDomain)
 TEST(OverrideClause, ItFallsThroughOnItsBasesFallThroughKeys)
 {
 	std::string const keyed = Replace(kTwoTables, ">super, >kind?, >sub,", ">super, >kind, >sub,");
-	std::string const refused = RefusalOf(ReadDocument(keyed, "machine.tabular"));
-	EXPECT_TRUE(Mentions(refused, "step clause 1 (table 'sub_rules')")) << refused;
-	EXPECT_TRUE(Mentions(refused, "whose fall-through key 'kind' of table 'super_rules' it does not fall through on")) << refused;
+	auto const refused = ReadDocument(keyed, "machine.tabular");
+	EXPECT_TRUE(HasErrorAtSegment(refused.record, "validation", "whose fall-through key 'kind' of table 'super_rules' it does not fall through on", "step clause 1 (table 'sub_rules')")) << refused.text();
 }
 
 namespace
@@ -1101,7 +1093,7 @@ rest,  ,     sleep, rest,       sleep,    (snore)
 TEST(OverrideClause, ItsOwnFallThroughKeysGiveWayFirstInsideEachLevel)
 {
 	machine_fixture f(WithFallingSub(), {kSuperRows, kFallingSubRows});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance creature = CreateInstance(*f.binding, 1, 1, &host);
 	Dispatch(creature, host, "hit", 2);
@@ -1120,8 +1112,8 @@ TEST(OverrideClause, ItsTwinKeyReadsTheSameSourceAsTheBasesKey)
 {
 	std::string const crossed = Replace(WithFallingSub(), "super=state.super kind=input.kind sub=state.sub,,super=next_super sub=next_sub,command,0",
 		"super=state.super kind=state.sub sub=state.sub,,super=next_super sub=next_sub,command,0");
-	std::string const refused = RefusalOf(ReadDocument(crossed, "machine.tabular"));
-	EXPECT_TRUE(Mentions(refused, "whose fall-through key 'kind' of table 'super_rules' it does not fall through on")) << refused;
+	auto const refused = ReadDocument(crossed, "machine.tabular");
+	EXPECT_TRUE(HasError(refused.record, "validation", "whose fall-through key 'kind' of table 'super_rules' it does not fall through on")) << refused.text();
 }
 
 // Two fall-through keys the override declares in the other key order: its
@@ -1145,7 +1137,7 @@ step,base,x=state.mood y=input.kind,,last=next,,
 step,over,x=state.mood y=input.kind,,last=next,,0
 )";
 	machine_fixture f(source, {"x, y, next\n , , base0\np, , basep\n , q, baseq\n", "y, x, next\n , , over0\nq, , overq\n"});
-	ASSERT_TRUE(f.binding) << f.refusal;
+	ASSERT_TRUE(f.binding) << FormatLoadRecord(f.refusal);
 	host_object host;
 	instance subject = CreateInstance(*f.binding, 1, 1, &host);
 	Dispatch(subject, host, "q", 2);

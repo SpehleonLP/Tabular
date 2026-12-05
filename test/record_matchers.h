@@ -3,6 +3,7 @@
 
 // What a test asks of a load_record: the entries, not the text a formatter makes of them.
 
+#include <gtest/gtest.h>
 #include "Support/load_record.h"
 #include "tabular/document.h"
 #include "tabular/instance.h"
@@ -14,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,8 +27,13 @@
 namespace tabular_test
 {
 
+// A record's section by name: "reading" or "validation", nothing else.
 inline std::vector<load_entry> const& Section(load_record const& record, std::string_view section)
 {
+	if (section != "reading" && section != "validation")
+	{
+		ADD_FAILURE() << "a load_record has the sections \"reading\" and \"validation\", not \"" << section << "\"";
+	}
 	return section == "reading" ? record.reading : record.validation;
 }
 
@@ -87,6 +94,41 @@ inline bool HasErrorAtSegment(load_record const& record, std::string_view sectio
 		if (entry.severity != load_severity::Error || entry.text.find(contains) == std::string::npos)
 		{
 			continue;
+		}
+		for (std::string const& part : entry.path)
+		{
+			if (part == segment)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// One Error in section (and with `segment` among its path segments, when one is named) whose text
+// holds every one of `words`: the words are asked of a single entry, never of the record as a whole.
+inline bool HasErrorWith(load_record const& record, std::string_view section,
+	std::initializer_list<std::string_view> words, std::string_view segment = {})
+{
+	for (load_entry const& entry : Section(record, section))
+	{
+		if (entry.severity != load_severity::Error)
+		{
+			continue;
+		}
+		bool all = true;
+		for (std::string_view word : words)
+		{
+			all = all && entry.text.find(word) != std::string::npos;
+		}
+		if (!all)
+		{
+			continue;
+		}
+		if (segment.empty())
+		{
+			return true;
 		}
 		for (std::string const& part : entry.path)
 		{

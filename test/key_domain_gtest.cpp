@@ -81,14 +81,14 @@ outcome<schema> OneBest(key_domain const& domain, column_type keyType = column_t
 TEST(KeyDomain, ABestTablesKeyThatDeclaresNoDomainIsRefused)
 {
 	auto none = OneBest(key_domain{});
-	EXPECT_TRUE(Mentions(RefusalOf(none), "key 'label' of best table 'lookup' declares no domain")) << RefusalOf(none);
+	EXPECT_TRUE(HasError(none.record, "validation", "key 'label' of best table 'lookup' declares no domain")) << none.text();
 	EXPECT_EQ(RefusalOf(OneBest(key_domain::Rows())), "(accepted)");
 }
 
 TEST(KeyDomain, OnlyABestTablesKeyDeclaresADomain)
 {
 	auto onAll = OneBest(key_domain::Rows(), column_type::Int, pick_policy::All);
-	EXPECT_TRUE(Mentions(RefusalOf(onAll), "only a best table's keys")) << RefusalOf(onAll);
+	EXPECT_TRUE(HasError(onAll.record, "validation", "only a best table's keys")) << onAll.text();
 
 	add_column const columns[] = {
 		{"label", column_type::Int, true, UINT32_MAX, key_domain::Rows()},
@@ -98,14 +98,14 @@ TEST(KeyDomain, OnlyABestTablesKeyDeclaresADomain)
 	order_by const     order{byLabel, false};
 	create_table const t{"lookup", columns, &order, true, {}, pick_policy::Best};
 	auto onValue = BuildSchema(std::span<create_table const>(&t, 1));
-	EXPECT_TRUE(Mentions(RefusalOf(onValue), "only a key has one")) << RefusalOf(onValue);
+	EXPECT_TRUE(HasError(onValue.record, "validation", "only a key has one")) << onValue.text();
 }
 
 TEST(KeyDomain, MembersAreDistinct)
 {
 	cell const twice[] = {cell::Integer(3), cell::Integer(1), cell::Integer(3)};
 	auto built = OneBest(key_domain{domain_kind::Members, twice});
-	EXPECT_TRUE(Mentions(RefusalOf(built), "lists member 3 twice")) << RefusalOf(built);
+	EXPECT_TRUE(HasError(built.record, "validation", "lists member 3 twice")) << built.text();
 
 	cell const once[] = {cell::Integer(3), cell::Integer(1)};
 	auto ok = OneBest(key_domain{domain_kind::Members, once});
@@ -117,19 +117,19 @@ TEST(KeyDomain, MembersAreDistinct)
 	EXPECT_EQ(d.members[1], 3);
 
 	auto empty = OneBest(key_domain{domain_kind::Members});
-	EXPECT_TRUE(Mentions(RefusalOf(empty), "lists no members")) << RefusalOf(empty);
+	EXPECT_TRUE(HasError(empty.record, "validation", "lists no members")) << empty.text();
 }
 
 TEST(KeyDomain, MembersAreOnAHashOrAnIntKey)
 {
 	cell const members[] = {cell::Integer(1)};
 	auto onFlags = OneBest(key_domain{domain_kind::Members, members}, column_type::Flags);
-	EXPECT_TRUE(Mentions(RefusalOf(onFlags), "only a hash or an int key lists its members")) << RefusalOf(onFlags);
+	EXPECT_TRUE(HasError(onFlags.record, "validation", "only a hash or an int key lists its members")) << onFlags.text();
 	EXPECT_EQ(RefusalOf(OneBest(key_domain{domain_kind::Members, members}, column_type::Hash)), "(accepted)");
 
 	cell const wide[] = {cell::Integer(INT64_C(0x100000000))};
 	auto tooWide = OneBest(key_domain{domain_kind::Members, wide}, column_type::Hash);
-	EXPECT_TRUE(Mentions(RefusalOf(tooWide), "32-bit")) << RefusalOf(tooWide);
+	EXPECT_TRUE(HasError(tooWide.record, "validation", "32-bit")) << tooWide.text();
 }
 
 namespace
@@ -168,19 +168,19 @@ TEST(KeyDomain, AForeignDomainNamesAnotherTablesColumn)
 		"(accepted)");
 
 	auto noTable = WithKinds(key_domain{domain_kind::Column, {}, "kins", "kind"});
-	EXPECT_TRUE(Mentions(RefusalOf(noTable), "table 'kins', which the schema does not have")) << RefusalOf(noTable);
+	EXPECT_TRUE(HasError(noTable.record, "validation", "table 'kins', which the schema does not have")) << noTable.text();
 	auto noColumn = WithKinds(key_domain{domain_kind::Column, {}, "kinds", "knd"});
-	EXPECT_TRUE(Mentions(RefusalOf(noColumn), "column 'knd' of table 'kinds', which has no such column"))
+	EXPECT_TRUE(HasError(noColumn.record, "validation", "column 'knd' of table 'kinds', which has no such column"))
 		<< RefusalOf(noColumn);
 }
 
 TEST(KeyDomain, AForeignDomainsColumnHasTheKeysType)
 {
 	auto wrong = WithKinds(key_domain{domain_kind::Column, {}, "kinds", "name"});
-	EXPECT_TRUE(Mentions(RefusalOf(wrong), "is a int, and the column 'name' of table 'kinds' its domain comes from is a hash"))
+	EXPECT_TRUE(HasError(wrong.record, "validation", "is a int, and the column 'name' of table 'kinds' its domain comes from is a hash"))
 		<< RefusalOf(wrong);
 	auto flags = WithKinds(key_domain{domain_kind::Column, {}, "kinds", "kind"}, column_type::Flags);
-	EXPECT_TRUE(Mentions(RefusalOf(flags), "is a flag set")) << RefusalOf(flags);
+	EXPECT_TRUE(HasError(flags.record, "validation", "is a flag set")) << flags.text();
 }
 
 TEST(KeyDomain, DomainsTakenFromOtherTablesFormNoCycle)
@@ -197,13 +197,13 @@ TEST(KeyDomain, DomainsTakenFromOtherTablesFormNoCycle)
 	                               {"v", column_type::Int}};
 	create_table const pair[] = {bestOf("a", aColumns, order), bestOf("b", bColumns, order)};
 	auto cycle = BuildSchema(pair);
-	EXPECT_TRUE(Mentions(RefusalOf(cycle), "key domains form a cycle: 'a' -> 'b' -> 'a'")) << RefusalOf(cycle);
+	EXPECT_TRUE(HasError(cycle.record, "validation", "key domains form a cycle: 'a' -> 'b' -> 'a'")) << cycle.text();
 
 	add_column const selfColumns[] = {{"k", column_type::Int, true, UINT32_MAX, {domain_kind::Column, {}, "a", "v"}},
 	                                  {"v", column_type::Int}};
 	create_table const self[] = {bestOf("a", selfColumns, order)};
 	auto own = BuildSchema(self);
-	EXPECT_TRUE(Mentions(RefusalOf(own), "cycle: 'a' -> 'a'")) << RefusalOf(own);
+	EXPECT_TRUE(HasError(own.record, "validation", "cycle: 'a' -> 'a'")) << own.text();
 }
 
 // ---- File -------------------------------------------------------------------
@@ -306,9 +306,9 @@ TEST(DomainTotality, AMemberWithNoRunIsRefusedNamingItsKey)
 {
 	relation_store store = StoreFrom(kMembers);
 	auto loaded = LoadLookup(store, {{1, 0, closure{}, 10}});
-	EXPECT_TRUE(Mentions(RefusalOf(loaded), "table 'lookup' key (2) has no row with no flags and no script condition"))
-		<< RefusalOf(loaded);
-	EXPECT_TRUE(Mentions(RefusalOf(loaded), "no row has this key, and the key is in the table's domain")) << RefusalOf(loaded);
+	EXPECT_TRUE(HasError(loaded.record, "validation", "table 'lookup' key (2) has no row with no flags and no script condition"))
+		<< loaded.text();
+	EXPECT_TRUE(HasError(loaded.record, "validation", "no row has this key, and the key is in the table's domain")) << loaded.text();
 	EXPECT_EQ(RefusalOf(LoadLookup(store, {{1, 0, closure{}, 10}, {2, 0, closure{}, 20}})), "(accepted)");
 }
 
@@ -369,8 +369,8 @@ TEST(DomainTotality, ARowsKeyBesideAMembersKeyDemandsEveryMemberForEachValueTheR
 >a: int, >b: int, clip: int
 )");
 	auto loaded = LoadTuples(store, {1, 1, 11});
-	EXPECT_TRUE(Mentions(RefusalOf(loaded), "table 'lookup' key (1, 2) has no row with no script condition; no row has this key"))
-		<< RefusalOf(loaded);
+	EXPECT_TRUE(HasError(loaded.record, "validation", "table 'lookup' key (1, 2) has no row with no script condition; no row has this key"))
+		<< loaded.text();
 	std::vector<run_note> report;
 	EXPECT_EQ(RefusalOf(LoadTuples(store, {1, 1, 11, 1, 2, 12, 3, 1, 31, 3, 2, 32, 3, 3, 33}, &report)), "(accepted)");
 	EXPECT_EQ(Notes(report), (std::vector<std::string>{"0 orphan (3, 3)"})) << "3 is named by the rows; member 3 is not";
@@ -387,8 +387,8 @@ TEST(DomainTotality, RowsKeysAfterAMembersKeyProjectOutOfRowOrder)
 	// The rows name (b, c) = (5, 1) under a = 1 and (3, 9) under a = 2; each is
 	// demanded under both members, and (3, 9) sorts first.
 	auto loaded = LoadTuples(store, {1, 5, 1, 151, 2, 3, 9, 239});
-	EXPECT_TRUE(Mentions(RefusalOf(loaded), "table 'lookup' key (1, 3, 9) has no row with no script condition"))
-		<< RefusalOf(loaded);
+	EXPECT_TRUE(HasError(loaded.record, "validation", "table 'lookup' key (1, 3, 9) has no row with no script condition"))
+		<< loaded.text();
 	// In row order the projection is (3, 9), (5, 1), (3, 9), (5, 1): a copy that
 	// is not dropped would be a second tuple with no run left to match it.
 	std::vector<run_note> report{run_note{}};
@@ -442,7 +442,7 @@ TEST(DomainTotality, ALoadRefusedAfterItsOrphansWereNotedLeavesTheReportEmpty)
 	// Key 0 is no member and sorts first, so it is noted before member 2 is
 	// found to have no run.
 	auto loaded = LoadLookup(store, {{0, 0, closure{}, 0}, {1, 0, closure{}, 10}}, 1, &report);
-	EXPECT_TRUE(Mentions(RefusalOf(loaded), "key (2) has no row")) << RefusalOf(loaded);
+	EXPECT_TRUE(HasError(loaded.record, "validation", "key (2) has no row")) << loaded.text();
 	EXPECT_TRUE(report.empty()) << Notes(report).size();
 }
 
@@ -487,11 +487,11 @@ TEST(DomainTotality, AChangeToTheForeignTableRechecksItsDependents)
 
 	// Kind 2 would enter the domain with no run in clips.
 	auto refused = LoadInts(store, 0, 7, {1, 2});
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "this load changes table 'kinds'")) << RefusalOf(refused);
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "table 'clips' takes a key domain from table 'kinds', and is not total"))
-		<< RefusalOf(refused);
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "table 'clips' key (2) has no row with no script condition"))
-		<< RefusalOf(refused);
+	EXPECT_TRUE(HasError(refused.record, "validation", "this load changes table 'kinds'")) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "table 'clips' takes a key domain from table 'kinds', and is not total"))
+		<< refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "table 'clips' key (2) has no row with no script condition"))
+		<< refused.text();
 	EXPECT_EQ(store.RowCount(0), 0u) << "the refused load left kinds as it was";
 
 	ASSERT_EQ(RefusalOf(LoadInts(store, 1, 1, {1, 10, 2, 20})), "(accepted)");
@@ -512,7 +512,7 @@ TEST(DomainTotality, ARunEnteringTheDomainIsCheckedWhole)
 	ASSERT_EQ(RefusalOf(LoadInts(store, 1, 2, {3, 32})), "(accepted)");
 
 	auto overlap = LoadInts(store, 0, 7, {3});
-	EXPECT_TRUE(Mentions(RefusalOf(overlap), "table 'clips' key (3): owner 1's row with key (3) and owner 2's row with key (3) overlap"))
+	EXPECT_TRUE(HasError(overlap.record, "validation", "table 'clips' key (3): owner 1's row with key (3) and owner 2's row with key (3) overlap"))
 		<< RefusalOf(overlap);
 	auto dead = LoadInts(store, 0, 7, {4});
 	EXPECT_TRUE(Mentions(RefusalOf(dead), "table 'clips' key (4): owner 1's row with key (4) is never picked; owner 1's row with key (4) covers it"))
@@ -583,12 +583,12 @@ TEST(DomainTotality, AStrandedDependentRefusesEveryChangeToItsSourceThatBringsRo
 	// Owner 8's kinds name nothing new, and clips' gap is older than the load;
 	// the refusal says clips is not total rather than blame the load.
 	auto refused = LoadInts(store, 0, 8, {1});
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "this load changes table 'kinds'")) << RefusalOf(refused);
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "table 'clips' takes a key domain from table 'kinds', and is not total"))
-		<< RefusalOf(refused);
-	EXPECT_TRUE(Mentions(RefusalOf(refused),
+	EXPECT_TRUE(HasError(refused.record, "validation", "this load changes table 'kinds'")) << refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation", "table 'clips' takes a key domain from table 'kinds', and is not total"))
+		<< refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation",
 		"table 'clips' key (2) has no row with no script condition; no row has this key, and the key is in the table's domain"))
-		<< RefusalOf(refused);
+		<< refused.text();
 	EXPECT_EQ(store.RowCount(0), 2u);
 
 	ASSERT_EQ(RefusalOf(LoadInts(store, 1, 2, {2, 20})), "(accepted)") << "clips made total again";
@@ -617,12 +617,12 @@ kind: int
 	store.Retract(retract_owner{2});
 
 	auto refused = LoadInts(store, 0, 8, {2});
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "table 'clips' takes a key domain from table 'kinds', and is not total"))
-		<< RefusalOf(refused);
-	EXPECT_TRUE(Mentions(RefusalOf(refused),
+	EXPECT_TRUE(HasError(refused.record, "validation", "table 'clips' takes a key domain from table 'kinds', and is not total"))
+		<< refused.text();
+	EXPECT_TRUE(HasError(refused.record, "validation",
 		"table 'clips' key (2): window 0.5 has no row with no script condition; its first row is owner 1's row with key (2), window 0..0.5"))
-		<< RefusalOf(refused);
-	EXPECT_FALSE(Mentions(RefusalOf(refused), "brings the key no row")) << RefusalOf(refused);
+		<< refused.text();
+	EXPECT_FALSE(HasError(refused.record, "validation", "brings the key no row")) << refused.text();
 }
 
 // ---- Mutable best tables ----------------------------------------------------
