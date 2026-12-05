@@ -2091,3 +2091,24 @@ TEST(Document, EveryRefusedTableBodyIsAnEntryNotJustTheFirst)
 	EXPECT_EQ(ErrorCount(loaded.record, "validation"), 2u) << loaded.text();
 	EXPECT_EQ(store.RowCount(1), 1u) << "the sound body between them loads";
 }
+
+// A schema alone would drop both the machines and the rows; each is its own entry.
+TEST(DocumentSchema, ReadSchemaNamesMachinesAndRowsBoth)
+{
+	auto bad = ReadSchema("[table t (order k)]\n>k, v: int\n1,2\n[machine m (state s hash (members a b) (initial a))]\nlist,from,where,given,set,emit,overrides\n",
+		"x.tabular");
+	ASSERT_FALSE(bad.has_value());
+	EXPECT_EQ(ErrorCount(bad.record, "validation"), 2u) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "declares machines")) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "has rows")) << bad.text();
+}
+
+// A row that leaves two unranged bands blank names both columns.
+TEST(Document, EveryBlankUnrangedBandOfARowIsAnEntry)
+{
+	auto bad = ReadDocument("[table t (input hp double) (input mp double) (pick all)]\nk: int, hp: band, mp: band\n1, , \n", "t.tabular");
+	ASSERT_FALSE(bad.has_value());
+	EXPECT_EQ(ErrorCount(bad.record, "validation"), 2u) << bad.text();
+	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "column 'hp'", 3)) << bad.text();
+	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "column 'mp'", 3)) << bad.text();
+}

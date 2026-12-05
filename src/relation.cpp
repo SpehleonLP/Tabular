@@ -264,7 +264,7 @@ std::optional<immutable_array<uint32_t>> BuildOrder(create_table const& c, immut
 // and the output of an or table. Every table gets ranking and key_count, so a
 // later front end reads them without re-deriving. Records what is wrong; the
 // caller reads the table's count.
-void BuildPick(create_table const& c, table_def& out, schema_place& place)
+void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_place& place)
 {
 	uint32_t conditions = 0;
 	for (uint32_t i = 0; i < out.columns.size(); ++i)
@@ -373,7 +373,7 @@ void BuildPick(create_table const& c, table_def& out, schema_place& place)
 	}
 	// A pick's keys are the order's leading columns, found by binary search.
 	uint32_t k = 0;
-	for (uint32_t i = 0; i < out.columns.size(); ++i)
+	for (uint32_t i = 0; i < out.columns.size() && orderKnown; ++i)
 	{
 		if (!out.columns[i].key)
 		{
@@ -416,24 +416,34 @@ void BuildPivot(create_table const& c, table_def& out, schema_place& place)
 		place.Refuse("table '", c.name, "' is pivoted; only a best or an or table is");
 		return;
 	}
+	// The headers and the cells are each their own fault; the columns left over are named against
+	// both, so they wait for both.
 	uint32_t const headersWanted = out.pick == pick_policy::Best ? out.ranking : out.output;
-	if (p.headers == UINT32_MAX || p.headers != headersWanted)
+	bool const     headersOk     = p.headers != UINT32_MAX && p.headers == headersWanted;
+	if (!headersOk)
 	{
 		place.Refuse("the pivot headers of table '", c.name, "' are its ",
 			out.pick == pick_policy::Best ? "ranking column" : "output column");
-		return;
 	}
-	if (p.cells >= out.columns.size() || p.cells == p.headers || out.columns[p.cells].key)
+	bool cellsOk = !(p.cells >= out.columns.size() || p.cells == p.headers || out.columns[p.cells].key);
+	if (!cellsOk)
 	{
 		place.Refuse("the pivot cells of table '", c.name, "' are a column that is neither a key nor the headers");
-		return;
 	}
-	column_type const cellType = out.columns[p.cells].type;
-	if (cellType == column_type::Condition || cellType == column_type::Command)
+	else
 	{
-		place.Refuse("the pivot cells of table '", c.name, "' are a ", TypeName(cellType), "; they are a value, a band or a string");
+		column_type const cellType = out.columns[p.cells].type;
+		if (cellType == column_type::Condition || cellType == column_type::Command)
+		{
+			cellsOk = false;
+			place.Refuse("the pivot cells of table '", c.name, "' are a ", TypeName(cellType), "; they are a value, a band or a string");
+		}
+	}
+	if (!headersOk || !cellsOk)
+	{
 		return;
 	}
+	size_t const before = place.refusals;
 	for (uint32_t i = 0; i < out.columns.size(); ++i)
 	{
 		if (!out.columns[i].key && i != p.headers && i != p.cells)
@@ -441,6 +451,10 @@ void BuildPivot(create_table const& c, table_def& out, schema_place& place)
 			place.RefuseAt(out.columns[i].name, "table '", c.name, "' is pivoted, so it holds only its keys, '",
 				out.columns[p.headers].name, "' and '", out.columns[p.cells].name, "'; it also has '", out.columns[i].name, "'");
 		}
+	}
+	if (place.refusals != before)
+	{
+		return;
 	}
 	out.pivot_headers = p.headers;
 	out.pivot_cells   = p.cells;
@@ -521,12 +535,14 @@ std::optional<table_def> BuildTable(std::span<create_table const> all, uint32_t 
 	std::vector<add_column> widened;
 	create_table            withSuffix;
 	create_table const*     source = &declared;
+	// A suffix on a pivot is its own fault; the rest of the table is read as if it were not there.
+	bool                    suffixed = true;
 	if (!declared.suffix.empty())
 	{
 		if (declared.pivot)
 		{
 			place.Refuse("table '", declared.name, "' is pivoted and has a suffix; a pivot cell cannot carry a command's trailing text");
-			return std::nullopt;
+			suffixed = false;
 		}
 		widened.assign(declared.columns.begin(), declared.columns.end());
 		widened.push_back(add_column{declared.suffix, column_type::Command});
@@ -548,25 +564,27 @@ std::optional<table_def> BuildTable(std::span<create_table const> all, uint32_t 
 	table_def out{std::string(c.name), std::move(*columns), {}, false, c.read_only};
 	out.inputs = std::move(*inputs);
 	out.suffix = !declared.suffix.empty();
+	// A refused order leaves only the pick's key-prefix check unmade; the rest of the pick reads
+	// the columns.
+	bool orderOk = true;
 	if (c.ordering)
 	{
-		// The pick reads the order, so a refused order leaves it unchecked.
 		auto order = BuildOrder(c, out.columns, place);
-		if (!order)
+		orderOk    = order.has_value();
+		if (order)
 		{
-			return std::nullopt;
+			out.order  = std::move(*order);
+			out.unique = c.ordering->unique;
 		}
-		out.order  = std::move(*order);
-		out.unique = c.ordering->unique;
 	}
 	size_t const before = place.refusals;
-	BuildPick(c, out, place);
-	if (place.refusals != before)
+	BuildPick(c, out, orderOk, place);
+	// The pivot reads the ranking and output the pick settled, so a refused pick leaves it unchecked.
+	if (place.refusals == before && suffixed)
 	{
-		return std::nullopt;
+		BuildPivot(c, out, place);
 	}
-	BuildPivot(c, out, place);
-	if (place.refusals != before)
+	if (!orderOk || place.refusals != before || !suffixed)
 	{
 		return std::nullopt;
 	}
@@ -676,10 +694,16 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 				continue;
 			}
 			std::sort(members.begin(), members.end());
-			auto twice = std::adjacent_find(members.begin(), members.end());
-			if (twice != members.end())
+			// Each member listed more than once is one entry, however many times it repeats.
+			bool repeated = false;
+			for (auto twice = std::adjacent_find(members.begin(), members.end()); twice != members.end();
+				twice = std::adjacent_find(std::upper_bound(twice, members.end(), *twice), members.end()))
 			{
 				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' lists member ", *twice, " twice");
+				repeated = true;
+			}
+			if (repeated)
+			{
 				continue;
 			}
 			resolved.members = immutable_array<int64_t>::FromArray(members.data(), members.size());

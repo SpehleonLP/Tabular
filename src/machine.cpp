@@ -395,8 +395,7 @@ uint32_t KeyColumn(table_def const& def, size_t k)
 // must itself always answer for a reachable key, so the machine stays total
 // with the override's table partial. An or table answers every key (its OR
 // is 0 for none), so it has no miss to override with, nor a row to replace.
-bool CheckOverride(add_clause const& c, resolved_clause const& over, uint32_t self, machine_def const& def,
-	std::span<resolved_clause const> earlier, schema const& tables, place const& here)
+bool OverridesPrecedingClause(add_clause const& c, uint32_t self, place const& here)
 {
 	if (c.overrides >= self)
 	{
@@ -408,6 +407,14 @@ bool CheckOverride(add_clause const& c, resolved_clause const& over, uint32_t se
 		return here.Fail("the clause overrides clause ", c.overrides,
 			", which does not directly precede it; an override follows the clause it overrides");
 	}
+	return true;
+}
+
+// Run once the clause itself resolved and OverridesPrecedingClause held: what it writes and reads
+// against the clause it overrides.
+bool CheckOverride(add_clause const& c, resolved_clause const& over, machine_def const& def,
+	std::span<resolved_clause const> earlier, schema const& tables, place const& here)
+{
 	resolved_clause const& base     = earlier[c.overrides];
 	if (base.table == UINT32_MAX)
 	{
@@ -415,16 +422,20 @@ bool CheckOverride(add_clause const& c, resolved_clause const& over, uint32_t se
 	}
 	table_def const&       baseDef  = tables.tables()[base.table];
 	table_def const&       overDef  = tables.tables()[over.table];
-	if (base.overrides != UINT32_MAX)
-	{
-		return here.Fail("the clause overrides clause ", c.overrides,
-			", which is itself an override; an override names a clause that always answers");
-	}
 	if (overDef.pick == pick_policy::Or || baseDef.pick == pick_policy::Or)
 	{
-		return here.Fail("the clause overrides clause ", c.overrides, ", and table '",
+		// An or table has no row to replace and no miss to fall back from: the sets, the emit and the
+		// keys below are all moot for it.
+		here.Fail("the clause overrides clause ", c.overrides, ", and table '",
 			(overDef.pick == pick_policy::Or ? overDef : baseDef).name,
 			"' is an or table, which answers every key (0 for none) and has no row to replace or miss to fall back from");
+		return false;
+	}
+	bool ok = true;
+	if (base.overrides != UINT32_MAX)
+	{
+		ok = here.Fail("the clause overrides clause ", c.overrides,
+			", which is itself an override; an override names a clause that always answers");
 	}
 	for (auto const& [column, state] : over.sets)
 	{
@@ -435,14 +446,14 @@ bool CheckOverride(add_clause const& c, resolved_clause const& over, uint32_t se
 		}
 		if (!shared)
 		{
-			return here.Fail("the clause sets state column '", def.state[state].name,
+			ok = here.Fail("the clause sets state column '", def.state[state].name,
 				"', which clause ", c.overrides, " it overrides does not; an override replaces that clause's answer, "
 				"so it sets a subset of its columns");
 		}
 	}
 	if (over.emit != UINT32_MAX && base.emit == UINT32_MAX)
 	{
-		return here.Fail("the clause emits, and clause ", c.overrides,
+		ok = here.Fail("the clause emits, and clause ", c.overrides,
 			" it overrides does not; an override's emit replaces that clause's");
 	}
 	for (size_t k = 0; k < base.keys.size(); ++k)
@@ -452,11 +463,11 @@ bool CheckOverride(add_clause const& c, resolved_clause const& over, uint32_t se
 		{
 			continue;
 		}
-		return here.Fail("the clause overrides clause ", c.overrides, ", whose key '",
+		ok = here.Fail("the clause overrides clause ", c.overrides, ", whose key '",
 			baseDef.columns[column].name, "' of table '", baseDef.name, "' is read from a source that closes nothing, so "
 			"it may hold for want of a run; an override names a clause that always answers");
 	}
-	return true;
+	return ok;
 }
 
 bool SameSource(resolved_source const& a, resolved_source const& b)
@@ -489,6 +500,7 @@ bool LevelOverride(resolved_clause& over, resolved_clause const& base, table_def
 {
 	std::array<bool, kMaxFallThroughKeys>     shared{};
 	std::array<uint32_t, kMaxFallThroughKeys> twin{};
+	bool                                      aligned = true;
 	for (uint32_t b = 0; b < base.fallThrough.count; ++b)
 	{
 		resolved_source const& from  = base.keys[base.fallThrough.key[b]];
@@ -503,13 +515,18 @@ bool LevelOverride(resolved_clause& over, resolved_clause const& base, table_def
 		if (found == UINT32_MAX)
 		{
 			uint32_t const column = KeyColumn(baseDef, base.fallThrough.key[b]);
-			return here.Fail("the clause overrides clause ", baseIndex, ", whose fall-through key '",
+			aligned = here.Fail("the clause overrides clause ", baseIndex, ", whose fall-through key '",
 				baseDef.columns[column].name, "' of table '", baseDef.name, "' it does not fall through on from the same "
 				"source; an override gives way level by level with the clause it overrides, so it falls through on "
 				"each of its fall-through keys");
+			continue;
 		}
 		shared[found] = true;
 		twin[b]       = over.fallThrough.key[found];
+	}
+	if (!aligned)
+	{
+		return false;
 	}
 	fall_through_keys ordered;
 	for (uint32_t o = 0; o < over.fallThrough.count; ++o)
@@ -543,19 +560,21 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	table_def const& t = tables.tables()[out.table];
 	// A clause answers one value per column: a best pick's row, a weighted
 	// draw's row, or an or pick's OR of flags. An all pick answers a list.
+	bool ok = true;
 	if (t.pick == pick_policy::None)
 	{
-		return here.Refuse("table '", t.name, "' has no pick; a clause reads a picked table");
+		ok = here.Fail("table '", t.name, "' has no pick; a clause reads a picked table");
 	}
-	if (t.pick == pick_policy::All)
+	else if (t.pick == pick_policy::All)
 	{
-		return here.Refuse("table '", t.name,
+		ok = here.Fail("table '", t.name,
 			"' is an all table; a clause answers one value per column, and an all pick answers with every row that holds");
 	}
 
 	out.fallThrough = FallThroughKeysOf(t);
 
-	// where: exactly one source per key column, in column order.
+	// where: exactly one source per key column, in column order. A bind that names no key leaves
+	// some key looking unbound, which would only repeat it, so the unbound check waits on them.
 	std::vector<uint32_t> keyColumns;
 	for (uint32_t col = 0; col < t.columns.size(); ++col)
 	{
@@ -566,31 +585,38 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	}
 	out.keys = shared_array<resolved_source>(keyColumns.size());
 	std::vector<uint8_t> bound(keyColumns.size(), 0);
+	bool                 whereLost = false;
 	for (clause_bind const& b : c.where)
 	{
 		auto column = tables.FindColumn(out.table, b.target);
 		if (!column)
 		{
-			return here.Refuse("where names column '", b.target, "', which table '", t.name,
+			ok        = here.Fail("where names column '", b.target, "', which table '", t.name,
 				"' does not have");
+			whereLost = true;
+			continue;
 		}
 		auto k = std::find(keyColumns.begin(), keyColumns.end(), *column);
 		if (k == keyColumns.end())
 		{
-			return here.Refuse("where binds column '", b.target, "' of table '", t.name,
+			ok        = here.Fail("where binds column '", b.target, "' of table '", t.name,
 				"', which is not a key; where binds keys, given binds inputs");
+			whereLost = true;
+			continue;
 		}
 		size_t const at = static_cast<size_t>(k - keyColumns.begin());
 		if (bound[at])
 		{
-			return here.Refuse("where binds key '", b.target, "' twice");
+			ok = here.Fail("where binds key '", b.target, "' twice");
+			continue;
 		}
 		bound[at] = 1;
 		auto resolved = ResolveSource(b.from, t.columns[*column].type, nullptr, cc(std::string("key '"), b.target, "'"),
 			self, def, earlier, tables, here);
 		if (!resolved)
 		{
-			return std::nullopt;
+			ok = false;
+			continue;
 		}
 		// An earlier clause keyed on a fall-through key can answer from its
 		// blank run, whose key holds 0: a value only a fall-through key holds,
@@ -611,20 +637,21 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 				table_def const& source = tables.tables()[table];
 				if (IsFallThroughKey(source, column))
 				{
-					return here.Refuse("key '", b.target, "' reads column '",
+					ok = here.Fail("key '", b.target, "' reads column '",
 						source.columns[column].name, "' of clause ", resolved->index, ", the fall-through key of table '",
 						source.name, "'; that clause can answer from its blank run, with 0, which only a fall-through key "
 						"holds");
+					break;
 				}
 			}
 		}
 		out.keys[at] = *resolved;
 	}
-	for (size_t k = 0; k < keyColumns.size(); ++k)
+	for (size_t k = 0; k < keyColumns.size() && !whereLost; ++k)
 	{
 		if (!bound[k])
 		{
-			return here.Refuse("key '", t.columns[keyColumns[k]].name, "' of table '", t.name,
+			ok = here.Fail("key '", t.columns[keyColumns[k]].name, "' of table '", t.name,
 				"' is not bound; where gives every key a source");
 		}
 	}
@@ -632,6 +659,8 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	// given: exactly one source per table input, in input order.
 	out.inputs = shared_array<resolved_source>(t.inputs.size());
 	bound.assign(t.inputs.size(), 0);
+	std::vector<uint8_t> usable(t.inputs.size(), 0);
+	bool                 givenLost = false;
 	for (clause_bind const& b : c.given)
 	{
 		uint32_t input = UINT32_MAX;
@@ -644,27 +673,32 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 		}
 		if (input == UINT32_MAX)
 		{
-			return here.Refuse("given names input '", b.target, "', which table '", t.name,
+			ok        = here.Fail("given names input '", b.target, "', which table '", t.name,
 				"' does not declare; given binds the table's inputs");
+			givenLost = true;
+			continue;
 		}
 		if (bound[input])
 		{
-			return here.Refuse("given binds input '", b.target, "' twice");
+			ok = here.Fail("given binds input '", b.target, "' twice");
+			continue;
 		}
 		bound[input] = 1;
 		auto resolved = ResolveSource(b.from, t.inputs[input].type, &t.inputs[input],
 			cc(std::string("input '"), b.target, "'"), self, def, earlier, tables, here);
 		if (!resolved)
 		{
-			return std::nullopt;
+			ok = false;
+			continue;
 		}
 		out.inputs[input] = *resolved;
+		usable[input]     = 1;
 	}
-	for (uint32_t i = 0; i < t.inputs.size(); ++i)
+	for (uint32_t i = 0; i < t.inputs.size() && !givenLost; ++i)
 	{
 		if (!bound[i])
 		{
-			return here.Refuse("input '", t.inputs[i].name, "' of table '", t.name,
+			ok = here.Fail("input '", t.inputs[i].name, "' of table '", t.name,
 				"' is not bound; given gives every input of the table a source");
 		}
 	}
@@ -672,9 +706,10 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	// once per step through its getter, and an edge crosses from it. A literal
 	// never moves, so its edge never holds. A state column or an earlier
 	// clause is a value of this step's own making, with no previous value kept.
+	// An input whose binding was refused has no source to judge.
 	for (column_def const& col : t.columns)
 	{
-		if (!col.edge)
+		if (!col.edge || !usable[col.input])
 		{
 			continue;
 		}
@@ -684,7 +719,7 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 			// The previous value kept is the getter's own cell; an int's is not a double.
 			if (from.intToReal)
 			{
-				return here.Refuse("input '", t.inputs[col.input].name, "' is read by edge '", col.name,
+				ok = here.Fail("input '", t.inputs[col.input].name, "' is read by edge '", col.name,
 					"', which compares it with its value on the previous step; an int machine input has no previous double");
 			}
 			continue;
@@ -701,7 +736,7 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 		case source_kind::Literal: origin = "a literal"; break;
 		case source_kind::Input:   break;   // continued above
 		}
-		return here.Refuse("input '", t.inputs[col.input].name, "' is read by edge '", col.name,
+		ok = here.Fail("input '", t.inputs[col.input].name, "' is read by edge '", col.name,
 			"', which compares it with its value on the previous step; it comes from a machine input's getter, and here from ",
 			origin);
 	}
@@ -723,75 +758,96 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 		}
 		if (state == UINT32_MAX)
 		{
-			return here.Refuse("set writes state column '", s.state,
+			ok = here.Fail("set writes state column '", s.state,
 				"', which the machine does not declare");
+			continue;
 		}
+		bool twice = false;
 		for (uint32_t e = 0; e < written; ++e)
 		{
-			if (out.sets[e].second == state)
-			{
-				return here.Refuse("set writes state column '", s.state, "' twice");
-			}
+			twice = twice || out.sets[e].second == state;
+		}
+		if (twice)
+		{
+			ok = here.Fail("set writes state column '", s.state, "' twice");
+			continue;
 		}
 		auto column = tables.FindColumn(out.table, s.column);
 		if (!column)
 		{
-			return here.Refuse("set reads column '", s.column, "', which table '", t.name,
+			ok = here.Fail("set reads column '", s.column, "', which table '", t.name,
 				"' does not have");
+			continue;
 		}
 		if (t.pick == pick_policy::Or && *column != t.output)
 		{
-			return here.Refuse("set reads column '", s.column, "' of or table '", t.name,
+			ok = here.Fail("set reads column '", s.column, "' of or table '", t.name,
 				"', which answers only its output '", t.columns[t.output].name, "'");
+			continue;
 		}
 		column_type const type = t.columns[*column].type;
 		if (!IsScalarValue(type))
 		{
-			return here.Refuse("set reads column '", s.column, "' of table '", t.name, "', a ",
+			ok = here.Fail("set reads column '", s.column, "' of table '", t.name, "', a ",
 				TypeName(type), "; a state column is written from a value column");
+			continue;
 		}
 		if (type != def.state[state].type)
 		{
-			return here.Refuse("set writes ", TypeName(def.state[state].type), " state column '",
+			ok = here.Fail("set writes ", TypeName(def.state[state].type), " state column '",
 				s.state, "' from column '", s.column, "', a ", TypeName(type));
+			continue;
 		}
 		out.sets[written++] = {*column, state};
 	}
 
 	if (!c.emit.empty())
 	{
-		if (t.pick == pick_policy::Or)
-		{
-			return here.Refuse("the clause emits '", c.emit, "', and or table '", t.name,
-				"' answers the OR of every row that holds, which may be several rows; it has no one row to emit");
-		}
 		auto column = tables.FindColumn(out.table, c.emit);
 		bool hasCommand = false;
 		for (column_def const& col : t.columns)
 		{
 			hasCommand = hasCommand || col.type == column_type::Command;
 		}
-		if (!hasCommand)
+		if (t.pick == pick_policy::Or)
 		{
-			return here.Refuse("the clause emits '", c.emit, "', and table '", t.name,
+			ok = here.Fail("the clause emits '", c.emit, "', and or table '", t.name,
+				"' answers the OR of every row that holds, which may be several rows; it has no one row to emit");
+		}
+		else if (!hasCommand)
+		{
+			ok = here.Fail("the clause emits '", c.emit, "', and table '", t.name,
 				"' has no command column or suffix to emit");
 		}
-		if (!column || t.columns[*column].type != column_type::Command)
+		else if (!column || t.columns[*column].type != column_type::Command)
 		{
-			return here.Refuse("the clause emits '", c.emit, "', which is not a command column of table '",
+			ok = here.Fail("the clause emits '", c.emit, "', which is not a command column of table '",
 				t.name, "'");
 		}
-		out.emit = *column;
+		else
+		{
+			out.emit = *column;
+		}
 	}
 
 	if (c.overrides != UINT32_MAX)
 	{
-		if (!CheckOverride(c, out, self, def, earlier, tables, here)
-			|| !LevelOverride(out, earlier[c.overrides], tables.tables()[earlier[c.overrides].table], c.overrides, here))
+		// What the clause writes and reads is compared with the clause it overrides only once it
+		// resolved: a refused set or key has nothing to compare.
+		bool const follows = OverridesPrecedingClause(c, self, here);
+		if (follows && ok && CheckOverride(c, out, def, earlier, tables, here)
+			&& LevelOverride(out, earlier[c.overrides], tables.tables()[earlier[c.overrides].table], c.overrides, here))
 		{
-			return std::nullopt;
+			out.overrides = c.overrides;
 		}
-		out.overrides = c.overrides;
+		else
+		{
+			ok = false;
+		}
+	}
+	if (!ok)
+	{
+		return std::nullopt;
 	}
 	return out;
 }
@@ -1357,7 +1413,9 @@ std::optional<detail::prepared_clause> ProveClause(machine_def const& def, resol
 	out.tuples     = immutable_array<int64_t>::FromArray(domains.tuples.data(), domains.tuples.size());
 
 	// A hash a set can write must name a member of its state column, since the
-	// next state is always one. Read off the rows the clause can answer from.
+	// next state is always one. Read off the rows the clause can answer from; each set column is
+	// its own fault, and the first row that breaks one stands for the rest of that column.
+	bool members = true;
 	for (auto const& [column, state] : clause.sets)
 	{
 		state_column const& target = def.state[state];
@@ -1377,10 +1435,14 @@ std::optional<detail::prepared_clause> ProveClause(machine_def const& def, resol
 		});
 		if (bad != UINT32_MAX)
 		{
-			return here.Refuse("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+			members = here.Fail("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
 				") sets state column '", target.name, "' from column '", t.columns[column].name, "' to ",
 				ValueAt(rows, bad, column), ", which is not one of its members");
 		}
+	}
+	if (!members)
+	{
+		return std::nullopt;
 	}
 
 	return out;
@@ -1429,6 +1491,7 @@ bool CheckStayingCommands(machine_def const& def, std::span<resolved_clause cons
 	TableVersion const& version = *proved.version;
 	table_def const&    t       = version_access::Def(version);
 	table_rows const&   rows    = version_access::Rows(version);
+	bool                ok      = true;
 	for (auto const& [column, state] : clause.sets)
 	{
 		if (def.state[state].type != column_type::Hash)
@@ -1473,7 +1536,7 @@ bool CheckStayingCommands(machine_def const& def, std::span<resolved_clause cons
 			});
 			if (bad != UINT32_MAX)
 			{
-				return here.Fail("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+				ok = here.Fail("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
 					") always changes state column '", def.state[state].name, "' (its key '", t.columns[key].name,
 					"' and its set from '", t.columns[column].name, "' differ) and carries the command '",
 					rows.commands[size_t(bad) * rows.commandCount + rows.slot[clause.emit]],
@@ -1482,7 +1545,7 @@ bool CheckStayingCommands(machine_def const& def, std::span<resolved_clause cons
 			}
 		}
 	}
-	return true;
+	return ok;
 }
 
 // A bridge runs only on a step that changed its column, so a row keyed from a value to

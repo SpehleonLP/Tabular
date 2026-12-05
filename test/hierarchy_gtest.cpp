@@ -9,6 +9,7 @@
 #include "cityhash/src/city.h"
 #include "record_matchers.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -1150,4 +1151,31 @@ step,over,x=state.mood y=input.kind,,last=next,,0
 	Dispatch(subject, host, "q", 2);
 	EXPECT_EQ(subject.State(1).i, Hash("overq"))
 		<< "the base answers (_, q) with x blanked; the override's (q, _) is x blanked too, a tie it wins";
+}
+
+// An override's faults are each an entry: what it sets and what it emits, against its base.
+TEST(OverrideClause, EveryFaultAgainstTheBaseIsAnEntry)
+{
+	std::string source = Replace(Replace(kModded, ">mode, next, command\n[table label",
+		">mode, next, code: int, command\n[table label"),
+		"step,brain_mod,mode=state.mode,,mode=next,command,0", "step,brain_mod,mode=state.mode,,mode=next code=code,command,0");
+	source = Replace(source, "mode=next steps=steps,command,", "mode=next steps=steps,,");
+	auto doc = ReadDocument(source, "machine.tabular");
+	ASSERT_FALSE(doc.has_value());
+	uint32_t const line = uint32_t(std::count(source.begin(), source.begin() + source.find("step,brain_mod"), '\n')) + 1;
+	EXPECT_EQ(ErrorCount(doc.record, "validation"), 2u) << doc.text();
+	EXPECT_TRUE(HasErrorAtLine(doc.record, "validation", "sets state column 'code', which clause 0 it overrides does not", line)) << doc.text();
+	EXPECT_TRUE(HasErrorAtLine(doc.record, "validation", "the clause emits, and clause 0 it overrides does not", line)) << doc.text();
+}
+
+// Each fall-through key of the base the override does not fall through on is an entry.
+TEST(OverrideClause, EveryBaseFallThroughKeyItLacksIsAnEntry)
+{
+	std::string source = Replace(kTwoTables, ">super, >kind?, next_super", ">super?, >kind?, next_super");
+	source = Replace(source, ">super, >kind?, >sub,", ">super, >kind, >sub,");
+	auto doc = ReadDocument(source, "machine.tabular");
+	ASSERT_FALSE(doc.has_value());
+	EXPECT_EQ(ErrorCount(doc.record, "validation"), 2u) << doc.text();
+	EXPECT_TRUE(HasText(doc.record, "whose fall-through key 'super' of table 'super_rules'")) << doc.text();
+	EXPECT_TRUE(HasText(doc.record, "whose fall-through key 'kind' of table 'super_rules'")) << doc.text();
 }

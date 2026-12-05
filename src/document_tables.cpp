@@ -772,6 +772,8 @@ bool Fill(table_build const& build, compiled_row& row, site const& at)
 	// The suffix runs to the row's end, so it is blank only if all of it is.
 	bool const suffixBlank = suffixAt < cells.size()
 		&& std::all_of(cells.begin() + suffixAt, cells.end(), [](std::string_view c) { return c.empty(); });
+	// Every blank band with no range to stand for is its own entry: a row names each column it left out.
+	bool ok = true;
 	for (size_t c = 0; c < cells.size() && c < build.fills.size(); ++c)
 	{
 		column_fill const& fill = build.fills[c];
@@ -789,14 +791,15 @@ bool Fill(table_build const& build, compiled_row& row, site const& at)
 			cells[c] = fill.key < cells.size() ? cells[fill.key] : std::string_view();
 			break;
 		case kind::Unranged:
-			return Fail(at.Under(std::string(build.headerNames[c])), row.line, "column '", build.headerNames[c], "' of table '", build.name,
+			ok = Fail(at.Under(std::string(build.headerNames[c])), row.line, "column '", build.headerNames[c], "' of table '", build.name,
 				"' is blank, and its input '", build.inputs[build.columns[c].input].name,
 				"' has no range for a blank band to stand for; write the band, or give the input a range");
+			break;
 		case kind::Blank:
 			break;
 		}
 	}
-	return true;
+	return ok;
 }
 
 // Whether a row answers every input it is picked with: no condition, no edge,

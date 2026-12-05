@@ -357,3 +357,61 @@ TEST(PivotCsv, EveryBadCellIsNamedAtItsLineUnderItsHeader)
 	auto badHeader = LoadPivot(store, "label,Injured,Injured,x|y\n1,a,b,c\n");
 	EXPECT_FALSE(badHeader.has_value());
 }
+
+// A combo names every part that is not a simple header to its left, not only the first.
+TEST(PivotCsv, EveryBadPartOfAComboHeaderIsNamed)
+{
+	relation_store store = StoreFrom(kLookup);
+	auto const refused = LoadPivot(store, "label,None,Bad1|Bad2\n1,n,x\n");
+	EXPECT_EQ(ErrorCount(refused.record, "validation"), 2u) << refused.text();
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "names 'Bad1'", 1)) << refused.text();
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "names 'Bad2'", 1)) << refused.text();
+}
+
+// A header too short for the keys still checks the key headers it has.
+TEST(PivotCsv, AShortHeaderStillChecksTheKeyHeadersItHas)
+{
+	relation_store store = StoreFrom(R"(
+[table lookup2
+  (input req flags)
+  (order a b)
+  (pivot req clip: string)]
+>a: int, >b: int
+)");
+	auto const refused = LoadPivot(store, "x\n1\n");
+	EXPECT_EQ(ErrorCount(refused.record, "validation"), 2u) << refused.text();
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "the header names 1 columns", 1)) << refused.text();
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "header cell 1 is key column 'a'", 1)) << refused.text();
+}
+
+// The headers and the cells of a pivot are each their own fault.
+TEST(PivotCsv, ThePivotsHeadersAndCellsAreEachChecked)
+{
+	auto bad = ReadSchema("[table lookup (order label) (pivot req clip: command)]\n>label: int\n", "x.tabular");
+	ASSERT_FALSE(bad.has_value());
+	EXPECT_EQ(ErrorCount(bad.record, "validation"), 2u) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "the pivot headers of table 'lookup'")) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "the pivot cells of table 'lookup'")) << bad.text();
+}
+
+// A suffix on a pivot does not hide the rest of the table's faults.
+TEST(PivotCsv, ASuffixOnAPivotDoesNotHideAnOrderFault)
+{
+	add_column const columns[] = {
+		{"label", column_type::Int, true, UINT32_MAX, key_domain::Rows()},
+		{"req",   column_type::Flags, false, 0},
+		{"clip",  column_type::String},
+	};
+	add_input const inputs[] = {{"req", column_type::Flags}};
+	uint32_t const  twice[]  = {0, 0};
+	order_by const  order{twice, false};
+	pivot_by const  pivot{1, 2};
+	create_table    table{"lookup", columns, &order, true, inputs, pick_policy::Best};
+	table.pivot  = &pivot;
+	table.suffix = "command";
+	auto bad = BuildSchema(std::span<create_table const>(&table, 1));
+	ASSERT_FALSE(bad.has_value());
+	EXPECT_EQ(ErrorCount(bad.record, "validation"), 2u) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "is pivoted and has a suffix")) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "names column 'label' twice")) << bad.text();
+}

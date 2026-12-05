@@ -153,16 +153,20 @@ std::optional<schema> ReadSchema(std::string_view text, load_record& record)
 	{
 		return std::nullopt;
 	}
+	// Machines and rows are each something a schema alone would drop; both are named.
+	bool whole = true;
 	if (!document->machines().empty())
 	{
-		Refuse(record.validation, std::initializer_list<std::string>{},
+		whole = Refuse(record.validation, std::initializer_list<std::string>{},
 			"the file declares machines, which a schema alone would drop; read it with ReadDocument");
-		return std::nullopt;
 	}
 	if (!document->rows().empty())
 	{
-		Refuse(record.validation, std::initializer_list<std::string>{},
+		whole = Refuse(record.validation, std::initializer_list<std::string>{},
 			"the file has rows, which a schema alone would drop; read it with ReadDocument");
+	}
+	if (!whole)
+	{
 		return std::nullopt;
 	}
 	return std::move(document->tables);

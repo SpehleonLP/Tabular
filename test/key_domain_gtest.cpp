@@ -806,3 +806,14 @@ TEST(MutableBest, RetractIsUncheckedAndReports)
 	EXPECT_EQ(store.RowCount(0), 1u);
 	EXPECT_EQ(Notes(report), (std::vector<std::string>{"0 not total (5)"}));
 }
+
+// Each member listed twice is its own fault, named under its key.
+TEST(KeyDomain, EveryRepeatedMemberIsAnEntry)
+{
+	cell const repeated[] = {cell::Integer(3), cell::Integer(1), cell::Integer(3), cell::Integer(5), cell::Integer(5), cell::Integer(5)};
+	auto built = OneBest(key_domain{domain_kind::Members, repeated});
+	ASSERT_FALSE(built.has_value());
+	EXPECT_EQ(ErrorCount(built.record, "validation"), 2u) << built.text();
+	EXPECT_TRUE(HasErrorAtSegment(built.record, "validation", "lists member 3 twice", "label")) << built.text();
+	EXPECT_TRUE(HasErrorAtSegment(built.record, "validation", "lists member 5 twice", "label")) << built.text();
+}

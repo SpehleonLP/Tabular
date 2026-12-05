@@ -1555,3 +1555,80 @@ step,drift,mode=state.mode,,mode=next,command,
 	EXPECT_EQ(Texts(Step(drifter, &host, 1)), (std::vector<std::string>{"((back))"})) << "a -> b -> a stays: the command runs";
 	EXPECT_EQ(drifter.State(0).i, Hash("a"));
 }
+
+// ---- Every independent fault of a clause is an entry -----------------------------------------
+
+namespace
+{
+
+constexpr std::string_view kTwoHashTables = R"(
+[table drift2
+  (order mode phase)]
+>mode, >phase, next, nphase, command
+)";
+
+constexpr std::string_view kTwoHashMachine = R"(
+[machine drifter (state mode hash (members a b) (initial a)) (state phase hash (members x y) (initial x))]
+list,from,where,given,set,emit,overrides
+step,drift2,mode=state.mode phase=state.phase,,mode=next phase=nphase,command,
+)";
+
+std::string TwoHashRows(std::string_view next, std::string_view nphase)
+{
+	std::string rows = "mode,phase,next,nphase,command\n";
+	for (std::string_view mode : {"a", "b"})
+	{
+		for (std::string_view phase : {"x", "y"})
+		{
+			rows += cc(std::string(mode), ",", phase, ",", next, ",", nphase, ",()\n");
+		}
+	}
+	return rows;
+}
+
+}
+
+TEST(MachineDefinition, ABadWhereAndABadSetAreBothEntriesOfTheClause)
+{
+	std::string machines = Replace(kGrazerMachine, "mode=state.mode message=", "mood=state.mode message=");
+	machines             = Replace(machines, "mode=next,,", "mode=nxt,,");
+	std::string const text = std::string(kGrazerTables) + machines;
+	auto              doc  = ReadDocument(text, "grazer.tabular");
+	ASSERT_FALSE(doc.has_value());
+	uint32_t const step = LineOf(text, "step,grazer_brain");
+	EXPECT_EQ(ErrorCount(doc.record, "validation"), 2u) << doc.text();
+	EXPECT_TRUE(HasErrorAtLine(doc.record, "validation", "where names column 'mood'", step)) << doc.text();
+	EXPECT_TRUE(HasErrorAtLine(doc.record, "validation", "set reads column 'nxt'", step)) << doc.text();
+}
+
+TEST(MachinePrepare, EachStateColumnARowSendsToANonMemberIsAnEntry)
+{
+	schema_document document = Parsed(kTwoHashTables, kTwoHashMachine);
+	relation_store  store(std::move(document.tables));
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, TwoHashRows("z", "w")})), "(accepted)");
+	auto machine = Prepare(document.machines()[0], store);
+	ASSERT_FALSE(machine.has_value());
+	EXPECT_EQ(ErrorCount(machine.record, "validation"), 2u) << machine.text();
+	EXPECT_TRUE(HasErrorAtSegment(machine.record, "validation", "sets state column 'mode'", "step clause 0 (table 'drift2')")) << machine.text();
+	EXPECT_TRUE(HasErrorAtSegment(machine.record, "validation", "sets state column 'phase'", "step clause 0 (table 'drift2')")) << machine.text();
+}
+
+TEST(StayingCommand, EachColumnAStepRowAlwaysChangesWithACommandIsAnEntry)
+{
+	schema_document document = Parsed(kTwoHashTables, kTwoHashMachine);
+	relation_store  store(std::move(document.tables));
+	std::string rows = "mode,phase,next,nphase,command\n";
+	for (std::string_view mode : {"a", "b"})
+	{
+		for (std::string_view phase : {"x", "y"})
+		{
+			rows += cc(std::string(mode), ",", phase, ",", mode == "a" ? "b" : "a", ",", phase == "x" ? "y" : "x", ",(go)\n");
+		}
+	}
+	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, rows})), "(accepted)");
+	auto machine = Prepare(document.machines()[0], store);
+	ASSERT_FALSE(machine.has_value());
+	EXPECT_EQ(ErrorCount(machine.record, "validation"), 2u) << machine.text();
+	EXPECT_TRUE(HasErrorAtSegment(machine.record, "validation", "always changes state column 'mode'", "step clause 0 (table 'drift2')")) << machine.text();
+	EXPECT_TRUE(HasErrorAtSegment(machine.record, "validation", "always changes state column 'phase'", "step clause 0 (table 'drift2')")) << machine.text();
+}

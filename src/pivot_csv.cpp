@@ -136,7 +136,6 @@ bool ReadHeaders(std::vector<std::string_view> const& headers, bool firstIsNone,
 						"', which is not a simple header to its left"));
 				}
 				whole = false;
-				break;
 			}
 			flags |= found;
 			if (bar == std::string_view::npos)
@@ -210,7 +209,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 	{
 		badHeader(cc(std::string("the header names "), width, " columns; table '", def.name, "' has ", def.key_count, " keys"));
 	}
-	for (uint32_t k = 0; k < def.key_count && width >= def.key_count; ++k)
+	for (uint32_t k = 0; k < def.key_count && k < width; ++k)
 	{
 		column_def const& key = def.columns[def.order[k]];
 		if (file.cell(k, 0) != key.name)
