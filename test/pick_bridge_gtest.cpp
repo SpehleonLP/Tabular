@@ -460,3 +460,50 @@ TEST(PickBridgeLoad, EveryCoveredRowIsReported)
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "never picked", 3)) << loaded.text();
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "never picked", 4)) << loaded.text();
 }
+
+TEST(PickBridgeLoad, ACoveredRowWithOtherWaitBitsLoadsAndIsPending)
+{
+	relation_store store = LoadedBridge("run,0,3,walk,()\nrun,0,1,walk,()\n");
+	bridge_answer const a = Ask(store, "run", 0, 0, "walk");
+	EXPECT_EQ(a.outcome, bridge_outcome::Pending);
+	EXPECT_EQ(a.row, 1u);
+	EXPECT_EQ(a.wait_bits, 1u);
+}
+
+TEST(PickBridgeLoad, ARowWithTheSameWaitBitsAsAnEarlierCoveringRowIsRefused)
+{
+	relation_store store = StoreOfBridge();
+	auto loaded = LoadBridge(store, "run,0,1,walk,()\nrun,2,1,walk,()\n");
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "never picked", 3)) << loaded.text();
+}
+
+TEST(PickBridgeLoad, AnEarlierRowWithNoWaitBitsKillsALaterOne)
+{
+	relation_store store = StoreOfBridge();
+	auto loaded = LoadBridge(store, "run,0,0,walk,()\nrun,0,1,walk,()\n");
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "never picked", 3)) << loaded.text();
+}
+
+TEST(PickBridgeLoad, ACoveringRowOfALaterLoadIsNamedAtItsOwnLine)
+{
+	relation_store store = StoreOfBridge();
+	ASSERT_TRUE(LoadBridge(store, "run,1,1,walk,()\n", 2).has_value());
+	auto loaded = LoadBridge(store, "\n,0,0,walk,()\n", 1);
+	ASSERT_FALSE(loaded.has_value());
+	for (load_entry const& entry : loaded.record.validation)
+	{
+		EXPECT_NE(entry.line, 0) << loaded.text();
+	}
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "never picked", 3)) << loaded.text();
+}
+
+TEST(PickBridge, AnEarlierPhaseOnlyFailureStaysPendingBesideALaterRowFailingBoth)
+{
+	relation_store store = LoadedBridge("walk,1,1,idle,()\nwalk,2,2,idle,()\n");
+	bridge_answer const a = Ask(store, "walk", 1, 0, "idle");
+	EXPECT_EQ(a.outcome, bridge_outcome::Pending);
+	EXPECT_EQ(a.row, 0u);
+	EXPECT_EQ(a.wait_bits, 1u);
+}

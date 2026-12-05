@@ -798,15 +798,26 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 	auto isFresh = [&](size_t r) { return subject.fresh[r] != SIZE_MAX; };
 	auto label = [&](size_t r)
 	{
-		return isFresh(r) ? subject.names.Name(subject.fresh[r])
-		                  : cc(std::string("owner "), rows.owners[r], "'s row (from ", from(r), ", gates ", gate(r, 0), " ", gate(r, 1), ")");
+		if (isFresh(r))
+		{
+			return subject.names.Name(subject.fresh[r]);
+		}
+		std::string text = cc(std::string("owner "), rows.owners[r], "'s row (from ", from(r), ", gates");
+		for (size_t g = 0; g < def.gates.size(); ++g)
+		{
+			text = cc(text, " ", gate(r, g));
+		}
+		return cc(text, ")");
 	};
 	auto claimant = [&](size_t r)
 	{
 		return isFresh(r) ? cc(std::string("owner "), rows.owners[r], "'s ", label(r)) : label(r);
 	};
-	// Whether a holds for every input b holds for: a's from is any or b's, and
-	// per gate a's bits are any, or b's are set and all among a's.
+	// Whether b can never be the row that answers once a is tried: a's from is
+	// any or b's, and per non-wait gate a's bits are any, or b's are set and
+	// all among a's. The wait gate must match exactly (or be any in a): a row
+	// that holds but for the wait gate is Pending and names its wait bits, so a
+	// later row with other wait bits still changes the answer.
 	auto covers = [&](size_t a, size_t b)
 	{
 		if (from(a) != 0 && from(a) != from(b))
@@ -817,7 +828,14 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 		{
 			int64_t const mine = gate(a, g);
 			int64_t const its  = gate(b, g);
-			if (mine != 0 && (its == 0 || (its & ~mine) != 0))
+			if (def.gates[g] == def.wait)
+			{
+				if (mine != 0 && mine != its)
+				{
+					return false;
+				}
+			}
+			else if (mine != 0 && (its == 0 || (its & ~mine) != 0))
 			{
 				return false;
 			}
@@ -826,7 +844,12 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 	};
 	auto equal = [&](size_t a, size_t b)
 	{
-		return from(a) == from(b) && gate(a, 0) == gate(b, 0) && gate(a, 1) == gate(b, 1);
+		bool same = from(a) == from(b);
+		for (size_t g = 0; g < def.gates.size(); ++g)
+		{
+			same = same && gate(a, g) == gate(b, g);
+		}
+		return same;
 	};
 	auto refuse = [&](size_t freshRow, std::string&& text)
 	{
@@ -861,7 +884,7 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 				}
 				if (covers(a, b))
 				{
-					refuse(subject.fresh[b], cc(std::string("table '"), def.name, "' key (", to, "): ", label(b),
+					refuse(isFresh(b) ? subject.fresh[b] : subject.fresh[a], cc(std::string("table '"), def.name, "' key (", to, "): ", label(b),
 						" is never picked; ", label(a), " covers it"));
 					break;
 				}
