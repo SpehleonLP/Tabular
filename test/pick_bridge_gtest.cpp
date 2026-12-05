@@ -64,7 +64,7 @@ mode: flags, >to, steps: command
 )", "bridge.tabular");
 	ASSERT_FALSE(s.has_value());
 	EXPECT_TRUE(HasError(s.record, "validation", "'to'")) << s.text();
-	EXPECT_TRUE(HasError(s.record, "validation", "gate")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "the wait 'to' is not a gate", "table b")) << s.text();
 }
 
 TEST(PickBridgeSchema, ThreeGatesAreRefused)
@@ -79,7 +79,7 @@ TEST(PickBridgeSchema, ThreeGatesAreRefused)
 a: flags, b: flags, c: flags, >to, steps: command
 )", "bridge.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasError(s.record, "validation", "third gate")) << s.text();
+	EXPECT_TRUE(HasError(s.record, "validation", "is a third gate; a bridge table has one or two gates")) << s.text();
 }
 
 TEST(PickBridgeSchema, AHashInputOutsideABridgeTableIsRefused)
@@ -107,7 +107,7 @@ TEST(PickBridgeSchema, ABandIsRefused)
 mode: flags, t: band, >to, steps: command
 )", "bridge.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasError(s.record, "validation", "bridge table has no bands")) << s.text();
+	EXPECT_TRUE(HasError(s.record, "validation", "is a band; a bridge table has no bands")) << s.text();
 }
 
 TEST(PickBridgeSchema, TwoKeysAreRefused)
@@ -120,7 +120,7 @@ TEST(PickBridgeSchema, TwoKeysAreRefused)
 mode: flags, >to, >also, steps: command
 )", "bridge.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasError(s.record, "validation", "2 key columns")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "has 2 key columns", "also")) << s.text();
 }
 
 TEST(PickBridgeSchema, EveryFaultOfEveryTableIsReported)
@@ -139,8 +139,8 @@ mode: flags, >to, steps: command
 mode: flags, >to, >also, steps: command
 )", "bridge.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasError(s.record, "validation", "gate")) << s.text();
-	EXPECT_TRUE(HasError(s.record, "validation", "2 key columns")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "the wait 'to' is not a gate", "table one")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "has 2 key columns", "table two")) << s.text();
 }
 
 TEST(PickBridgeSchema, TwoGatesStillRankNothing)
@@ -155,4 +155,125 @@ a: flags, b: flags, >k: int, v: int
 )", "bridge.tabular");
 	ASSERT_FALSE(s.has_value());
 	EXPECT_TRUE(HasError(s.record, "validation", "ranks by two flags columns")) << s.text();
+}
+
+namespace
+{
+
+outcome<schema> Read(std::string_view text)
+{
+	return ReadSchema(text, "bridge.tabular");
+}
+
+size_t ErrorsAt(load_record const& record, std::string_view segment)
+{
+	size_t n = 0;
+	for (load_entry const& entry : record.validation)
+	{
+		for (std::string const& part : entry.path)
+		{
+			n += part == segment ? 1 : 0;
+		}
+	}
+	return n;
+}
+
+}
+
+TEST(PickBridgeSchema, AKeyIsNotTheFromCondition)
+{
+	auto s = Read(R"(
+[table b
+  (input to hash)
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+mode: flags, >to, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is the key", "to")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is the key", "table b")) << s.text();
+}
+
+TEST(PickBridgeSchema, AKeyIsNotAGate)
+{
+	auto s = Read(R"(
+[table b
+  (input to flags)
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+mode: flags, >to: flags, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is the key", "to")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is the key", "table b")) << s.text();
+}
+
+TEST(PickBridgeSchema, ABridgeTableWithNoStepsIsRefused)
+{
+	auto s = Read(R"(
+[table b
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+mode: flags, >to
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "has no steps", "table b")) << s.text();
+}
+
+TEST(PickBridgeSchema, ABridgeTableWithNoGateIsRefused)
+{
+	auto s = Read(R"(
+[table b
+  (input from hash)
+  (pick bridge)
+  (order to)]
+from, >to, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "has no gate", "table b")) << s.text();
+}
+
+TEST(PickBridgeSchema, ASecondFromColumnIsRefused)
+{
+	auto s = Read(R"(
+[table b
+  (input from hash)
+  (input also hash)
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+from, also, mode: flags, >to, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is a second from column", "also")) << s.text();
+}
+
+TEST(PickBridgeSchema, ABandEdgeIsReportedOnce)
+{
+	auto s = Read(R"(
+[table b
+  (input mode flags)
+  (input t double 0..1)
+  (pick bridge)
+  (order to)]
+mode: flags, ^t: band, >to, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_EQ(ErrorsAt(s.record, "t"), 1u) << s.text();
+}
+
+TEST(PickBridgeSchema, APickBridgeNamesAtMostOneColumn)
+{
+	auto s = Read(R"(
+[table b
+  (input mode flags)
+  (pick bridge mode mode)
+  (order to)]
+mode: flags, >to, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasText(s.record, "at most one column")) << s.text();
 }

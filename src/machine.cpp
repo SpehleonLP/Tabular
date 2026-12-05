@@ -566,7 +566,7 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	}
 	else if (t.pick == pick_policy::Bridge)
 	{
-		ok = here.Fail("the table is a bridge table; its rows are transitions, which PickBridge reads, not a clause");
+		ok = here.Fail("a machine clause cannot read a bridge table yet; its rows are transitions, which only PickBridge reads");
 	}
 	else if (t.pick == pick_policy::All)
 	{

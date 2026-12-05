@@ -252,7 +252,11 @@ struct reader
 		{
 			// (pick bridge) or (pick bridge <wait column>)
 			build.pick = pick_policy::Bridge;
-			arity      = option.items.size() == 3 ? 3 : 2;
+			if (option.items.size() > 3)
+			{
+				return Fail(at, option.line, "(pick bridge ..) takes at most one column, the wait gate", kShapes);
+			}
+			arity = option.items.size() == 3 ? 3 : 2;
 		}
 		else
 		{

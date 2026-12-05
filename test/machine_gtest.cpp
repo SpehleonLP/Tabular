@@ -666,6 +666,23 @@ step,every,mode=state.mode,,,,
 		"answers with every row that holds", "step clause 0 (table 'every')")) << error.text();
 }
 
+TEST(MachineDefinition, AClauseOnABridgeTableIsRefused)
+{
+	auto const error = (Document(R"(
+[table moves
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+mode: flags, >to, steps: command
+)", R"(
+[machine lister (state mode hash (members a) (initial a))]
+list,from,where,given,set,emit,overrides
+step,moves,to=state.mode,,,,
+)"));
+	EXPECT_TRUE(HasErrorAtSegment(error.record, "validation", "a machine clause cannot read a bridge table yet",
+		"step clause 0 (table 'moves')")) << error.text();
+}
+
 TEST(MachineDefinition, ASourceIsOneOfTheFiveShapes)
 {
 	auto const shape = BuildRefusal("message=input.message,", "message=message,");

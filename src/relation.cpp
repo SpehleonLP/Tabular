@@ -289,7 +289,12 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		{
 			// A bridge table's flags inputs are gates and its hash input is the from
 			// condition, so none of them ranks.
-			if (col.type == column_type::Flags && col.input != UINT32_MAX)
+			if (col.key && col.input != UINT32_MAX)
+			{
+				place.RefuseAt(col.name, "is the key, the target, and reads input '", out.inputs[col.input].name,
+					"'; a gate or a from condition is never the key");
+			}
+			else if (col.type == column_type::Flags && col.input != UINT32_MAX)
 			{
 				if (gates == out.gates.size())
 				{
@@ -312,13 +317,14 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 					out.from_column = i;
 				}
 			}
-			if (col.type == column_type::Band)
-			{
-				place.RefuseAt(col.name, "is a band; a bridge table has no bands");
-			}
+			// A band edge is one fault, so it is reported as the edge only.
 			if (col.edge)
 			{
 				place.RefuseAt(col.name, "is an edge; a bridge table has no edges");
+			}
+			else if (col.type == column_type::Band)
+			{
+				place.RefuseAt(col.name, "is a band; a bridge table has no bands");
 			}
 		}
 		else if (col.type == column_type::Flags && col.input != UINT32_MAX)
@@ -353,13 +359,26 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		{
 			place.Refuse("has no gate; a bridge table has one or two flags columns that read a flags input");
 		}
-		if (c.weight != UINT32_MAX)
+		if (!out.suffix)
 		{
-			place.Refuse("names a weight; a bridge table has none");
+			place.Refuse("has no steps; a bridge table's last column is a command, the suffix that holds them");
 		}
 		if (out.key_count != 1)
 		{
-			place.Refuse("has ", out.key_count, " key columns; a bridge table has one, its target");
+			// The first key past the target is the one a reader has to remove.
+			uint32_t extra = UINT32_MAX;
+			for (uint32_t i = 0, seen = 0; i < out.columns.size() && extra == UINT32_MAX; ++i)
+			{
+				extra = out.columns[i].key && ++seen == 2 ? i : extra;
+			}
+			if (extra == UINT32_MAX)
+			{
+				place.Refuse("has no key column; a bridge table has one, its target");
+			}
+			else
+			{
+				place.RefuseAt(out.columns[extra].name, "has ", out.key_count, " key columns; a bridge table has one, its target");
+			}
 		}
 		else if (orderKnown && out.order.size() != 1)
 		{
@@ -373,7 +392,8 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 			}
 			else if (c.wait != out.gates[0] && c.wait != out.gates[1])
 			{
-				place.Refuse("the wait '", out.columns[c.wait].name, "' is not a gate; a gate is a flags column that reads a flags input");
+				place.RefuseAt(out.columns[c.wait].name, "the wait '", out.columns[c.wait].name,
+					"' is not a gate; a gate is a flags column that reads a flags input");
 			}
 			else
 			{
