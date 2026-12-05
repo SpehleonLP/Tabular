@@ -93,10 +93,15 @@ std::optional<immutable_array<input_def>> BuildInputs(create_table const& c, sch
 			place.RefuseAt(item, "is declared twice");
 			continue;
 		}
-		if (in.type != column_type::Double && in.type != column_type::Flags)
+		if (in.type == column_type::Hash && c.pick == pick_policy::Bridge)
+		{
+			// A bridge table's from condition reads it.
+		}
+		else if (in.type != column_type::Double && in.type != column_type::Flags)
 		{
 			place.RefuseAt(item, "is a ", TypeName(in.type),
-				"; an input is a double or a flag set");
+				in.type == column_type::Hash ? "; an input is a double or a flag set, and only a bridge table's input may be a hash"
+				                             : "; an input is a double or a flag set");
 			continue;
 		}
 		if (in.ranged && in.type != column_type::Double)
@@ -139,7 +144,8 @@ void CheckInput(create_table const& c, add_column const& in, immutable_array<inp
 		}
 		return;
 	}
-	if (in.type != column_type::Band && in.type != column_type::Flags)
+	bool const bridgeFrom = in.type == column_type::Hash && c.pick == pick_policy::Bridge;
+	if (in.type != column_type::Band && in.type != column_type::Flags && !bridgeFrom)
 	{
 		place.RefuseAt(item, "is a ", TypeName(in.type),
 			"; only a band or a flags column reads an input");
@@ -155,7 +161,7 @@ void CheckInput(create_table const& c, add_column const& in, immutable_array<inp
 			inputs->size());
 		return;
 	}
-	column_type const wanted = in.type == column_type::Band ? column_type::Double : column_type::Flags;
+	column_type const wanted = in.type == column_type::Band ? column_type::Double : in.type;
 	if ((*inputs)[in.input].type != wanted)
 	{
 		place.RefuseAt(item, "reads input '", (*inputs)[in.input].name, "', a ",
@@ -262,6 +268,7 @@ std::optional<immutable_array<uint32_t>> BuildOrder(create_table const& c, immut
 void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_place& place)
 {
 	uint32_t conditions = 0;
+	uint32_t gates      = 0;
 	for (uint32_t i = 0; i < out.columns.size(); ++i)
 	{
 		column_def const& col = out.columns[i];
@@ -274,7 +281,47 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		{
 			place.RefuseAt(col.name, "has two condition columns; a row carries at most one script condition");
 		}
-		if (col.type == column_type::Flags && col.input != UINT32_MAX)
+		if (col.type == column_type::Condition && c.pick == pick_policy::Bridge)
+		{
+			place.RefuseAt(col.name, "is a condition; a bridge table has no conditions");
+		}
+		if (c.pick == pick_policy::Bridge)
+		{
+			// A bridge table's flags inputs are gates and its hash input is the from
+			// condition, so none of them ranks.
+			if (col.type == column_type::Flags && col.input != UINT32_MAX)
+			{
+				if (gates == out.gates.size())
+				{
+					place.RefuseAt(col.name, "is a third gate; a bridge table has one or two gates");
+				}
+				else
+				{
+					out.gates[gates++] = i;
+				}
+			}
+			else if (col.type == column_type::Hash && col.input != UINT32_MAX)
+			{
+				if (out.from_column != UINT32_MAX)
+				{
+					place.RefuseAt(col.name, "is a second from column, after '", out.columns[out.from_column].name,
+						"'; a bridge table has at most one");
+				}
+				else
+				{
+					out.from_column = i;
+				}
+			}
+			if (col.type == column_type::Band)
+			{
+				place.RefuseAt(col.name, "is a band; a bridge table has no bands");
+			}
+			if (col.edge)
+			{
+				place.RefuseAt(col.name, "is an edge; a bridge table has no edges");
+			}
+		}
+		else if (col.type == column_type::Flags && col.input != UINT32_MAX)
 		{
 			if (out.ranking != UINT32_MAX)
 			{
@@ -295,6 +342,44 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 	if (c.pick != pick_policy::Weighted && c.weight != UINT32_MAX)
 	{
 		place.Refuse("names a weight; only a weighted table has one");
+	}
+	if (c.pick != pick_policy::Bridge && c.wait != UINT32_MAX)
+	{
+		place.Refuse("names a wait; only a bridge table has one");
+	}
+	if (c.pick == pick_policy::Bridge)
+	{
+		if (gates == 0)
+		{
+			place.Refuse("has no gate; a bridge table has one or two flags columns that read a flags input");
+		}
+		if (c.weight != UINT32_MAX)
+		{
+			place.Refuse("names a weight; a bridge table has none");
+		}
+		if (out.key_count != 1)
+		{
+			place.Refuse("has ", out.key_count, " key columns; a bridge table has one, its target");
+		}
+		else if (orderKnown && out.order.size() != 1)
+		{
+			place.Refuse("its order has ", out.order.size(), " columns; a bridge table's order is its one key");
+		}
+		if (c.wait != UINT32_MAX)
+		{
+			if (c.wait >= out.columns.size())
+			{
+				place.Refuse("names its wait column ", c.wait, ", but the table has ", out.columns.size());
+			}
+			else if (c.wait != out.gates[0] && c.wait != out.gates[1])
+			{
+				place.Refuse("the wait '", out.columns[c.wait].name, "' is not a gate; a gate is a flags column that reads a flags input");
+			}
+			else
+			{
+				out.wait = c.wait;
+			}
+		}
 	}
 	if (c.pick == pick_policy::None)
 	{
@@ -350,7 +435,7 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 	// and lifting it later breaks no file.
 	if (!out.read_only && c.pick != pick_policy::Best)
 	{
-		place.Refuse("is picked, and only a best table may be mutable; an all, or or weighted table is read-only");
+		place.Refuse("is picked, and only a best table may be mutable; an all, or, weighted or bridge table is read-only");
 	}
 	// Totality covers a best table's band inputs, so each needs a finite domain.
 	if (c.pick == pick_policy::Best)
@@ -460,7 +545,7 @@ std::optional<table_def> BuildGrid(create_table const& c, schema_place& place)
 	size_t const      before = place.refusals;
 	grid_shape const& g      = *c.grid;
 	if (!c.columns.empty() || c.ordering || !c.inputs.empty() || c.pick != pick_policy::None
-		|| c.output != UINT32_MAX || c.pivot || c.weight != UINT32_MAX || !c.suffix.empty())
+		|| c.output != UINT32_MAX || c.pivot || c.weight != UINT32_MAX || c.wait != UINT32_MAX || !c.suffix.empty())
 	{
 		place.Refuse("has axes and cells; it has no columns, order, inputs, pick, output, pivot, weight or suffix");
 	}

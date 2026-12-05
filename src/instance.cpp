@@ -749,6 +749,7 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 	}
 	case pick_policy::None:
 	case pick_policy::All:
+	case pick_policy::Bridge:
 		// ResolveClause refuses a clause on a table with these picks, and only
 		// resolved clauses are proved and run.
 		assert(false);

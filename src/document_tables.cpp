@@ -84,6 +84,8 @@ struct table_build
 	reference                     weight;
 	uint32_t                      outputColumn = UINT32_MAX;
 	uint32_t                      weightColumn = UINT32_MAX;
+	reference                     wait;
+	uint32_t                      waitColumn = UINT32_MAX;
 	std::string_view              suffix;
 	pivot_by                      pivot;
 	bool                          pivoted = false;
@@ -216,7 +218,7 @@ struct reader
 
 	bool ReadPick(sexpr const& option)
 	{
-		constexpr char const* kShapes = "; a pick is best, all, none, (pick or <flags column>) or (pick weighted <double column>)";
+		constexpr char const* kShapes = "; a pick is best, all, none, (pick or <flags column>), (pick weighted <double column>) or (pick bridge [<wait column>])";
 		if (option.items.size() < 2 || option.items[1].what != sexpr::kind::Atom)
 		{
 			return Fail(at, option.line, "(pick ..) names a policy", kShapes);
@@ -246,6 +248,12 @@ struct reader
 			build.pick = pick_policy::Weighted;
 			arity      = 3;
 		}
+		else if (policy == "bridge")
+		{
+			// (pick bridge) or (pick bridge <wait column>)
+			build.pick = pick_policy::Bridge;
+			arity      = option.items.size() == 3 ? 3 : 2;
+		}
 		else
 		{
 			return Fail(at, option.line, "picks '", policy, "'", kShapes);
@@ -262,7 +270,8 @@ struct reader
 			{
 				return false;
 			}
-			(policy == "or" ? build.output : build.weight) = reference{*column, option.line, true};
+			(policy == "or" ? build.output : policy == "bridge" ? build.wait : build.weight) =
+				reference{*column, option.line, true};
 		}
 		return true;
 	}
@@ -504,6 +513,10 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		else if (*type == column_type::Flags)
 		{
 			column.input = input;   // named for an input, it ranks; otherwise it is a value
+		}
+		else if (*type == column_type::Hash && input != UINT32_MAX && build.inputs[input].type == column_type::Hash)
+		{
+			column.input = input;   // a bridge table's from condition; any other table refuses the hash input itself
 		}
 		build.columns.push_back(column);
 		fallsThrough.push_back(cell->fallthrough);
@@ -973,6 +986,7 @@ bool Resolve(table_build& build, site const& at)
 	};
 	ok = resolve(build.output, "output", build.outputColumn) && ok;
 	ok = resolve(build.weight, "weight", build.weightColumn) && ok;
+	ok = resolve(build.wait, "wait", build.waitColumn) && ok;
 	return ok;
 }
 
@@ -1407,7 +1421,7 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 	headerLines.push_back(header.line);
 	commands.push_back(create_table{build.name, build.columns, build.ordered ? &build.order : nullptr, true,
 		build.inputs, build.pick, build.outputColumn, build.pivoted ? &build.pivot : nullptr,
-		isGrid ? &build.grid : nullptr, build.suffix, build.weightColumn});
+		isGrid ? &build.grid : nullptr, build.suffix, build.weightColumn, build.waitColumn});
 	build.table    = static_cast<uint32_t>(commands.size() - 1);
 	build.isGrid   = isGrid;
 	build.text     = section.body;

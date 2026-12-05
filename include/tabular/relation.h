@@ -138,7 +138,7 @@ struct add_column
 struct add_input
 {
 	std::string_view name;
-	column_type      type   = column_type::Double;   // Double or Flags
+	column_type      type   = column_type::Double;   // Double or Flags; Hash in a bridge table
 	bool             ranged = false;                 // Double only: lo <= x < hi; picks clamp to it
 	float            lo     = 0;
 	float            hi     = 0;
@@ -150,7 +150,13 @@ struct add_input
 
 // Weighted draws one row of the key run in proportion to a Double weight
 // column; it has no conditions to test first (see PickWeighted).
-enum class pick_policy : uint8_t { None, Best, All, Or, Weighted };
+//
+// Bridge is a transition table's pick: its one key is the target, its Flags
+// columns that read a Flags input are gates (a gate holds when the row and the
+// input share a bit), and a Hash column that reads a Hash input is the
+// `from` condition. Row loading and PickBridge give it meaning; the schema
+// only says which columns are which.
+enum class pick_policy : uint8_t { None, Best, All, Or, Weighted, Bridge };
 
 // The order a table's rows are stored in: rows compare by these columns in
 // turn, most significant first, and rows that compare equal keep insertion
@@ -207,6 +213,7 @@ struct create_table
 	// a command may hold commas. Not for a grid or a pivoted table.
 	std::string_view              suffix;
 	uint32_t                      weight = UINT32_MAX;   // Weighted: the Double column that is the weight
+	uint32_t                      wait   = UINT32_MAX;   // Bridge: the gate column that is the wait gate; none: no wait gate
 };
 
 struct column_def
@@ -258,6 +265,9 @@ struct table_def
 	column_type                  grid_cells    = column_type::Int;
 	bool                         suffix        = false;   // the last column is the suffix command
 	uint32_t                     weight        = UINT32_MAX;
+	uint32_t                     from_column   = UINT32_MAX;   // Bridge: the Hash column that reads a Hash input
+	uint32_t                     wait          = UINT32_MAX;   // Bridge: the wait gate's column, one of gates
+	std::array<uint32_t, 2>      gates         = {UINT32_MAX, UINT32_MAX};   // Bridge: Flags columns that read an input, in column order
 	immutable_array<domain_def>  domains;                 // a best table: one per key column, in column order
 	bool                         edges         = false;   // some band column is an edge
 };

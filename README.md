@@ -104,6 +104,7 @@ A row *holds* when every band contains its input, every edge band was crossed si
 | `all` | Every holding row, in row order | Read-only. Not usable from a machine. |
 | `or` | OR of the `output` flags column over holding rows | 0 when no row holds, so no default row is needed. Read-only. |
 | `weighted` | One row drawn in proportion to a `Double` weight column | No inputs and no conditions. Uses `Draw(seed, site)`. Read-only. |
+| `bridge` | The first holding row in row order | One key, the target. A flags column reading a flags input is a gate (any shared bit holds); one or two gates, and `(pick bridge <gate>)` names the wait gate. A hash column reading a hash input is the `from` condition; blank is any. Answers Hit, Pending or Miss; not proved total. No bands, edges or conditions. Read-only. |
 
 ### Totality: what a best table guarantees
 
@@ -139,7 +140,7 @@ step,grazer_brain,mode=state.mode,energy=input.energy,mode=next,,
 
 A table's first body row is its **header**, and each cell declares one column: `>name` is a key, `>name?` a fall-through key, `^name` a band edge, `name: type` a typed column (a bare name is a hash), and `name = value` a column with a default (see Shorthand). `when` is a condition, `weight` a double, and `command` a command; a command cell that comes last is the suffix, every cell from it on read as one list of commands. A band, and a flags column that ranks, are named for the input they read. A table with a `weight` column and no `(pick ..)` is `weighted`.
 
-With no `(pick ..)` a table is `best`. The bracket takes `(input name type [lo..hi] [cyclic])`, `(pick none|best|all)`, `(pick or col)` or `(pick weighted col)`, `(order cols.. [unique])`, `(domain key ..)` and `(pivot headers cells[: type])`. A pivot's header row is its keys, then its flag headers; the bracket declares its headers flags column and its cells column. A grid is `[grid g (rows r type) (columns c type) (cells type)]`. A machine's body is a CSV with the header `list,from,where,given,set,emit,overrides`; `where`, `given` and `set` cells are space-separated `name=source` pairs, and a non-blank `overrides` is the position of the clause it overrides in the same list.
+With no `(pick ..)` a table is `best`. The bracket takes `(input name type [lo..hi] [cyclic])`, `(pick none|best|all)`, `(pick or col)`, `(pick weighted col)` or `(pick bridge [wait col])`, `(order cols.. [unique])`, `(domain key ..)` and `(pivot headers cells[: type])`. A pivot's header row is its keys, then its flag headers; the bracket declares its headers flags column and its cells column. A grid is `[grid g (rows r type) (columns c type) (cells type)]`. A machine's body is a CSV with the header `list,from,where,given,set,emit,overrides`; `where`, `given` and `set` cells are space-separated `name=source` pairs, and a non-blank `overrides` is the position of the clause it overrides in the same list.
 
 Column types are `hash`, `flags`, `int`, `double`, `condition`, `command`, `vec2`, `string` and `band`.
 

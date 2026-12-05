@@ -100,6 +100,7 @@ set(TABULAR_TEST_SOURCES
 	test/csv_hash_gtest.cpp
 	test/csv_quoting_gtest.cpp
 	test/pick_schema_gtest.cpp
+	test/pick_bridge_gtest.cpp
 	test/pick_gtest.cpp
 	test/coverage_gtest.cpp
 	test/pivot_csv_gtest.cpp

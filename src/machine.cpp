@@ -564,6 +564,10 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	{
 		ok = here.Fail("the table has no pick; a clause reads a picked table");
 	}
+	else if (t.pick == pick_policy::Bridge)
+	{
+		ok = here.Fail("the table is a bridge table; its rows are transitions, which PickBridge reads, not a clause");
+	}
 	else if (t.pick == pick_policy::All)
 	{
 		ok = here.Fail("the table is an all table; a clause answers one value per column, and an all pick answers with every row that holds");
