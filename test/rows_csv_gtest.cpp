@@ -219,6 +219,23 @@ TEST(RowsCsv, MalformedVec2IsRefusedNamingTheColumn)
 	}
 }
 
+// from_chars reads "nan" and "inf"; the maths downstream is defined for finite numbers only.
+TEST(RowsCsv, NonFiniteDoublesAndVec2sAreRefusedNamingTheColumn)
+{
+	for (std::string_view bad : {"nan", "inf", "-inf", "infinity", "NaN"})
+	{
+		relation_store store = Store();
+		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string("package,section,mask,on_spawn,x\nmeadow,1,0,(spawn moth),") + std::string(bad) + "\n"});
+		EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'x'", 2)) << bad << ": " << loaded.text();
+	}
+	for (std::string_view bad : {"nan..nan", "0..inf", "-inf..1", "nan..1"})
+	{
+		relation_store store = VecStore();
+		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string("id,at\n1,") + std::string(bad) + "\n"});
+		EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'at'", 2)) << bad << ": " << loaded.text();
+	}
+}
+
 TEST(RowsCsv, Vec2AcceptsSignsAndExponentsAndRefusesInnerSpaces)
 {
 	relation_store store = VecStore();

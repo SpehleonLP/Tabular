@@ -363,6 +363,21 @@ TEST(GridCsv, RaggedLinesDuplicatesAndBadCellsAreRefused)
 	EXPECT_EQ(big->d, 1000.0);
 }
 
+// A header row with no column keys names the line it is on, not the line the text began.
+TEST(GridCsv, ALoneHeaderCellNamesItsLineBehindLeadingComments)
+{
+	relation_store store = GridStoreFrom(kClipByKind);
+	auto const refused = GridTry(store, "# a note\n\ncreature\ngrendel\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "needs a header row", 3)) << refused.text();
+}
+
+TEST(GridCsv, AShortRowSaysHowManyCellsItHas)
+{
+	relation_store store = GridStoreFrom(kClipByKind);
+	auto const refused = GridTry(store, "creature,1,2,3,4\ngrendel,a,,\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "row has 4 cells, but the header has 5", 2)) << refused.text();
+}
+
 TEST(GridCsv, AxisKeysThatCollideAreRefused)
 {
 	auto s = ReadSchema(R"(

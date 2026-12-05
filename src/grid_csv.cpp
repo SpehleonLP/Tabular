@@ -27,7 +27,9 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 	detail::csv_text const& file = *read;
 	if (file.rows() == 0 || file.used_width(0) < 2)
 	{
-		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(command.first_line), 0,
+		// Comment and blank lines may lead, so the header is the first row's own line.
+		uint32_t const headerAt = file.rows() == 0 ? command.first_line : file.line_of_row(0);
+		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(headerAt), 0,
 			cc(std::string("grid '"), def.name, "' needs a header row naming its ", def.grid_columns.name, " keys"));
 		return false;
 	}
@@ -67,7 +69,8 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 		if (file.width(r) < width || file.used_width(r) > width)
 		{
 			cellsOk = false;
-			detail::RecordCell(record, section, {}, line, cc(std::string("row has "), file.used_width(r), " cells, but the header has ", width));
+			detail::RecordCell(record, section, {}, line, cc(std::string("row has "),
+				file.width(r) < width ? file.width(r) : file.used_width(r), " cells, but the header has ", width));
 			continue;
 		}
 		std::string keyWhy;

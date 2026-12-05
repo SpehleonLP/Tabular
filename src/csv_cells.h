@@ -7,6 +7,7 @@
 #include "tabular/rows_csv.h"
 
 #include <charconv>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,7 +32,16 @@ bool ParseWhole(std::string_view text, T& out, int base = 10)
 	{
 		r = std::from_chars(text.data(), end, out, base);
 	}
-	return r.ec == std::errc() && r.ptr == end;
+	if (r.ec != std::errc() || r.ptr != end)
+	{
+		return false;
+	}
+	if constexpr (std::is_floating_point_v<T>)
+	{
+		// from_chars reads "nan" and "inf"; nothing downstream is defined for them.
+		return std::isfinite(out);
+	}
+	return true;
 }
 
 // The two floats of `a..b`, the whole text. Three dots in a row would let

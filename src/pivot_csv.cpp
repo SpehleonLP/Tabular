@@ -130,7 +130,7 @@ bool ReadHeaders(std::vector<std::string_view> const& headers, bool firstIsNone,
 			if (found == 0)
 			{
 				// A part that was itself refused is already named.
-				bool const named = std::find(refused.begin(), refused.end(), part) != refused.end();
+				bool const named = !part.empty() && std::find(refused.begin(), refused.end(), part) != refused.end();
 				if (!named)
 				{
 					problems.push_back(cc(std::string("combo header '"), name, "' names '", part,
@@ -263,7 +263,8 @@ bool LoadPivotedCsv(relation_store& store, csv_rows const& command, load_record&
 		if (file.width(r) < width || file.used_width(r) > width)
 		{
 			cellsOk = false;
-			RecordCell(record, section, {}, line, cc(std::string("row has "), file.used_width(r), " cells, but the header has ", width));
+			RecordCell(record, section, {}, line, cc(std::string("row has "),
+				file.width(r) < width ? file.width(r) : file.used_width(r), " cells, but the header has ", width));
 			continue;
 		}
 		std::vector<cell> keys;
@@ -289,11 +290,7 @@ bool LoadPivotedCsv(relation_store& store, csv_rows const& command, load_record&
 				continue;   // a blank cell is no row
 			}
 			std::vector<cell> row(valueCount);
-			if (cells.type == column_type::String)
-			{
-				strings.emplace_back(cellText);   // blanks were skipped above
-			}
-			else
+			if (cells.type != column_type::String)
 			{
 				std::string why;
 				auto        value = ReadCell(column_def{headers[h].name, cells.type}, cellText, hashed, line, why);
@@ -308,6 +305,10 @@ bool LoadPivotedCsv(relation_store& store, csv_rows const& command, load_record&
 			if (!keysOk)
 			{
 				continue;   // the row is refused for its key already
+			}
+			if (cells.type == column_type::String)
+			{
+				strings.emplace_back(cellText);   // one per loaded row, in step with lineOf
 			}
 			for (uint32_t k = 0; k < def.key_count; ++k)
 			{

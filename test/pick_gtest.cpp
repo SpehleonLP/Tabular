@@ -391,11 +391,18 @@ TEST(PickOr, ABandIsWellFormedWhateverTheInputsRange)
 TEST(PickOr, ABandWrittenInCsvIsWellFormed)
 {
 	relation_store store = StoreFrom(kPhase);
-	for (char const* band : {"0.5..0.2", "nan..1", "0..inf", "0.5..0.5"})
+	for (char const* band : {"0.5..0.2", "0.5..0.5"})
 	{
 		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string("clip,bits,window\n1,1,") + band + "\n"});
 		ASSERT_FALSE(loaded.has_value()) << band;
 		EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "a band runs low to high", 2)) << loaded.text();
+	}
+	// A non-finite end is no number: the cell reader refuses it before the band is judged.
+	for (char const* band : {"nan..1", "0..inf"})
+	{
+		auto loaded = LoadCsv(store, csv_rows{0, 1, std::string("clip,bits,window\n1,1,") + band + "\n"});
+		ASSERT_FALSE(loaded.has_value()) << band;
+		EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'window'", 2)) << loaded.text();
 	}
 	EXPECT_TRUE(LoadCsv(store, csv_rows{0, 1, "clip,bits,window\n1,1,0.1..0.2\n"}).has_value());
 }

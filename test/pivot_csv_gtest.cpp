@@ -134,6 +134,25 @@ TEST(PivotCsv, BadHeadersAreRefusedByName)
 	EXPECT_TRUE(Mentions(Error(LoadPivot(store, wide + "\n" + row + "\n")), "32 bits"));
 }
 
+// An empty header is named; a combo with an empty part is a problem of its own, and the
+// refused empty header must not stand in for it.
+TEST(PivotCsv, EmptyComboPartsAreNamedEvenAfterAnEmptyHeader)
+{
+	relation_store store = StoreFrom(kLookup);
+	auto const refused = LoadPivot(store, "label,None,Injured,,Injured|\n1,n,i,x,j\n");
+	EXPECT_EQ(refused.record.validation.size(), 2u) << refused.text();
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "flag header 3 is empty", 1)) << refused.text();
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "combo header 'Injured|' names ''", 1)) << refused.text();
+}
+
+// A row shorter than the header says how many cells it has, trailing blanks counted.
+TEST(PivotCsv, AShortRowSaysHowManyCellsItHas)
+{
+	relation_store store = StoreFrom(kLookup);
+	auto const refused = LoadPivot(store, "label,None,Injured,Crouch\n1,,\n");
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "row has 3 cells, but the header has 4", 2)) << refused.text();
+}
+
 TEST(PivotCsv, APhaseTableHasNoNoneColumn)
 {
 	relation_store store = StoreFrom(R"(

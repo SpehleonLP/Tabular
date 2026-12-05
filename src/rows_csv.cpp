@@ -318,7 +318,8 @@ bool LoadCsv(relation_store& store, csv_rows const& command, load_record& record
 		{
 			cellsOk = false;
 			detail::RecordCell(record, section, {}, line,
-				cc(std::string("row has "), file.used_width(r + 1), " cells, but the header has ", width));
+				cc(std::string("row has "),
+					file.width(r + 1) < declared ? file.width(r + 1) : file.used_width(r + 1), " cells, but the header has ", width));
 			continue;
 		}
 		for (size_t h = 0; h < width; ++h)
