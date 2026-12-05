@@ -213,8 +213,9 @@ struct relation_store::Storage
 	// relation.cpp. The rows table holds, or candidate when table is the one
 	// being changed: a domain reads the version a change would publish.
 	table_rows const& RowsDuring(uint32_t table, uint32_t changed, table_rows const* candidate) const;
-	void DomainOf(uint32_t table, table_rows const& rows, uint32_t changed, table_rows const* candidate,
-		detail::key_domains& out) const;
+	// False, with why saying so, when the joint domain is past detail::kMaxDomainValues.
+	[[nodiscard]] bool DomainOf(uint32_t table, table_rows const& rows, uint32_t changed, table_rows const* candidate,
+		detail::key_domains& out, std::string& why) const;
 	// Every best table whose domain comes from changed, checked against the
 	// domain candidate gives it; orphans appended to report. False when one is not
 	// total there, with an Error in errors for each run found. change names the

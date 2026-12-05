@@ -55,9 +55,16 @@ struct key_domains
 	}
 };
 
+// The most key values a domain lays out (tuples times keys): 2^24 int64s, 128 MiB,
+// which is what ResolveDomain allocates and the proof then walks. A joint domain
+// past it is refused, since it would not fit memory or a load's time anyway.
+inline constexpr size_t kMaxDomainValues = size_t(1) << 24;
+
 // Fills domains' tuples from its per-column sources and rows, the version the
-// domain is read for. Work is proportional to the rows and the tuples.
-void ResolveDomain(table_rows const& rows, key_domains& domains);
+// domain is read for. Work is proportional to the rows and the tuples. False,
+// with `refusal` saying why and domains left empty, when the joint domain is
+// past kMaxDomainValues; the caller records it.
+[[nodiscard]] bool ResolveDomain(table_rows const& rows, key_domains& domains, std::string& refusal);
 
 // The distinct values a value column holds across rows, sorted: a domain
 // taken from another table's column.

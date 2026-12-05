@@ -700,7 +700,9 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 		answer.outcome = clause_outcome::NoRun;
 		ReportHold(run, index, bits, kNoRow, [&]()
 		{
-			return ErrorContext(ErrorCode::Internal, "table '", def.name, "' key (", KeyText(keys),
+			// Reached by a host's input value no run of the table covers, which the
+			// proof (over the key's declared domain) cannot rule out.
+			return ErrorContext(ErrorCode::NotFound, "table '", def.name, "' key (", KeyText(keys),
 				") has no run; the value is outside the domain Prepare proved the clause over");
 		});
 		return answer;
@@ -719,18 +721,11 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 				[&]() { return ConditionError(version, picked.row, std::move(error)); });
 			return answer;
 		}
-		// Not reached for a proved run (its default group's every list ends in
-		// a row with no script); a hold keeps a broken proof from writing.
-		if (picked.outcome != clause_outcome::Answered)
-		{
-			answer.outcome = picked.outcome;
-			ReportHold(run, index, bits, kNoRow, [&]()
-			{
-				return ErrorContext(ErrorCode::Internal, "table '", def.name, "' key (", KeyText(keys),
-					") picked no row, which its proof should have ruled out");
-			});
-			return answer;
-		}
+		// Prepare's totality proof (CheckBest, run by ProveClause over the very
+		// version this clause holds) makes every cell of a run's default group
+		// end in a row with no script condition and no edge, which always holds;
+		// a failing script is Failed above.
+		assert(picked.outcome == clause_outcome::Answered);
 		answer.row = picked.row;
 		break;
 	}
@@ -760,9 +755,10 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 	}
 	case pick_policy::None:
 	case pick_policy::All:
-		// The definition build refuses a clause on these.
-		answer.outcome = clause_outcome::Failed;
-		return answer;
+		// ResolveClause refuses a clause on a table with these picks, and only
+		// resolved clauses are proved and run.
+		assert(false);
+		break;
 	}
 
 	answer.outcome = clause_outcome::Answered;
@@ -1393,12 +1389,10 @@ bool Changed(instance const& subject)
 	}
 	// A step swaps current with next, so next holds the state the run began
 	// from. Every column compared by its bits: a hash, an int and a double are
-	// all state, and an unwritten column is the same bits on both sides. A
-	// rebind resizes the vectors, which is a change.
-	if (subject._current.size() != subject._next.size())
-	{
-		return true;
-	}
+	// all state, and an unwritten column is the same bits on both sides. The two
+	// are always the same size: creation clones one into the other, and Rebind
+	// resizes both from one migrated array.
+	assert(subject._current.size() == subject._next.size());
 	for (size_t s = 0; s < subject._current.size(); ++s)
 	{
 		if (subject._current[s].i != subject._next[s].i)

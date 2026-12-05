@@ -1294,7 +1294,12 @@ std::optional<detail::prepared_clause> ProveClause(machine_def const& def, resol
 
 	detail::key_domains domains;
 	ClauseDomain(def, clause, earlier, store, watch, domains);
-	detail::ResolveDomain(rows, domains);
+	std::string tooLarge;
+	if (!detail::ResolveDomain(rows, domains, tooLarge))
+	{
+		here.Fail("clause on table '", t.name, "': ", tooLarge);
+		return std::nullopt;
+	}
 	// An override's or a bridge's table need not be total (Part 4, and owner
 	// 2026-11-20 for a bridge): a tuple its rows have no run for is a miss at run
 	// time, so only the runs present are proved.
@@ -1495,10 +1500,9 @@ bool CheckBridgeRows(machine_def const& def, resolved_clause const& clause, deta
 			to = uint32_t(k);
 		}
 	}
-	if (from == UINT32_MAX || to == UINT32_MAX)
-	{
-		return true;
-	}
+	// ResolveBridge sets clause.bridges only after finding a key on left.<c> and one
+	// on state.<c> (it refuses "binds no key to left" and "binds no key to state").
+	assert(from != UINT32_MAX && to != UINT32_MAX);
 	TableVersion const& version = *proved.version;
 	table_def const&    t       = version_access::Def(version);
 	table_rows const&   rows    = version_access::Rows(version);

@@ -683,6 +683,10 @@ TEST(FallThroughKey, IsAHashKeyAndATableHasAtMostEight)
 	EXPECT_EQ(keys(8), "(accepted)");
 	std::string const nine = keys(9);
 	EXPECT_TRUE(Mentions(nine, "key 'k8' of table 't' is fall-through key 9; a table has at most 8")) << nine;
+	// Each key past the cap is numbered by its place, not all as the ninth.
+	std::string const ten = keys(10);
+	EXPECT_TRUE(Mentions(ten, "key 'k8' of table 't' is fall-through key 9;")) << ten;
+	EXPECT_TRUE(Mentions(ten, "key 'k9' of table 't' is fall-through key 10;")) << ten;
 }
 
 TEST(FallThroughKey, OnlyABestTablesKeyFallsThrough)

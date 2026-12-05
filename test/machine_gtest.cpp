@@ -160,7 +160,7 @@ struct grazer_fixture
 	// refused by Prepare instead of read past the end of no machines.
 	create_machine const& Definition() const
 	{
-		static create_machine const none;
+		static create_machine const none{"none"};   // Prepare asserts a name
 		if (document.machines().empty())
 		{
 			ADD_FAILURE() << "the document has no machine";

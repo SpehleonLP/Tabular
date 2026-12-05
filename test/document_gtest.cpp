@@ -54,6 +54,12 @@ when, then: command, mask: flags, count: int
 // The first entry the record holds, reading before validation: the fault the file is refused for first.
 load_entry const& FirstEntry(load_record const& record)
 {
+	static load_entry const none;
+	if (record.reading.empty() && record.validation.empty())
+	{
+		ADD_FAILURE() << "the record holds no entry";
+		return none;
+	}
 	return record.reading.empty() ? record.validation.front() : record.reading.front();
 }
 

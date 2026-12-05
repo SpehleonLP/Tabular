@@ -7,6 +7,7 @@
 #include "record_matchers.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
+#include "../src/pick_internal.h"
 #include "cityhash/src/city.h"
 
 #include <algorithm>
@@ -1143,6 +1144,61 @@ TEST(CyclicLayout, ACrossingCanEndAnywhereOnThePeriod)
 	relation_store whole = StoreFrom(Cyclic(kStep));
 	std::string const refused = RefusalOf(LoadText(whole, 0, "label,zone,clip\n1,0..1,10\n1,,11\n"));
 	EXPECT_TRUE(Mentions(refused, "is never picked; its bands hold for no input")) << refused;
+}
+
+TEST(CyclicPick, AWholePeriodBandIsNeverCrossedOnTheSeam)
+{
+	// docs/definition.md: a crossing needs a value outside the band, and the
+	// whole period leaves none; the proof (EdgeBox) says so, so the runtime
+	// test must too.
+	input_def in;
+	in.ranged = true;
+	in.cyclic = true;
+	in.lo     = 0;
+	in.hi     = 1;
+	cell whole;
+	whole.v[0] = 0;
+	whole.v[1] = 1;
+	EXPECT_FALSE(detail::Crossed(in, whole, 0.9f, 0.1f));
+	EXPECT_FALSE(detail::Crossed(in, whole, 0.1f, 0.9f));
+	// A band short of the period still fires across the seam it ends at.
+	cell top;
+	top.v[0] = 0.9f;
+	top.v[1] = 1;
+	EXPECT_TRUE(detail::Crossed(in, top, 0.05f, 0.95f));
+}
+
+TEST(KeyDomainBound, AJointDomainPastTheBoundIsRefusedNotWrapped)
+{
+	// Six int keys of 2048 members: 2^66 tuples, which wrapped size_t to 0 and
+	// proved nothing.
+	std::vector<add_column> columns;
+	std::vector<std::string> names;   // add_column holds views
+	names.reserve(7);
+	std::vector<cell>       members;
+	for (int64_t m = 0; m < 2048; ++m)
+	{
+		members.push_back(cell::Integer(m));
+	}
+	std::vector<uint32_t> order;
+	std::string           header;
+	std::string           row;
+	for (uint32_t k = 0; k < 6; ++k)
+	{
+		names.push_back("k" + std::to_string(k));
+		columns.push_back({names.back(), column_type::Int, true, UINT32_MAX, key_domain{domain_kind::Members, members}});
+		order.push_back(k);
+		header += "k" + std::to_string(k) + ",";
+		row += "0,";
+	}
+	columns.push_back({"clip", column_type::Int});
+	order_by const   by{order, false};
+	create_table const t{"wide", columns, &by, true, {}, pick_policy::Best};
+	auto               built = BuildSchema(std::span<create_table const>(&t, 1));
+	ASSERT_TRUE(built.has_value()) << built.text();
+	relation_store store(std::move(*built));
+	std::string const refused = RefusalOf(LoadText(store, 0, header + "clip\n" + row + "1\n"));
+	EXPECT_TRUE(Mentions(refused, "key domain")) << refused;
 }
 
 TEST(CyclicMachine, AFootstepStepsOncePerPassOfThePhase)

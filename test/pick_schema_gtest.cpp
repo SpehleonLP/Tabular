@@ -236,3 +236,21 @@ TEST(PickSchema, ARankingColumnOnAnAllOrOrTableIsRefused)
 	ord[1].input = UINT32_MAX;
 	EXPECT_EQ(Refusal(Build(ord, kInputs, pick_policy::Or, 4)), "");
 }
+
+TEST(PickSchema, AWeightedTableWithARankingColumnIsRefusedOnceAndNotCalledAnOrTable)
+{
+	add_input const mode[] = {{"mode", column_type::Flags}};
+	add_column const columns[] = {
+		{"label", column_type::Int, true},
+		{"req",   column_type::Flags, false, 0},
+		{"w",     column_type::Double},
+	};
+	uint32_t const byLabel[] = {0};
+	order_by const order{byLabel, false};
+	create_table t{"drawn", columns, &order, true, mode, pick_policy::Weighted};
+	t.weight = 2;
+	auto built = BuildSchema(std::span<create_table const>(&t, 1));
+	ASSERT_FALSE(built.has_value());
+	EXPECT_TRUE(HasError(built.record, "validation", "declares inputs"));
+	EXPECT_FALSE(HasError(built.record, "validation", "an or table")) << built.text();
+}

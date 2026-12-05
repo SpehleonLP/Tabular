@@ -4,6 +4,7 @@
 // What the front ends and the store agree on about a table's rows, without the
 // store's Storage. Not a public header: nothing outside src/ includes it.
 
+#include "Support/strings.h"
 #include "tabular/relation.h"
 
 #include <array>

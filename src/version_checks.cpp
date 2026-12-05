@@ -471,7 +471,7 @@ void LayoutAxes(table_def const& def, std::vector<uint32_t>& out)
 	}
 }
 
-void ResolveDomain(table_rows const& rows, key_domains& domains)
+bool ResolveDomain(table_rows const& rows, key_domains& domains, std::string& refusal)
 {
 	size_t const keys = domains.overRows.size();
 	std::vector<size_t> rowKeys;     // the key columns over their rows
@@ -498,10 +498,30 @@ void ResolveDomain(table_rows const& rows, key_domains& domains)
 		jointCount = SortTuples(joint, rowKeys.size(), rows.RowCount(), true);
 	}
 
+	// Checked before each multiply, so the product never wraps (and the
+	// division below never meets a wrapped zero).
+	size_t const maxTuples = kMaxDomainValues / std::max<size_t>(keys, 1);
+	auto tooLarge = [&]
+	{
+		domains.count = 0;
+		domains.tuples.clear();
+		refusal = cc(std::string("the key domain is too large to check: its keys' values cross to more than "), maxTuples,
+			" tuples; declare fewer members or split the table");
+		return false;
+	};
 	size_t count = jointCount;
 	for (size_t k : otherKeys)
 	{
-		count *= domains.values[k].size();
+		size_t const size = domains.values[k].size();
+		if (size != 0 && count > maxTuples / size)
+		{
+			return tooLarge();
+		}
+		count *= size;
+	}
+	if (count > maxTuples)
+	{
+		return tooLarge();
 	}
 	domains.count = count;
 	domains.tuples.assign(count * keys, 0);
@@ -534,7 +554,7 @@ void ResolveDomain(table_rows const& rows, key_domains& domains)
 	SortTuples(domains.tuples, keys, count, false);
 	if (domains.fallThroughKeys.empty())
 	{
-		return;
+		return true;
 	}
 
 	// Fall-through keys: so far every tuple has them all blank. A run keyed on
@@ -584,6 +604,7 @@ void ResolveDomain(table_rows const& rows, key_domains& domains)
 		}
 	}
 	domains.count = SortTuples(domains.tuples, keys, count + added, true);
+	return true;
 }
 
 bool CheckBest(check_subject const& subject, key_domains const& domains, std::vector<load_entry>& errors,

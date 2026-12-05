@@ -203,6 +203,12 @@ float ClampedInput(input_def const& in, double value)
 
 bool CrossedOnPeriod(input_def const& in, cell band, float previous, float now)
 {
+	// A band over the whole period leaves no value outside it to cross from, as
+	// EdgeBox (version_checks.cpp) proves; the seam is not the band's edge.
+	if (band.v[0] <= in.lo && band.v[1] >= in.hi)
+	{
+		return false;
+	}
 	double const period = double(in.hi) - in.lo;
 	double       moved  = double(now) - previous;
 	if (moved > period / 2)

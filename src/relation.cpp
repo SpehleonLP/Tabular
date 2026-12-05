@@ -345,7 +345,8 @@ void BuildPick(create_table const& c, table_def& out, schema_place& place)
 			out.weight = c.weight;
 		}
 	}
-	if (c.pick != pick_policy::Best && out.ranking != UINT32_MAX)
+	// A weighted table's ranking column is already refused above, with its inputs.
+	if (c.pick != pick_policy::Best && c.pick != pick_policy::Weighted && out.ranking != UINT32_MAX)
 	{
 		place.Refuse("table '", c.name, "' is ", c.pick == pick_policy::All ? "an all" : "an or",
 			" table, and its flags column '", out.columns[out.ranking].name, "' ranks by an input; only a best table ranks");
@@ -745,10 +746,12 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 			{
 				earlier += d.kind == domain_kind::FallThrough ? 1 : 0;
 			}
-			if (earlier == kMaxFallThroughKeys)
+			if (earlier >= kMaxFallThroughKeys)
 			{
 				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' is fall-through key ", earlier + 1,
 					"; a table has at most ", kMaxFallThroughKeys, ", since a lookup that misses may try every combination of blanks");
+				// Counted, so the next one is numbered after it.
+				out.push_back(std::move(resolved));
 				continue;
 			}
 			break;
@@ -1033,6 +1036,7 @@ schema const& relation_store::definition() const
 // answer 0 forever, or be indexed past its end.
 size_t relation_store::RowCount(uint32_t table) const
 {
+	assert(table < _storage->definition.tables().size());
 	if (GridVersion const* grid = _storage->GridOf(table))
 	{
 		return grid->Rows();
@@ -1042,17 +1046,21 @@ size_t relation_store::RowCount(uint32_t table) const
 
 uint64_t relation_store::OwnerOf(uint32_t table, size_t row) const
 {
+	assert(table < _storage->definition.tables().size());
 	// A grid has one contributor, so every row of it is that owner's.
 	if (GridVersion const* grid = _storage->GridOf(table))
 	{
 		return grid->Owner();
 	}
+	assert(row < _storage->RowsOf(table).RowCount());
 	return _storage->RowsOf(table).owners[row];
 }
 
 size_t relation_store::LoadIndexOf(uint32_t table, size_t row) const
 {
+	assert(table < _storage->definition.tables().size());
 	assert(_storage->definition.tables()[table].read_only && !_storage->definition.tables()[table].is_grid);
+	assert(row < _storage->RowsOf(table).RowCount());
 	// A load replaces every row its owner had, so the index within the owner's
 	// rows is the index within the one load that brought them.
 	return _storage->RowsOf(table).ownerRows[row];
@@ -1060,6 +1068,7 @@ size_t relation_store::LoadIndexOf(uint32_t table, size_t row) const
 
 uint64_t relation_store::Generation(uint32_t table) const
 {
+	assert(table < _storage->definition.tables().size());
 	if (GridVersion const* grid = _storage->GridOf(table))
 	{
 		return grid->Generation();
@@ -1439,8 +1448,8 @@ table_rows const& relation_store::Storage::RowsDuring(uint32_t table, uint32_t c
 	return table == changed && candidate ? *candidate : RowsOf(table);
 }
 
-void relation_store::Storage::DomainOf(uint32_t table, table_rows const& rows, uint32_t changed,
-	table_rows const* candidate, detail::key_domains& out) const
+bool relation_store::Storage::DomainOf(uint32_t table, table_rows const& rows, uint32_t changed,
+	table_rows const* candidate, detail::key_domains& out, std::string& why) const
 {
 	table_def const& def = definition.tables()[table];
 	out.Reset(def.domains.size());
@@ -1457,7 +1466,7 @@ void relation_store::Storage::DomainOf(uint32_t table, table_rows const& rows, u
 			foreign ? &RowsDuring(d.table, changed, candidate) : nullptr, k, out);
 		++k;
 	}
-	detail::ResolveDomain(rows, out);
+	return detail::ResolveDomain(rows, out, why);
 }
 
 bool relation_store::Storage::CheckDependents(uint32_t changed, table_rows const& candidate, std::vector<load_entry>& errors,
@@ -1469,7 +1478,14 @@ bool relation_store::Storage::CheckDependents(uint32_t changed, table_rows const
 	for (uint32_t dependent : dependents[changed])
 	{
 		table_rows const&   rows = RowsOf(dependent);
-		DomainOf(dependent, rows, changed, &candidate, domains);
+		std::string why;
+		if (!DomainOf(dependent, rows, changed, &candidate, domains, why))
+		{
+			Refuse(errors, {SectionSegment(defs[dependent])}, cc(std::string("table '"), defs[dependent].name, "' changes with table '",
+				defs[changed].name, "': ", why));
+			whole = false;
+			continue;
+		}
 		std::vector<size_t> kept(rows.RowCount(), SIZE_MAX);
 		size_t const        first = errors.size();
 		if (!detail::CheckBest(detail::check_subject{dependent, defs[dependent], rows, kept, {"row"}, change, defs[changed].name},
@@ -1510,7 +1526,12 @@ void relation_store::Storage::Survey(std::vector<uint8_t> const& touched, std::v
 		{
 			continue;
 		}
-		DomainOf(t, RowsOf(t), UINT32_MAX, nullptr, domains);
+		// Every domain surveyed was resolved when its rows were published (the
+		// publish that touched t or its source refuses one past the bound), and
+		// a retract only shrinks them.
+		std::string why;
+		[[maybe_unused]] bool const resolved = DomainOf(t, RowsOf(t), UINT32_MAX, nullptr, domains, why);
+		assert(resolved);
 		detail::check_subject survey{t, defs[t], RowsOf(t), {}, {}, "", "", true};
 		std::vector<load_entry> none;
 		[[maybe_unused]] bool const whole = detail::CheckBest(survey, domains, none, &report);
@@ -1730,8 +1751,16 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 		if (def.pick == pick_policy::Best)
 		{
 			detail::key_domains domains;
-			DomainOf(table, next, table, &next, domains);
-			total = detail::CheckBest(detail::check_subject{table, def, next, fresh, names, change}, domains, errors, report);
+			std::string why;
+			if (DomainOf(table, next, table, &next, domains, why))
+			{
+				total = detail::CheckBest(detail::check_subject{table, def, next, fresh, names, change}, domains, errors, report);
+			}
+			else
+			{
+				Refuse(errors, {SectionSegment(def)}, cc(std::string("table '"), def.name, "': ", why));
+				total = false;
+			}
 		}
 		total = CheckDependents(table, next, errors, report, change) && total;
 		if (!total)
@@ -1860,7 +1889,11 @@ row_range FindPrefix(table_def const& def, table_rows const& rows, std::span<cel
 
 table_def const& TableVersion::definition() const { return _data->def; }
 size_t   TableVersion::RowCount() const           { return _data->rows.RowCount(); }
-uint64_t TableVersion::OwnerOf(size_t row) const  { return _data->rows.owners[row]; }
+uint64_t TableVersion::OwnerOf(size_t row) const
+{
+	assert(row < _data->rows.RowCount());
+	return _data->rows.owners[row];
+}
 uint64_t TableVersion::Generation() const         { return _data->rows.generation; }
 
 cell TableVersion::Value(size_t row, uint32_t column) const
