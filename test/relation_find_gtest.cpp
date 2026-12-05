@@ -39,7 +39,7 @@ relation_store OrderedSpawnPoints()
 	return relation_store(std::move(*s));
 }
 
-tl::expected<void, ErrorContext> Spawn(relation_store& store, uint64_t owner, int64_t package, int64_t section,
+bool Spawn(relation_store& store, uint64_t owner, int64_t package, int64_t section,
 	double x, double y)
 {
 	cell const values[] = {cell::Integer(package), cell::Integer(section), cell::Real(x), cell::Real(y)};
@@ -63,9 +63,9 @@ double RealAt(relation_store const& store, size_t row, uint32_t column)
 TEST(RelationFind, FindsEveryRowWithTheKeyInRowOrder)
 {
 	relation_store store = SpawnPoints();
-	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 1, 10, 600, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 2, 20, 500, 0, 0).has_value());
+	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0));
+	ASSERT_TRUE(Spawn(store, 1, 10, 600, 0, 0));
+	ASSERT_TRUE(Spawn(store, 2, 20, 500, 0, 0));
 
 	auto bySection = store.Find(0, 1, cell::Integer(500));
 	EXPECT_EQ(bySection, (std::vector<size_t>{0, 2}));
@@ -77,7 +77,7 @@ TEST(RelationFind, FindsEveryRowWithTheKeyInRowOrder)
 TEST(RelationFind, MissingKeyFindsNothing)
 {
 	relation_store store = SpawnPoints();
-	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0).has_value());
+	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0));
 	auto found = store.Find(0, 1, cell::Integer(999));
 	EXPECT_TRUE(found.empty());
 }
@@ -85,9 +85,9 @@ TEST(RelationFind, MissingKeyFindsNothing)
 TEST(RelationFind, FindAfterRetractReturnsNewPositions)
 {
 	relation_store store = SpawnPoints();
-	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 2, 20, 500, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 3, 30, 500, 0, 0).has_value());
+	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0));
+	ASSERT_TRUE(Spawn(store, 2, 20, 500, 0, 0));
+	ASSERT_TRUE(Spawn(store, 3, 30, 500, 0, 0));
 
 	store.Retract(retract_owner{1});
 
@@ -102,8 +102,8 @@ TEST(RelationFind, ExtremeValuesLookUpAndRetract)
 	relation_store store = SpawnPoints();
 	int64_t const highBitHash = INT64_C(0x80000000);   // a CityHash32 with bit 31 set
 	int64_t const maxHash     = INT64_C(0xFFFFFFFF);
-	ASSERT_TRUE(Spawn(store, UINT64_MAX, highBitHash, maxHash, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 1, 7, 7, 0, 0).has_value());
+	ASSERT_TRUE(Spawn(store, UINT64_MAX, highBitHash, maxHash, 0, 0));
+	ASSERT_TRUE(Spawn(store, 1, 7, 7, 0, 0));
 
 	auto byHash = store.Find(0, 0, cell::Integer(highBitHash));
 	EXPECT_EQ(byHash, (std::vector<size_t>{0}));
@@ -127,7 +127,7 @@ TEST(RelationFind, NegativeIntKeysLookUp)
 	for (int64_t v : {INT64_MIN, int64_t(-5), int64_t(5)})
 	{
 		cell const values[] = {cell::Integer(v)};
-		ASSERT_TRUE(store.Insert(insert_row{0, 1, values, {}, {}}).has_value());
+		ASSERT_TRUE(store.Insert(insert_row{0, 1, values, {}, {}}));
 	}
 	auto found = store.Find(0, 0, cell::Integer(-5));
 	EXPECT_EQ(found, (std::vector<size_t>{1}));
@@ -151,7 +151,7 @@ TEST(RelationFind, KeyLookupIsRightAfterAnInsertInTheMiddle)
 	for (int64_t rank : {10, 30, 20})
 	{
 		cell const values[] = {cell::Integer(rank), cell::Integer(7)};
-		ASSERT_TRUE(store.Insert(insert_row{0, 1, values, {}, {}}).has_value());
+		ASSERT_TRUE(store.Insert(insert_row{0, 1, values, {}, {}}));
 	}
 
 	auto found = store.Find(0, 1, cell::Integer(7));
@@ -162,10 +162,10 @@ TEST(RelationFind, KeyLookupIsRightAfterAnInsertInTheMiddle)
 TEST(RelationFind, OrderedPrefixFindsAContiguousRange)
 {
 	relation_store store = OrderedSpawnPoints();
-	ASSERT_TRUE(Spawn(store, 1, 10, 600, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 2, 20, 500, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 2, 20, 700, 0, 0).has_value());
+	ASSERT_TRUE(Spawn(store, 1, 10, 600, 0, 0));
+	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0));
+	ASSERT_TRUE(Spawn(store, 2, 20, 500, 0, 0));
+	ASSERT_TRUE(Spawn(store, 2, 20, 700, 0, 0));
 
 	cell const meadow[] = {cell::Integer(500)};
 	auto inMeadow = store.FindOrdered(0, meadow);
@@ -185,8 +185,8 @@ TEST(RelationFind, OrderedPrefixFindsAContiguousRange)
 TEST(RelationFind, EmptyPrefixMatchesEveryRow)
 {
 	relation_store store = OrderedSpawnPoints();
-	ASSERT_TRUE(Spawn(store, 1, 10, 600, 0, 0).has_value());
-	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0).has_value());
+	ASSERT_TRUE(Spawn(store, 1, 10, 600, 0, 0));
+	ASSERT_TRUE(Spawn(store, 1, 10, 500, 0, 0));
 	auto all = store.FindOrdered(0, {});
 	EXPECT_EQ(all.first, 0u);
 	EXPECT_EQ(all.last, 2u);
@@ -200,14 +200,14 @@ TEST(RelationFind, SpawnPointsSurvivePackageReload)
 	uint64_t const grazers = 1, plants = 2;
 	int64_t const  meadow  = 500;
 
-	ASSERT_TRUE(Spawn(store, grazers, 10, meadow, 1.0, 2.0).has_value());
-	ASSERT_TRUE(Spawn(store, grazers, 10, meadow, 3.0, 4.0).has_value());
-	ASSERT_TRUE(Spawn(store, plants,  20, meadow, 5.0, 6.0).has_value());
+	ASSERT_TRUE(Spawn(store, grazers, 10, meadow, 1.0, 2.0));
+	ASSERT_TRUE(Spawn(store, grazers, 10, meadow, 3.0, 4.0));
+	ASSERT_TRUE(Spawn(store, plants,  20, meadow, 5.0, 6.0));
 	uint64_t seen = store.Generation(0);
 
 	// Reload the grazer package with one spawn point instead of two.
 	store.Retract(retract_owner{grazers});
-	ASSERT_TRUE(Spawn(store, grazers, 10, meadow, 9.0, 9.5).has_value());
+	ASSERT_TRUE(Spawn(store, grazers, 10, meadow, 9.0, 9.5));
 	EXPECT_NE(store.Generation(0), seen);
 
 	cell const inMeadowKey[] = {cell::Integer(meadow)};

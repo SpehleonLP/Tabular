@@ -41,7 +41,7 @@ relation_store Store()
 void Hold(relation_store& store, uint64_t owner)
 {
 	cell const id[] = {cell::Integer(1)};
-	EXPECT_TRUE(store.Insert(insert_row{0, owner, id, {}, {}}).has_value());
+	EXPECT_TRUE(store.Insert(insert_row{0, owner, id, {}, {}}));
 	EXPECT_TRUE(LoadRows(store, load_rows{1, owner, 1, id}).has_value());
 	cell const keys[]  = {cell::Integer(1)};
 	cell const value[] = {cell::Integer(5)};
@@ -51,7 +51,7 @@ void Hold(relation_store& store, uint64_t owner)
 void InsertLive(relation_store& store, uint64_t owner)
 {
 	cell const id[] = {cell::Integer(1)};
-	EXPECT_TRUE(store.Insert(insert_row{0, owner, id, {}, {}}).has_value());
+	EXPECT_TRUE(store.Insert(insert_row{0, owner, id, {}, {}}));
 }
 
 }

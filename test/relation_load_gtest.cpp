@@ -157,8 +157,8 @@ TEST(RelationLoad, ABadValueIsRefusedNamingItsRowAndColumn)
 	cell const negativeHash[] = {cell::Integer(-1), cell::Integer(1), cell::Real(0)};
 	auto hash = LoadRows(store, load_rows{0, 1, 1, negativeHash, commands});
 	ASSERT_FALSE(hash.has_value());
-	EXPECT_TRUE(HasErrorAtSegment(hash.record, "validation", "'package'", "package")) << hash.text();
-	EXPECT_TRUE(HasErrorAtSegment(hash.record, "validation", "'package'", IndexSegment(0))) << hash.text();
+	EXPECT_TRUE(HasErrorAtSegment(hash.record, "validation", "32-bit", "package")) << hash.text();
+	EXPECT_TRUE(HasErrorAtSegment(hash.record, "validation", "32-bit", IndexSegment(0))) << hash.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 

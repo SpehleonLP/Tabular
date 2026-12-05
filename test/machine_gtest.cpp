@@ -473,7 +473,7 @@ TEST(MachinePrepare, AnInputKeyOverAForeignDomainWatchesThatTable)
 	relation_store store(std::move(*schemaOf));
 	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "kind,next\nx,b\n"})), "(accepted)");
 	cell const x[] = {cell::Integer(Hash("x"))};
-	ASSERT_EQ(RefusalOf(store.Insert(insert_row{0, 7, x})), "(accepted)");
+	ASSERT_TRUE(store.Insert(insert_row{0, 7, x}));
 	auto machine = Prepare(watcher, store);
 	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
 	EXPECT_EQ(Inside(*machine).lists[size_t(trigger::Step)][0].tupleCount, 1u);
@@ -482,7 +482,7 @@ TEST(MachinePrepare, AnInputKeyOverAForeignDomainWatchesThatTable)
 	// The domain's table changes and the clause's table does not: the proof
 	// read the domain, so the machine is stale all the same.
 	uint64_t const reactionBefore = store.Generation(1);
-	ASSERT_EQ(RefusalOf(store.Insert(insert_row{0, 8, x})), "(accepted)");
+	ASSERT_TRUE(store.Insert(insert_row{0, 8, x}));
 	EXPECT_EQ(store.Generation(1), reactionBefore);
 	EXPECT_TRUE((*machine)->Stale(store));
 }

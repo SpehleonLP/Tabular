@@ -115,7 +115,7 @@ TEST(RelationSchema, DuplicateColumnNameIsRefused)
 	add_column const columns[] = {{"n", column_type::Int, false}, {"n", column_type::Double, false}};
 	auto s = BuildOne(create_table{"a", columns});
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'n'", "n")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "declared twice", "n")) << s.text();
 }
 
 TEST(RelationSchema, EmptyNamesAreRefused)
@@ -141,7 +141,7 @@ TEST(RelationSchema, OnlyHashFlagsAndIntCanBeKeys)
 		add_column const columns[] = {{"k", type, true}};
 		auto s = BuildOne(create_table{"a", columns});
 		ASSERT_FALSE(s.has_value());
-		EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'k'", "k")) << s.text();
+		EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "cannot be a key", "k")) << s.text();
 	}
 	for (column_type type : {column_type::Hash, column_type::Flags, column_type::Int})
 	{
@@ -174,7 +174,7 @@ TEST(RelationSchema, BadOrdersAreRefused)
 {
 	auto noColumns = SpawnPointsWith(order_by{{}, false});
 	ASSERT_FALSE(noColumns.has_value());
-	EXPECT_TRUE(HasError(noColumns.record, "validation", "spawn_points")) << noColumns.text();
+	EXPECT_TRUE(HasErrorAtSegment(noColumns.record, "validation", "names no columns", "table spawn_points")) << noColumns.text();
 
 	uint32_t const missing[] = {9};
 	auto missingColumn = SpawnPointsWith(order_by{missing, false});
@@ -184,19 +184,19 @@ TEST(RelationSchema, BadOrdersAreRefused)
 	uint32_t const twice[] = {1, 1};
 	auto repeated = SpawnPointsWith(order_by{twice, false});
 	ASSERT_FALSE(repeated.has_value());
-	EXPECT_TRUE(HasError(repeated.record, "validation", "'section'")) << repeated.text();
+	EXPECT_TRUE(HasErrorAtSegment(repeated.record, "validation", "names it twice", "section")) << repeated.text();
 
 	uint32_t const real[] = {2};
 	auto onDouble = SpawnPointsWith(order_by{real, false});
 	ASSERT_FALSE(onDouble.has_value());
-	EXPECT_TRUE(HasError(onDouble.record, "validation", "'x'")) << onDouble.text();
+	EXPECT_TRUE(HasErrorAtSegment(onDouble.record, "validation", "cannot be in an order", "x")) << onDouble.text();
 
 	add_column const rules[] = {{"when", column_type::Condition, false}};
 	uint32_t const first[] = {0};
 	order_by const byCondition{first, false};
 	auto onCondition = BuildOne(create_table{"rules", rules, &byCondition});
 	ASSERT_FALSE(onCondition.has_value());
-	EXPECT_TRUE(HasError(onCondition.record, "validation", "'when'")) << onCondition.text();
+	EXPECT_TRUE(HasErrorAtSegment(onCondition.record, "validation", "cannot be in an order", "when")) << onCondition.text();
 }
 
 TEST(RelationSchema, ARefusalReportsTheTableItRefused)

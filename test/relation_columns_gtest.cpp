@@ -72,7 +72,7 @@ relation_store Places(bool read_only)
 	return relation_store(std::move(*s));
 }
 
-tl::expected<void, ErrorContext> InsertPlace(relation_store& store, uint64_t owner, string_in name, int64_t priority)
+bool InsertPlace(relation_store& store, uint64_t owner, string_in name, int64_t priority)
 {
 	cell const      values[]  = {cell::Integer(priority)};
 	string_in const strings[] = {name};
@@ -111,11 +111,11 @@ TEST(RelationColumns, AnInternedCountedStringIsStoredAsTheSameHandle)
 {
 	relation_store store = Places(false);
 	counted_string const shared = counted_string::MakeShared(std::string_view("meadow"));
-	ASSERT_TRUE(InsertPlace(store, 1, shared, 1).has_value());
+	ASSERT_TRUE(InsertPlace(store, 1, shared, 1));
 	EXPECT_EQ(store.StringAt(0, 0, 0).ptr_compare(shared), 0);
 
 	counted_string const unique = counted_string::MakeUnique(std::string_view("moor"));
-	ASSERT_TRUE(InsertPlace(store, 1, unique, 2).has_value());
+	ASSERT_TRUE(InsertPlace(store, 1, unique, 2));
 	EXPECT_NE(store.StringAt(0, 1, 0).ptr_compare(unique), 0) << "a unique string is interned by content";
 	EXPECT_EQ(store.Find(0, 0, std::string_view(unique)), std::vector<size_t>{1});
 }
@@ -123,8 +123,8 @@ TEST(RelationColumns, AnInternedCountedStringIsStoredAsTheSameHandle)
 TEST(RelationColumns, StringKeyFollowsRowsShiftedByAnOrderedInsert)
 {
 	relation_store store = Places(false);
-	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("b"), 2).has_value());
-	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("a"), 1).has_value());   // lands before "b"
+	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("b"), 2));
+	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("a"), 1));   // lands before "b"
 	EXPECT_EQ(store.Find(0, 0, std::string_view("a")), std::vector<size_t>{0});
 	EXPECT_EQ(store.Find(0, 0, std::string_view("b")), std::vector<size_t>{1});
 }
@@ -132,8 +132,8 @@ TEST(RelationColumns, StringKeyFollowsRowsShiftedByAnOrderedInsert)
 TEST(RelationColumns, WritableStringsSurviveRetractingAnotherOwner)
 {
 	relation_store store = Places(false);
-	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("kept"), 1).has_value());
-	ASSERT_TRUE(InsertPlace(store, 2, std::string_view("gone"), 2).has_value());
+	ASSERT_TRUE(InsertPlace(store, 1, std::string_view("kept"), 1));
+	ASSERT_TRUE(InsertPlace(store, 2, std::string_view("gone"), 2));
 	store.Retract(retract_owner{2});
 	ASSERT_EQ(store.RowCount(0), 1u);
 	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "kept");
@@ -144,7 +144,7 @@ TEST(RelationColumns, WritableStringsSurviveRetractingAnotherOwner)
 TEST(RelationColumns, EmptyStringIsStoredAndFound)
 {
 	relation_store store = Places(false);
-	ASSERT_TRUE(InsertPlace(store, 1, std::string_view(""), 1).has_value());
+	ASSERT_TRUE(InsertPlace(store, 1, std::string_view(""), 1));
 	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "");
 	EXPECT_EQ(store.Find(0, 0, std::string_view("")), std::vector<size_t>{0});
 }
@@ -156,7 +156,7 @@ TEST(RelationColumns, AStringViewIntoALongerBufferKeepsItsLength)
 	std::string const buffer = "relation-columns-prefix-probe_and_more";
 	auto whole = counted_string::MakeShared(buffer);
 	relation_store store = Places(false);
-	ASSERT_TRUE(InsertPlace(store, 1, std::string_view(buffer).substr(0, 29), 1).has_value());
+	ASSERT_TRUE(InsertPlace(store, 1, std::string_view(buffer).substr(0, 29), 1));
 	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 0)), "relation-columns-prefix-probe");
 	EXPECT_EQ(store.Find(0, 0, std::string_view("relation-columns-prefix-probe")), std::vector<size_t>{0});
 }

@@ -1898,7 +1898,7 @@ TEST(WouldRepeat, MutableTableNeverRepeats)
 	create_machine const definition{"m", state, {}, {}, {}, step, {}};
 	relation_store   store(std::move(*schemaOf));
 	cell const       row[] = {members[0], members[0]};
-	ASSERT_EQ(RefusalOf(store.Insert(insert_row{0, 1, row})), "(accepted)");
+	ASSERT_TRUE(store.Insert(insert_row{0, 1, row}));
 	auto machine = Prepare(definition, store);
 	ASSERT_TRUE(machine.has_value()) << machine.text();
 	auto binding = Bind(*machine, host_binding{});

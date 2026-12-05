@@ -50,7 +50,7 @@ struct spawn_row
 	}
 };
 
-tl::expected<void, ErrorContext> InsertFlags(relation_store& store, uint64_t owner, int64_t mask)
+bool InsertFlags(relation_store& store, uint64_t owner, int64_t mask)
 {
 	cell const values[] = {cell::Integer(mask)};
 	return store.Insert(insert_row{1, owner, values, {}, {}});
@@ -82,8 +82,8 @@ TEST(RelationStore, StartsEmptyAtGenerationZero)
 TEST(RelationStore, InsertKeepsValuesOwnerAndOrder)
 {
 	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(7, 100, 200, 1.5, 2.5).row).has_value());
-	ASSERT_TRUE(store.Insert(spawn_row(8, 101, 201, 3.5, 4.5).row).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(7, 100, 200, 1.5, 2.5).row));
+	ASSERT_TRUE(store.Insert(spawn_row(8, 101, 201, 3.5, 4.5).row));
 
 	ASSERT_EQ(store.RowCount(0), 2u);
 	EXPECT_EQ(IntAt(store, 0, 0, 0), 100);
@@ -100,7 +100,7 @@ TEST(RelationStore, InsertedValuesAreCopied)
 	relation_store store = MakeStore();
 	{
 		spawn_row r(1, 100, 200, 1.5, 2.5);
-		ASSERT_TRUE(store.Insert(r.row).has_value());
+		ASSERT_TRUE(store.Insert(r.row));
 		r.values[0] = cell::Integer(-1);
 	}
 	EXPECT_EQ(IntAt(store, 0, 0, 0), 100);
@@ -109,7 +109,7 @@ TEST(RelationStore, InsertedValuesAreCopied)
 TEST(RelationStore, InsertChangesOnlyItsTablesGeneration)
 {
 	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(7, 1, 2, 0, 0).row).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(7, 1, 2, 0, 0).row));
 	EXPECT_NE(store.Generation(0), 0u);
 	EXPECT_EQ(store.Generation(1), 0u);
 }
@@ -117,10 +117,10 @@ TEST(RelationStore, InsertChangesOnlyItsTablesGeneration)
 TEST(RelationStore, RetractRemovesOnlyThatOwnerAndKeepsSurvivorOrder)
 {
 	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row).has_value());
-	ASSERT_TRUE(store.Insert(spawn_row(2, 20, 0, 0, 0).row).has_value());
-	ASSERT_TRUE(store.Insert(spawn_row(1, 30, 0, 0, 0).row).has_value());
-	ASSERT_TRUE(store.Insert(spawn_row(3, 40, 0, 0, 0).row).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row));
+	ASSERT_TRUE(store.Insert(spawn_row(2, 20, 0, 0, 0).row));
+	ASSERT_TRUE(store.Insert(spawn_row(1, 30, 0, 0, 0).row));
+	ASSERT_TRUE(store.Insert(spawn_row(3, 40, 0, 0, 0).row));
 
 	store.Retract(retract_owner{1});
 
@@ -134,8 +134,8 @@ TEST(RelationStore, RetractRemovesOnlyThatOwnerAndKeepsSurvivorOrder)
 TEST(RelationStore, RetractReachesEveryTable)
 {
 	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(5, 1, 2, 0, 0).row).has_value());
-	ASSERT_TRUE(InsertFlags(store, 5, 3).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(5, 1, 2, 0, 0).row));
+	ASSERT_TRUE(InsertFlags(store, 5, 3));
 	uint64_t before0 = store.Generation(0);
 	uint64_t before1 = store.Generation(1);
 
@@ -150,7 +150,7 @@ TEST(RelationStore, RetractReachesEveryTable)
 TEST(RelationStore, RetractOfAbsentOwnerChangesNothing)
 {
 	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row));
 	uint64_t before = store.Generation(0);
 
 	store.Retract(retract_owner{99});
@@ -163,50 +163,39 @@ TEST(RelationStore, RetractOfAbsentOwnerChangesNothing)
 TEST(RelationStore, ReloadIsRetractThenInsert)
 {
 	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row).has_value());
-	ASSERT_TRUE(store.Insert(spawn_row(2, 20, 0, 0, 0).row).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row));
+	ASSERT_TRUE(store.Insert(spawn_row(2, 20, 0, 0, 0).row));
 
 	store.Retract(retract_owner{1});
-	ASSERT_TRUE(store.Insert(spawn_row(1, 11, 0, 0, 0).row).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(1, 11, 0, 0, 0).row));
 
 	ASSERT_EQ(store.RowCount(0), 2u);
 	EXPECT_EQ(IntAt(store, 0, 0, 0), 20);
 	EXPECT_EQ(IntAt(store, 0, 1, 0), 11);
 }
 
-TEST(RelationStore, FlagsOutOfRangeIsRefused)
+TEST(RelationStore, FlagsAtTheBoundsAreAccepted)
 {
+	// Out-of-range flags are the caller's to rule out; a load refuses them (rows_csv_gtest).
 	relation_store store = MakeStore();
-	EXPECT_TRUE(InsertFlags(store, 1, 0).has_value());
-	EXPECT_TRUE(InsertFlags(store, 1, INT64_C(0xFFFFFFFF)).has_value());
-
-	auto negative = InsertFlags(store, 1, -1);
-	ASSERT_FALSE(negative.has_value());
-	EXPECT_TRUE(Mentions(negative.error().message, "'mask'")) << negative.error().message;
-
-	EXPECT_FALSE(InsertFlags(store, 1, INT64_C(0x100000000)).has_value());
+	EXPECT_TRUE(InsertFlags(store, 1, 0));
+	EXPECT_TRUE(InsertFlags(store, 1, INT64_C(0xFFFFFFFF)));
 	EXPECT_EQ(store.RowCount(1), 2u);
 }
 
-TEST(RelationStore, HashOutOfRangeIsRefused)
+TEST(RelationStore, HashIsZeroExtended)
 {
 	relation_store store = MakeStore();
 	// A CityHash32 widened by zero extension is the only form; a sign-extended
-	// copy of the same hash would be a different key that never matches it.
-	EXPECT_TRUE(store.Insert(spawn_row(1, INT64_C(0xFFFFFFFF), 0, 0, 0).row).has_value());
-
-	auto signExtended = store.Insert(spawn_row(1, INT64_C(-2147483648), 0, 0, 0).row);
-	ASSERT_FALSE(signExtended.has_value());
-	EXPECT_TRUE(Mentions(signExtended.error().message, "'package'")) << signExtended.error().message;
-
-	EXPECT_FALSE(store.Insert(spawn_row(1, INT64_C(0x100000000), 0, 0, 0).row).has_value());
+	// copy would be a different key that never matches it (a load refuses it, relation_load_gtest).
+	EXPECT_TRUE(store.Insert(spawn_row(1, INT64_C(0xFFFFFFFF), 0, 0, 0).row));
 	EXPECT_EQ(store.RowCount(0), 1u);
 }
 
 TEST(RelationStore, MovedStoreKeepsItsRows)
 {
 	relation_store store = MakeStore();
-	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row).has_value());
+	ASSERT_TRUE(store.Insert(spawn_row(1, 10, 0, 0, 0).row));
 	relation_store moved(std::move(store));
 	EXPECT_EQ(moved.RowCount(0), 1u);
 	EXPECT_EQ(IntAt(moved, 0, 0, 0), 10);
@@ -233,7 +222,7 @@ relation_store MakeOrderedStore(bool unique)
 	return relation_store(std::move(*s));
 }
 
-tl::expected<void, ErrorContext> InsertSorted(relation_store& store, uint64_t owner, int64_t section,
+bool InsertSorted(relation_store& store, uint64_t owner, int64_t section,
 	int64_t package, int64_t mask)
 {
 	cell const values[] = {cell::Integer(section), cell::Integer(package), cell::Integer(mask)};
@@ -245,11 +234,11 @@ tl::expected<void, ErrorContext> InsertSorted(relation_store& store, uint64_t ow
 TEST(RelationStore, OrderedTableSortsRowsAndTiesKeepInsertionOrder)
 {
 	relation_store store = MakeOrderedStore(false);
-	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 0).has_value());
-	ASSERT_TRUE(InsertSorted(store, 1, 3, 9, 0).has_value());
-	ASSERT_TRUE(InsertSorted(store, 1, 5, 1, 0).has_value());
-	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 1).has_value());   // ties with the first row
-	ASSERT_TRUE(InsertSorted(store, 1, -4, 0, 0).has_value());
+	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 0));
+	ASSERT_TRUE(InsertSorted(store, 1, 3, 9, 0));
+	ASSERT_TRUE(InsertSorted(store, 1, 5, 1, 0));
+	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 1));   // ties with the first row
+	ASSERT_TRUE(InsertSorted(store, 1, -4, 0, 0));
 
 	ASSERT_EQ(store.RowCount(0), 5u);
 	std::vector<std::vector<int64_t>> got;
@@ -266,36 +255,32 @@ TEST(RelationStore, OrderedTableSortsRowsAndTiesKeepInsertionOrder)
 TEST(RelationStore, UniqueOrderRefusesASecondRowWithTheKey)
 {
 	relation_store store = MakeOrderedStore(true);
-	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 0).has_value());
+	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 0));
 	uint64_t before = store.Generation(0);
 
-	auto r = InsertSorted(store, 2, 5, 2, 7);
-	ASSERT_FALSE(r.has_value());
-	EXPECT_TRUE(Mentions(r.error().message, "sorted")) << r.error().message;
-	EXPECT_TRUE(Mentions(r.error().message, "owner 1")) << r.error().message;
+	EXPECT_FALSE(InsertSorted(store, 2, 5, 2, 7));
 	EXPECT_EQ(store.RowCount(0), 1u);
 	EXPECT_EQ(store.Generation(0), before);
 
-	EXPECT_TRUE(InsertSorted(store, 2, 5, 3, 7).has_value());   // a different key is fine
+	EXPECT_TRUE(InsertSorted(store, 2, 5, 3, 7));   // a different key is fine
 }
 
 TEST(RelationStore, UniqueKeyCanBeReusedAfterItsOwnerReloads)
 {
 	relation_store store = MakeOrderedStore(true);
-	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 0).has_value());
+	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 0));
 	store.Retract(retract_owner{1});
-	auto r = InsertSorted(store, 1, 5, 2, 9);
-	ASSERT_TRUE(r.has_value()) << r.error().message;
+	ASSERT_TRUE(InsertSorted(store, 1, 5, 2, 9));
 	EXPECT_EQ(IntAt(store, 0, 0, 2), 9);
 }
 
 TEST(RelationStore, RetractKeepsAnOrderedTableSorted)
 {
 	relation_store store = MakeOrderedStore(false);
-	ASSERT_TRUE(InsertSorted(store, 1, 4, 0, 0).has_value());
-	ASSERT_TRUE(InsertSorted(store, 2, 2, 0, 0).has_value());
-	ASSERT_TRUE(InsertSorted(store, 1, 3, 0, 0).has_value());
-	ASSERT_TRUE(InsertSorted(store, 2, 1, 0, 0).has_value());
+	ASSERT_TRUE(InsertSorted(store, 1, 4, 0, 0));
+	ASSERT_TRUE(InsertSorted(store, 2, 2, 0, 0));
+	ASSERT_TRUE(InsertSorted(store, 1, 3, 0, 0));
+	ASSERT_TRUE(InsertSorted(store, 2, 1, 0, 0));
 
 	store.Retract(retract_owner{2});
 
@@ -325,7 +310,7 @@ relation_store MakeRules()
 	return relation_store(std::move(*s));
 }
 
-tl::expected<void, ErrorContext> InsertRule(relation_store& store, uint64_t owner, int64_t priority,
+bool InsertRule(relation_store& store, uint64_t owner, int64_t priority,
 	closure when, std::string_view then)
 {
 	cell const             values[]     = {cell::Integer(priority)};
@@ -340,7 +325,7 @@ TEST(RelationStore, ConditionIsCalledWithThisIn)
 {
 	int released = 0;
 	relation_store store = MakeRules();
-	ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(5, &released), "(flee)").has_value());
+	ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(5, &released), "(flee)"));
 
 	int64_t low = 3, high = 8;
 	auto no  = store.Holds(0, 0, 1, &low);
@@ -355,7 +340,7 @@ TEST(RelationStore, ConditionErrorIsReturned)
 {
 	int released = 0;
 	relation_store store = MakeRules();
-	ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(5, &released), "(flee)").has_value());
+	ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(5, &released), "(flee)"));
 
 	int64_t negative = -2;
 	auto r = store.Holds(0, 0, 1, &negative);
@@ -378,7 +363,7 @@ bool FailsWithContextOnly(void*, void const*, ErrorContext* error_out)
 TEST(RelationStore, ConditionErrorCarriedOnlyAsContextIsReturned)
 {
 	relation_store store = MakeRules();
-	ASSERT_TRUE(InsertRule(store, 1, 10, closure{&FailsWithContextOnly, nullptr, nullptr}, "(a)").has_value());
+	ASSERT_TRUE(InsertRule(store, 1, 10, closure{&FailsWithContextOnly, nullptr, nullptr}, "(a)"));
 	int64_t zero = 0;
 	auto r = store.Holds(0, 0, 1, &zero);
 	ASSERT_FALSE(r.has_value());
@@ -392,7 +377,7 @@ TEST(RelationStore, CommandTextIsCopied)
 	relation_store store = MakeRules();
 	{
 		std::string text = "(message :what \"panic\")";
-		ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(0, &released), text).has_value());
+		ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(0, &released), text));
 		text.assign("overwritten");
 	}
 	auto command = store.CommandAt(0, 0, 2);
@@ -403,9 +388,9 @@ TEST(RelationStore, ConditionsAndCommandsFollowTheirRowsWhenSorted)
 {
 	int released = 0;
 	relation_store store = MakeRules();
-	ASSERT_TRUE(InsertRule(store, 1, 30, MakeProbe(30, &released), "(c)").has_value());
-	ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(10, &released), "(a)").has_value());
-	ASSERT_TRUE(InsertRule(store, 2, 20, MakeProbe(20, &released), "(b)").has_value());
+	ASSERT_TRUE(InsertRule(store, 1, 30, MakeProbe(30, &released), "(c)"));
+	ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(10, &released), "(a)"));
+	ASSERT_TRUE(InsertRule(store, 2, 20, MakeProbe(20, &released), "(b)"));
 
 	store.Retract(retract_owner{2});
 
@@ -422,14 +407,14 @@ TEST(RelationStore, ClosuresAreReleasedOnceOnRetractRefusalAndDestruction)
 	int retracted = 0, refused = 0, destroyed = 0;
 	{
 		relation_store store = MakeRules();
-		ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(0, &retracted), "(a)").has_value());
-		ASSERT_TRUE(InsertRule(store, 2, 20, MakeProbe(0, &destroyed), "(b)").has_value());
+		ASSERT_TRUE(InsertRule(store, 1, 10, MakeProbe(0, &retracted), "(a)"));
+		ASSERT_TRUE(InsertRule(store, 2, 20, MakeProbe(0, &destroyed), "(b)"));
 
 		store.Retract(retract_owner{1});
 		EXPECT_EQ(retracted, 1);
 
 		// Same priority as the surviving rule: refused by the unique order.
-		EXPECT_FALSE(InsertRule(store, 3, 20, MakeProbe(0, &refused), "(c)").has_value());
+		EXPECT_FALSE(InsertRule(store, 3, 20, MakeProbe(0, &refused), "(c)"));
 		EXPECT_EQ(refused, 1);
 
 		EXPECT_EQ(destroyed, 0);
@@ -441,19 +426,9 @@ TEST(RelationStore, ClosuresAreReleasedOnceOnRetractRefusalAndDestruction)
 TEST(RelationStore, InsertTakesANullFunctionAsNoCondition)
 {
 	relation_store store = MakeRules();
-	ASSERT_TRUE(InsertRule(store, 1, 10, closure{}, "(a)").has_value());
+	ASSERT_TRUE(InsertRule(store, 1, 10, closure{}, "(a)"));
 	int64_t one = 1;
 	auto holds = store.Holds(0, 0, 1, &one);
 	ASSERT_TRUE(holds.has_value()) << holds.error().format();
 	EXPECT_TRUE(*holds);
-}
-
-TEST(RelationStore, InsertRefusesAnEmptyCommand)
-{
-	relation_store store = MakeRules();
-	auto refused = InsertRule(store, 1, 1, closure{}, "");
-	ASSERT_FALSE(refused.has_value());
-	EXPECT_TRUE(Mentions(refused.error().format(), "empty command")) << refused.error().format();
-	EXPECT_EQ(store.RowCount(0), 0u);
-	EXPECT_TRUE(InsertRule(store, 1, 1, closure{}, "(go)").has_value());
 }

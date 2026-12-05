@@ -490,10 +490,14 @@ public:
 
 	// Adopts the row's closures whether or not it succeeds: a refused row's
 	// closures are released, so a caller never has to. Mutable tables only, with
-	// the spans as long as the table's columns say (asserted). The refusal is
-	// about the row's content, so it is the entries' text, joined.
-	tl::expected<void, ErrorContext> Insert(insert_row const& command);
-	void                             Retract(retract_owner const& command);
+	// the spans as long as the table's columns say, and the row's content valid
+	// for its columns (both asserted: the caller is engine code that built the
+	// row). False only for what the caller cannot know beforehand: a unique order
+	// the table already holds the key of, or a versioned table whose owner's rows
+	// plus this one fail the publish check. On false the table is unchanged
+	// (command.report is cleared).
+	[[nodiscard]] bool Insert(insert_row const& command);
+	void               Retract(retract_owner const& command);
 	// Builds the table's next version, checks it, and only then puts it in
 	// place. False when the load is refused: the current version is untouched
 	// and record.validation holds an Error for every bad row, clashing key,

@@ -661,7 +661,11 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 	auto insertSpawn = [&](uint64_t owner, size_t k) -> tl::expected<void, ErrorContext>
 	{
 		cell const values[] = {cell::Integer(int64_t(k % sections)), cell::Real(double(k))};
-		return spawn.Insert(insert_row{0, owner, values});
+		if (!spawn.Insert(insert_row{0, owner, values}))
+		{
+			return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "the benchmark's spawn point insert was refused"));
+		}
+		return {};
 	};
 	for (size_t k = 0; k < sizes.mutableRows; ++k)
 	{
@@ -718,7 +722,11 @@ tl::expected<void, ErrorContext> MeasureRelations(results& r, budget_sizes const
 	auto addOwner = [&](uint64_t owner, size_t d, int64_t needs) -> tl::expected<void, ErrorContext>
 	{
 		cell const values[] = {cell::Integer(Hash(Member(d))), cell::Integer(needs), cell::Integer(int64_t(owner))};
-		return display.Insert(insert_row{0, owner, values});
+		if (!display.Insert(insert_row{0, owner, values}))
+		{
+			return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "the benchmark's display owner insert was refused"));
+		}
+		return {};
 	};
 	for (size_t d = 0; d < sizes.displays; ++d)
 	{

@@ -67,7 +67,7 @@ int64_t H(std::string_view text)
 	return static_cast<int64_t>(CityHash32(text.data(), text.size()));
 }
 
-tl::expected<void, ErrorContext> AddDisplay(relation_store& store, uint64_t by, std::string_view display,
+bool AddDisplay(relation_store& store, uint64_t by, std::string_view display,
 	std::vector<run_note>* report = nullptr)
 {
 	cell const values[] = {cell::Integer(H(display)), cell::Integer(H("main"))};
@@ -76,7 +76,7 @@ tl::expected<void, ErrorContext> AddDisplay(relation_store& store, uint64_t by, 
 	return store.Insert(command);
 }
 
-tl::expected<void, ErrorContext> AddOwner(relation_store& store, uint64_t by, std::string_view display, int64_t needs,
+bool AddOwner(relation_store& store, uint64_t by, std::string_view display, int64_t needs,
 	std::string_view object, std::vector<run_note>* report = nullptr)
 {
 	cell const values[] = {cell::Integer(H(display)), cell::Integer(needs), cell::Integer(H(object))};
@@ -105,10 +105,10 @@ relation_store Booted()
 	auto s = BuildTables();
 	EXPECT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
-	EXPECT_EQ(RefusalOf(AddOwner(store, Engine, "window", 0, "hand")), "(accepted)");
-	EXPECT_EQ(RefusalOf(AddDisplay(store, WindowHost, "window")), "(accepted)");
-	EXPECT_EQ(RefusalOf(AddOwner(store, Lifaundi, "window", kPlayer, "pointing")), "(accepted)");
-	EXPECT_EQ(RefusalOf(AddOwner(store, Crafting, "window", kCrafting, "crafting_vm")), "(accepted)");
+	EXPECT_TRUE(AddOwner(store, Engine, "window", 0, "hand"));
+	EXPECT_TRUE(AddDisplay(store, WindowHost, "window"));
+	EXPECT_TRUE(AddOwner(store, Lifaundi, "window", kPlayer, "pointing"));
+	EXPECT_TRUE(AddOwner(store, Crafting, "window", kCrafting, "crafting_vm"));
 	return store;
 }
 
@@ -153,9 +153,9 @@ TEST(DisplaySelection, LifaundiRetractedLeavesCraftingInertAndTheEngineDefault)
 TEST(DisplaySelection, TheTabsDisplayRetractedOrphansItsOwnerRows)
 {
 	relation_store store = Booted();
-	ASSERT_EQ(RefusalOf(AddOwner(store, Engine, "tab", 0, "hand")), "(accepted)");
-	ASSERT_EQ(RefusalOf(AddDisplay(store, TabHost, "tab")), "(accepted)");
-	ASSERT_EQ(RefusalOf(AddOwner(store, TabPackage, "tab", kPlayer, "tab_tool")), "(accepted)");
+	ASSERT_TRUE(AddOwner(store, Engine, "tab", 0, "hand"));
+	ASSERT_TRUE(AddDisplay(store, TabHost, "tab"));
+	ASSERT_TRUE(AddOwner(store, TabPackage, "tab", kPlayer, "tab_tool"));
 	EXPECT_EQ(OwnerOf(store, "tab", kPlayer), H("tab_tool"));
 
 	std::vector<run_note> report;
@@ -165,26 +165,23 @@ TEST(DisplaySelection, TheTabsDisplayRetractedOrphansItsOwnerRows)
 	EXPECT_EQ(OwnerOf(store, "window", kPlayer), H("pointing"));
 }
 
-TEST(DisplaySelection, ADisplayBeforeItsDefaultOwnerRowIsRefusedNamingOwner)
+TEST(DisplaySelection, ADisplayBeforeItsDefaultOwnerRowIsRefused)
 {
 	relation_store store = Booted();
-	auto added = AddDisplay(store, DockHost, "dock");
-	EXPECT_TRUE(Mentions(RefusalOf(added), "this insert changes table 'display'")) << RefusalOf(added);
-	EXPECT_TRUE(Mentions(RefusalOf(added), "table 'owner' takes a key domain from table 'display', and is not total"))
-		<< RefusalOf(added);
-	EXPECT_TRUE(Mentions(RefusalOf(added), "table 'owner' key (" + std::to_string(H("dock")) + ") has no row with no flags"))
-		<< RefusalOf(added);
+	uint64_t const before = store.Generation(Display);
+	EXPECT_FALSE(AddDisplay(store, DockHost, "dock"));
 	EXPECT_EQ(store.RowCount(Display), 1u);
+	EXPECT_EQ(store.Generation(Display), before);
 }
 
 TEST(DisplaySelection, TheDefaultFirstThenTheDisplayIsAccepted)
 {
 	relation_store        store = Booted();
 	std::vector<run_note> report;
-	ASSERT_EQ(RefusalOf(AddOwner(store, Engine, "dock", 0, "hand", &report)), "(accepted)");
+	ASSERT_TRUE(AddOwner(store, Engine, "dock", 0, "hand", &report));
 	EXPECT_EQ(Notes(report), (std::vector<std::string>{"1 orphan (" + std::to_string(H("dock")) + ")"}))
 		<< "a default for a display that does not exist yet is an orphan, allowed";
-	ASSERT_EQ(RefusalOf(AddDisplay(store, DockHost, "dock", &report)), "(accepted)");
+	ASSERT_TRUE(AddDisplay(store, DockHost, "dock", &report));
 	EXPECT_TRUE(report.empty()) << Notes(report).size();
 	EXPECT_EQ(OwnerOf(store, "dock", kPlayer), H("hand"));
 }
@@ -192,7 +189,7 @@ TEST(DisplaySelection, TheDefaultFirstThenTheDisplayIsAccepted)
 TEST(DisplaySelection, TwoContributorsCannotClaimOneDisplay)
 {
 	relation_store store = Booted();
-	auto twice = AddDisplay(store, DockHost, "window");
-	EXPECT_TRUE(Mentions(RefusalOf(twice), "owner 100's row with key (" + std::to_string(H("window"))
-		+ ") and owner 102's inserted row 0 overlap; two owners may not claim the same inputs")) << RefusalOf(twice);
+	size_t const rows = store.RowCount(Display);
+	EXPECT_FALSE(AddDisplay(store, DockHost, "window"));
+	EXPECT_EQ(store.RowCount(Display), rows);
 }

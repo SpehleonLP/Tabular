@@ -1191,27 +1191,9 @@ std::vector<held_condition> HoldAll(std::span<closure const> closures)
 	return held;
 }
 
-// Insert answers an ErrorContext, as a script caused it: the entries' texts on one line.
-ErrorContext EntriesError(std::span<load_entry const> entries)
-{
-	std::string text;
-	for (load_entry const& entry : entries)
-	{
-		text += text.empty() ? "" : "; ";
-		// The script sees this text alone, so the path leads it.
-		for (std::string const& segment : entry.path)
-		{
-			text += segment;
-			text += ": ";
-		}
-		text += entry.text;
-	}
-	return ErrorContext(ErrorCode::InvalidArgument, text);
 }
 
-}
-
-tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& command)
+bool relation_store::Insert(insert_row const& command)
 {
 	if (command.report)
 	{
@@ -1235,13 +1217,12 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 		assert(def.columns[c].type != column_type::Condition || !IsMalformed(command.conditions[rows.slot[c]]));
 	}
 
-	// What the row's content refuses is told as one error: the entries, joined.
+	// The caller is engine code that built the row for these columns, so the row's
+	// own content is its to get right: CheckRow's verdict is a precondition.
+	// CheckRow pushes entries, so it gets a scratch vector the asserts discard.
 	std::vector<load_entry> errors;
-	auto                    refused = [&]() { return tl::make_unexpected(EntriesError(errors)); };
-	if (!CheckRow(def, rows, command.values, command.commands, 0, fresh_row_names{"inserted row"}, errors))
-	{
-		return refused();
-	}
+	[[maybe_unused]] bool   shaped = CheckRow(def, rows, command.values, command.commands, 0, fresh_row_names{"inserted row"}, errors);
+	assert(shaped);
 
 	// A versioned table: an insert is the owner's rows so far plus this one,
 	// merged and checked exactly as a load is.
@@ -1254,9 +1235,9 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 			{
 				command.report->clear();
 			}
-			return refused();
+			return false;
 		}
-		return {};
+		return true;
 	}
 
 	size_t count = rows.owners.size();
@@ -1275,7 +1256,7 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 		{
 			Refuse(errors, {SectionSegment(def)}, cc(std::string("has a unique order, and owner "),
 				rows.owners[lower], " already has a row with this key"));
-			return refused();
+			return false;
 		}
 	}
 
@@ -1316,7 +1297,7 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 	}
 
 	++rows.generation;
-	return {};
+	return true;
 }
 
 void relation_store::Retract(retract_owner const& command)

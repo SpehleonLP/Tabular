@@ -49,7 +49,7 @@ relation_store Store()
 	return relation_store(std::move(*s));
 }
 
-tl::expected<void, ErrorContext> InsertId(relation_store& store, uint32_t table, uint64_t owner, int64_t id)
+bool InsertId(relation_store& store, uint32_t table, uint64_t owner, int64_t id)
 {
 	cell const values[] = {cell::Integer(id)};
 	return store.Insert(insert_row{table, owner, values, {}, {}});
@@ -84,7 +84,7 @@ TEST(RelationGeneration, AnAcceptedInsertRaisesOnlyItsTable)
 {
 	relation_store store  = Store();
 	auto           before = Generations(store);
-	ASSERT_TRUE(InsertId(store, Live, 1, 5).has_value());
+	ASSERT_TRUE(InsertId(store, Live, 1, 5));
 	auto after = Generations(store);
 	EXPECT_GT(after[Live], before[Live]);
 	for (uint32_t t = UniqueLive; t <= Ranked; ++t)
@@ -96,17 +96,17 @@ TEST(RelationGeneration, AnAcceptedInsertRaisesOnlyItsTable)
 TEST(RelationGeneration, ARefusedInsertChangesNothing)
 {
 	relation_store store = Store();
-	ASSERT_TRUE(InsertId(store, UniqueLive, 1, 5).has_value());
+	ASSERT_TRUE(InsertId(store, UniqueLive, 1, 5));
 	auto before = Generations(store);
-	EXPECT_FALSE(InsertId(store, UniqueLive, 2, 5).has_value()) << "a unique clash";
+	EXPECT_FALSE(InsertId(store, UniqueLive, 2, 5)) << "a unique clash";
 	EXPECT_EQ(Generations(store), before);
 }
 
 TEST(RelationGeneration, ARetractThatRemovedRowsRaisesEveryTableItChanged)
 {
 	relation_store store = Store();
-	ASSERT_TRUE(InsertId(store, Live, 1, 5).has_value());
-	ASSERT_TRUE(InsertId(store, UniqueLive, 2, 6).has_value());
+	ASSERT_TRUE(InsertId(store, Live, 1, 5));
+	ASSERT_TRUE(InsertId(store, UniqueLive, 2, 6));
 	ASSERT_TRUE(LoadIds(store, File, 1, {cell::Integer(7)}).has_value());
 	ASSERT_TRUE(LoadArray(store, 1, 9).has_value());
 	auto before = Generations(store);
@@ -122,7 +122,7 @@ TEST(RelationGeneration, ARetractThatRemovedRowsRaisesEveryTableItChanged)
 TEST(RelationGeneration, ARetractOfAnOwnerWithNoRowsChangesNothing)
 {
 	relation_store store = Store();
-	ASSERT_TRUE(InsertId(store, Live, 1, 5).has_value());
+	ASSERT_TRUE(InsertId(store, Live, 1, 5));
 	ASSERT_TRUE(LoadIds(store, File, 1, {cell::Integer(7)}).has_value());
 	ASSERT_TRUE(LoadArray(store, 1, 9).has_value());
 	auto before = Generations(store);

@@ -128,7 +128,7 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 	// The caller holds the schema and the grid's shape, so the call's shape is its
 	// own to get right.
 	auto defs = _storage->definition.tables();
-	assert(command.table < defs.size() && defs[command.table].is_grid);
+	assert(command.table < defs.size() && defs[command.table].is_grid && defs[command.table].read_only);
 	table_def const& def  = defs[command.table];
 	bool const       text = IsTextGrid(def.grid_cells);
 	size_t const     given = text ? command.strings.size() : command.values.size();
