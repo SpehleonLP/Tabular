@@ -3,8 +3,8 @@
 #
 # Added with add_subdirectory by the host (the engine's CMakeLists.txt), which links the
 # objects into its executable. Tabular is not yet self-contained: it includes
-# Spehleon/lib's Errors and Support, ThirdParty's cityhash and
-# tl::expected, and the tests include gtest and the engine's allocation counter
+# Spehleon/lib's Errors and Support (ErrorContext, load_record), ThirdParty's cityhash and
+# tl::expected (a script's run-time failures), and the tests include gtest and the engine's allocation counter
 # (src/Support/allocationtestingsupport.h). The host supplies those include roots and
 # links their objects; scripts/test-tabular-budgets.sh lists what a standalone link needs.
 # Opened on its own (an IDE project), it compiles against those roots in the enclosing

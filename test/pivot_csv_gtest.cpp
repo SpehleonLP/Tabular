@@ -172,7 +172,7 @@ TEST(PivotCsv, APivotIsDeclaredOnAShapeThatCanHoldIt)
 >label: int
 )", "x.tabular");
 	ASSERT_FALSE(unranked.has_value());
-	EXPECT_TRUE(Mentions(unranked.text(), "ranking column")) << unranked.text();
+	EXPECT_TRUE(HasText(unranked.record, "ranking column")) << unranked.text();
 }
 
 // Two names for one flag set would make two columns with one rank, and a tie

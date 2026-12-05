@@ -552,7 +552,7 @@ TEST(PickSchema, TwoKeysLeadTheOrderInColumnOrder)
 >a: int, >b: int, clip: int
 )", "two.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.text(), "starts with its keys")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "starts with its keys")) << s.text();
 }
 
 TEST(PickBest, ARangedInputIsClampedAndNanIsRefused)

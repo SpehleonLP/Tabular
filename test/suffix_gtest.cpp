@@ -258,7 +258,7 @@ TEST(SuffixStore, TheBuilderSurfaceIsShapeCheckedToo)
 		std::string_view const texts[] = {notOne};
 		auto loaded = LoadRows(store, load_rows{0, 1, 1, values, texts});
 		ASSERT_FALSE(loaded.has_value()) << notOne;
-		EXPECT_TRUE(Mentions(loaded.text(), "is not one list")) << loaded.text();
+		EXPECT_TRUE(HasText(loaded.record, "is not one list")) << loaded.text();
 	}
 	std::string_view const good[] = {"((anim stand))"};
 	auto loaded = LoadRows(store, load_rows{0, 1, 1, values, good});
@@ -339,7 +339,7 @@ command: int
 )";
 	auto s = ReadSchema(schema, "clash.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.text(), "command")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "command")) << s.text();
 }
 
 TEST(SuffixSchema, TheBuilderRefusesAGridWithASuffixTheReaderNeverPasses)
@@ -348,8 +348,8 @@ TEST(SuffixSchema, TheBuilderRefusesAGridWithASuffixTheReaderNeverPasses)
 	create_table            table{"array", {}, nullptr, true, {}, pick_policy::None, UINT32_MAX, nullptr, &shape, "command"};
 	auto                    s = BuildSchema(std::span<create_table const>(&table, 1));
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.text(), "grid 'array' has axes and cells")) << s.text();
-	EXPECT_TRUE(Mentions(s.text(), "suffix")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "grid 'array' has axes and cells")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "suffix")) << s.text();
 }
 
 // Every command column holds a list of commands, so a declared one reads its

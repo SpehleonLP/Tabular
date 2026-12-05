@@ -42,6 +42,28 @@ inline bool HasError(load_record const& record, std::string_view section, std::s
 	return false;
 }
 
+// An Error in either section whose text contains `contains`.
+inline bool HasText(load_record const& record, std::string_view contains)
+{
+	return HasError(record, "reading", contains) || HasError(record, "validation", contains);
+}
+
+// An Error in either section at `line` (1-based).
+inline bool HasEntryAtLine(load_record const& record, uint32_t line)
+{
+	for (std::vector<load_entry> const* section : {&record.reading, &record.validation})
+	{
+		for (load_entry const& entry : *section)
+		{
+			if (entry.severity == load_severity::Error && entry.line == line)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // The same, at `line` (1-based).
 inline bool HasErrorAtLine(load_record const& record, std::string_view section, std::string_view contains, uint32_t line)
 {

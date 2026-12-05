@@ -1164,6 +1164,18 @@ std::vector<held_condition> HoldAll(std::span<closure const> closures)
 	return held;
 }
 
+// Insert answers an ErrorContext, as a script caused it: the entries' texts on one line.
+ErrorContext EntriesError(std::span<load_entry const> entries)
+{
+	std::string text;
+	for (load_entry const& entry : entries)
+	{
+		text += text.empty() ? "" : "; ";
+		text += entry.text;
+	}
+	return ErrorContext(ErrorCode::InvalidArgument, text);
+}
+
 }
 
 tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& command)

@@ -2,7 +2,7 @@
 
 Tabular is a small relational store plus a compiler for table-driven state machines. Game data and behaviour live in typed tables, usually authored in `.tabular` files: bracket declarations with CSV rows beneath. A *machine* is a fixed query over those tables. It is proved total and conflict-free once, when it is prepared. After that, each instance steps it with no allocation, no name lookups and no generator state.
 
-The core (`relation.cpp`) depends only on the standard library and Spehleon/lib's `Errors` and `Support`. The file reader and the CSV front end add only Tabular's own parsers. Every fallible call returns `tl::expected<T, ErrorContext>`. Refusals are values, never exceptions or aborts, and they name the table, row, line or clause at fault.
+The core (`relation.cpp`) depends only on the standard library and Spehleon/lib's `Errors` and `Support`. The file reader and the CSV front end add only Tabular's own parsers. Every load (`BuildSchema`, `Load`, `LoadGrid`, `LoadCsv`, `ReadDocument`, `CheckMachine`, `Prepare`, `Bind`) fills the caller's `load_record` and answers success: a refusal is an entry that names the section, line and path segment at fault, and a load reports every fault it can read past. A script's run-time failure (a condition that cannot answer, a getter, a pick's bad input, an `Insert`) is a `tl::expected<T, ErrorContext>` or reaches `host_binding::report`. A caller's wrong call, such as an index out of range, asserts.
 
 The library and test sources are listed in this directory's `CMakeLists.txt`, which the engine adds with `add_subdirectory`. Public headers are in `include/tabular/`. Everything in `src/` is internal.
 
@@ -126,7 +126,7 @@ A bare `Retract`, or a `Load` of zero rows, is never refused. Afterwards, the op
 
 A run whose key lies outside the domain is an **orphan**. It is reported but never checked.
 
-On refusal, `load_refusal` names the offending row of the load. It can also name the earlier row it clashes with, or the row that covers a dead row.
+On refusal, `record.validation` holds an entry for every offending row of the load, at the row's line (or its index, when the load has no lines). An entry can also name the earlier row it clashes with, or the row that covers a dead row.
 
 The proof is computed on a flat **run layout** (`src/layout.h`). Each run is grouped by flag set, and each group's input space is cut at every band edge into cells. Each cell lists the rows a pick would try there, ending at the first unconditional row. A machine keeps this layout as its compiled pick.
 

@@ -17,6 +17,15 @@ and to resolve what a state means when it is entered.
 Tabular can be defined, run and tested **without a world**: no objects, no threads, no script
 engine, no files.
 
+**How it fails.** A load (`BuildSchema`, `Load`, `LoadGrid`, `LoadCsv`, `ReadDocument`,
+`CheckMachine`, `Prepare`, `Bind`) fills the caller's `load_record` and answers success: syntax
+in `record.reading`, meaning in `record.validation`, every entry at its line with the section as
+written first in its path, and a load goes on past a fault whenever the rest can still be read.
+A failure a running script causes (a condition or getter that cannot answer, a pick's NaN or wide
+input, an `Insert`) is an `ErrorContext`, answered by `Holds`, the picks and `Insert`, or given to
+`host_binding::report`. A caller's wrong call (an index out of range, a column of the wrong type)
+asserts.
+
 **Why it exists: the hot-reload line (owner, 2026-10-12).** The main script engine can already
 express all of this. It is the full Turing machine, with `wait` and `lock` (cooperative, no
 preemption). What it does not do is cooperate with hot reload, because too much is going on:
@@ -1123,7 +1132,7 @@ changed through the table's generation counter (see Generation).
    must parse whole, and an empty cell is refused in every column type, except a blank
    condition cell, which is no condition. A condition cell is handed, as text, to a
    function the caller passes to the loader (`csv_rows::condition`, returning
-   `tl::expected<closure, ErrorContext>`), which returns the compiled condition; that is the whole of Tabular's part in compiling
+   `std::optional<closure>(text, why)`), which returns the compiled condition, or nothing with `why` set, which the loader records at the cell; that is the whole of Tabular's part in compiling
    conditions (owner, 2026-10-16: expanding Tabular to own this went badly in the first
    version). The function is needed only when a non-blank condition cell appears.
    **Quoting** (built 2026-10-19, `src/csv_text.h`, one reader for the rows, pivoted and grid

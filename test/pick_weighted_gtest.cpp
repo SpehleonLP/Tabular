@@ -487,5 +487,5 @@ TEST(PickWeightedSchema, AGridCannotNameAWeight)
 	t.weight = 0;
 	auto s = BuildSchema(std::span<create_table const>(&t, 1));
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.text(), "grid")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "grid")) << s.text();
 }
