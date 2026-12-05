@@ -710,6 +710,87 @@ TEST(Document, AMachineIsCheckedAgainstTheTables)
 	EXPECT_TRUE(Mentions(d.text(), "t.tabular")) << d.text();
 }
 
+TEST(Document, ALiteralForAnUnknownTargetNamesTheTarget)
+{
+	auto d = ReadDocument(
+		"[table t (order mode)]\n>mode, next\nidle, walk\n"
+		"[machine m (state mode hash (initial idle))]\n"
+		"list,from,where,given,set,emit,overrides\n"
+		"step,t,nope=(literal idle),,mode=next,,\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_TRUE(HasError(d.record, "validation", "'nope' is neither a key column nor an input of table 't'")) << d.text();
+}
+
+TEST(Document, AQuotedMachineHeadIsRefusedOnceAndNotReadAsAMachine)
+{
+	auto d = ReadDocument(
+		"[table t (order mode)]\n>mode, next\nidle, walk\n"
+		"[\"machine\" m (state mode hash (initial idle))]\n"
+		"list,from,where,given,set,emit,overrides\n"
+		"step,nope,mode=state.mode,,mode=next,,\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_EQ(ErrorCount(d.record, "validation"), 1u) << d.text();
+	EXPECT_TRUE(HasError(d.record, "validation", "a bracket starts with table, grid, fragment or machine")) << d.text();
+}
+
+TEST(Document, AMachineIsCheckedAgainstATableWhoseRowsDidNotCompile)
+{
+	auto d = ReadDocument(
+		"[table t (order mode)]\n>mode, next\n*, rest\n"
+		"[machine m (state mode hash (members idle walk) (initial idle))]\n"
+		"list,from,where,given,set,emit,overrides\n"
+		"step,t,nope=state.mode,,mode=next,,\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_TRUE(HasError(d.record, "validation", "'*'")) << "the body's own entry: " << d.text();
+	EXPECT_TRUE(HasError(d.record, "validation", "nope")) << "the schema is sound, so the machine is checked: " << d.text();
+}
+
+TEST(Document, AMachineIsCheckedAgainstATableAnotherOfItsNameRepeats)
+{
+	auto d = ReadDocument(
+		"[table t (order mode)]\n>mode, next\nidle, walk\n"
+		"[table t (order mode)]\n>mode, next\nidle, walk\n"
+		"[machine m (state mode hash (members idle walk) (initial idle))]\n"
+		"list,from,where,given,set,emit,overrides\n"
+		"step,t,nope=state.mode,,mode=next,,\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_TRUE(HasError(d.record, "validation", "defined twice")) << d.text();
+	EXPECT_TRUE(HasError(d.record, "validation", "nope")) << "the first [table t] is sound: " << d.text();
+}
+
+TEST(Document, APivotKeyInAQuotedCellKeepsItsSpacesOutOfItsMark)
+{
+	auto d = ReadDocument(
+		"[table lookup (input req flags) (order label) (pivot req clip: string)]\n"
+		"\" >label: int\", None, Injured\n1,c1_none,c1_injured\n", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	EXPECT_EQ(d->rows().size(), 1u);
+}
+
+TEST(Document, AHeaderOnlyTableWithAQuotedNewlineHasNoRows)
+{
+	auto d = ReadDocument("[table t (order mode)]\n>mode, \"next\n\"\n", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	EXPECT_TRUE(d->rows().empty());
+}
+
+TEST(Document, ABracketInputsEntryIsOnTheBracketNotTheHeaderRow)
+{
+	auto d = ReadDocument(
+		"[table t (input hp double 0..1) (input hp double 0..1) (order mode)]\n"
+		">mode, next\nidle, walk\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "has input 'hp' twice", 1)) << d.text();
+}
+
+TEST(Document, ATypeThatContradictsAReservedNameIsValidationNotReading)
+{
+	auto d = ReadDocument("[table t (order mode)]\n>mode, when: int\nidle, 1\n", "t.tabular");
+	ASSERT_FALSE(d.has_value());
+	EXPECT_TRUE(HasError(d.record, "validation", "a column named 'when' is a condition")) << d.text();
+	EXPECT_TRUE(d.record.reading.empty()) << d.text();
+}
+
 TEST(Document, ASchemaAloneRefusesMachines)
 {
 	auto s = ReadSchema(kSmall, "t.tabular");
@@ -1702,6 +1783,12 @@ TEST(Document, AStarRowAfterAConditionalRowIsNotDropped)
 		"mode,hp,next\nidle,0..1,idle\nwalk,0..0.75,walk\nwalk,0..1,rest\n") << "a band short of the range; a whole range written out is unconditional";
 	EXPECT_EQ(CompiledOf("[table t (input m flags) (order mode)]\n>mode, m: flags, next\nidle, A, idle\n*, , rest\n"),
 		"mode,m,next\nidle,A,idle\nidle,,rest\n") << "other ranking flags";
+}
+
+TEST(Document, AStarCopiesTheUnescapedMemberName)
+{
+	EXPECT_EQ(CompiledOf("[table t (domain mode \"a\\\"b\" c) (order mode)]\n>mode, next\n*, rest\n"),
+		"mode,next\na\"b,rest\nc,rest\n");
 }
 
 TEST(Document, AStarUsesDomainMembersOverRowValues)

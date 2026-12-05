@@ -101,3 +101,12 @@ TEST(DocumentHeader, RefusesMalformedCells)
 		EXPECT_TRUE(Mentions(why, c[1])) << why;
 	}
 }
+
+TEST(DocumentHeader, ANewlineAroundAQuotedCellIsWhitespace)
+{
+	std::string why;
+	auto        cell = ParseHeaderCell("\n>label: int\n", why);
+	ASSERT_TRUE(cell.has_value()) << why;
+	EXPECT_EQ(cell->name, "label");
+	EXPECT_EQ(cell->what, header_cell::mark::Key);
+}

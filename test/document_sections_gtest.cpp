@@ -192,6 +192,13 @@ TEST(DocumentSections, EveryBadBracketIsRecordedAndTheGoodOnesStillRead)
 	EXPECT_EQ(sections[0].body, "k\n") << "a refused bracket's rows are not the next section's";
 }
 
+TEST(DocumentSections, AnUnclosedQuoteAtTheEndOfTheFileNamesTheSectionItIsIn)
+{
+	auto sections = Split("[table t (key k hash)]\nk\n\"never closed\n");
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].path, (std::vector<std::string>{"table t"})) << sections.text();
+}
+
 TEST(DocumentSections, AFileEndingInsideAQuoteIsRefusedNamingTheQuotesLine)
 {
 	// Without the check the quote swallows [table u ...] as a continuation line.

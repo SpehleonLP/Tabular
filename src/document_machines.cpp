@@ -15,20 +15,19 @@ constexpr std::string_view kClauseHeader[kClauseWidth] = {"list", "from", "where
 constexpr std::string_view kListNames[kTriggerCount]   = {"create", "entry", "step", "exit", "bridge"};
 
 // A clause's where or given target, as a cell type, for reading a literal: a
-// key column's or a table input's. Unknown names read as an int; CheckMachine
-// refuses them by name afterwards, so this never has to.
-column_type TargetType(schema const& tables, std::string_view table, std::string_view target, bool isKey)
+// key column's or a table input's. Empty for a name the table does not have.
+std::optional<column_type> TargetType(schema const& tables, std::string_view table, std::string_view target, bool isKey)
 {
 	auto t = tables.FindTable(table);
 	if (!t)
 	{
-		return column_type::Int;
+		return std::nullopt;
 	}
 	table_def const& def = tables.tables()[*t];
 	if (isKey)
 	{
 		auto column = tables.FindColumn(*t, target);
-		return column ? def.columns[*column].type : column_type::Int;
+		return column ? std::optional(def.columns[*column].type) : std::nullopt;
 	}
 	for (input_def const& input : def.inputs)
 	{
@@ -37,7 +36,7 @@ column_type TargetType(schema const& tables, std::string_view table, std::string
 			return input.type;
 		}
 	}
-	return column_type::Int;
+	return std::nullopt;
 }
 
 struct name_value
@@ -213,8 +212,17 @@ bool ReadBinds(std::string_view cell, std::string_view key, schema const& tables
 	for (size_t i = 0; i < pairs->size(); ++i)
 	{
 		name_value const& pair = (*pairs)[i];
-		auto from = ReadSource(pair.value, pair.name, TargetType(tables, table, pair.name, key == "where"), names,
-			at.Under(std::string(key)), line);
+		// A literal is read as its target's type, so an unknown target is named here: reading the
+		// literal as some other type would refuse it for the wrong reason. Any other source needs
+		// no type, and CheckMachine names the unknown target.
+		std::optional<column_type> const type = TargetType(tables, table, pair.name, key == "where");
+		if (!type && pair.value.front() == '(')
+		{
+			ok = Fail(at.Under(std::string(key)), line, "'", pair.name, "' is neither a key column nor an input of table '",
+				table, "'");
+			continue;
+		}
+		auto from = ReadSource(pair.value, pair.name, type.value_or(column_type::Int), names, at.Under(std::string(key)), line);
 		if (!from)
 		{
 			ok = false;
@@ -341,7 +349,7 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 	size_t machineCount = 0;
 	for (section const& s : sections)
 	{
-		if (s.header.items[0].text == "machine")
+		if (s.header.items[0].what == sexpr::kind::Atom && s.header.items[0].text == "machine")
 		{
 			++machineCount;
 		}
@@ -354,7 +362,7 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 	for (section const& section : sections)
 	{
 		sexpr const& header = section.header;
-		if (header.items[0].text != "machine")
+		if (header.items[0].what != sexpr::kind::Atom || header.items[0].text != "machine")
 		{
 			continue;
 		}

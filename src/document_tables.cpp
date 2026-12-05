@@ -114,14 +114,14 @@ struct table_build
 	std::string                                section;              // its bracket as the file wrote it, for entries' paths
 };
 
-// Whether a body has any row. A table's first record is its header, so it needs
-// a second; a grid's header is part of the grid, so one record is rows. A
-// record is skipped as ReadCells skips it: blank, nothing but separators (a
-// spreadsheet's empty row), or a first unquoted character of '#'.
-bool HasRows(std::string_view body, bool headerIsData)
+// Whether a grid's body has any row: its header is part of the grid, so one record is rows. A
+// record is skipped as ReadCells skips it: blank, nothing but separators (a spreadsheet's empty
+// row), or a first unquoted character of '#'. A quoted newline inside a cell only continues a
+// record that already counts, so counting lines is exact for a grid; a table's bodies are read
+// into records first and count those.
+bool GridHasRows(std::string_view body)
 {
-	size_t records = 0;
-	size_t at      = 0;
+	size_t at = 0;
 	while (at < body.size())
 	{
 		size_t end = body.find('\n', at);
@@ -134,11 +134,11 @@ bool HasRows(std::string_view body, bool headerIsData)
 		size_t const data  = line.find_first_not_of(", \t\r");
 		if (first != std::string_view::npos && line[first] != '#' && data != std::string_view::npos)
 		{
-			++records;
+			return true;
 		}
 		at = end + 1;
 	}
-	return records > (headerIsData ? 0u : 1u);
+	return false;
 }
 
 // `(key name type ...)` and its kin: the option's head word, for refusals.
@@ -445,7 +445,9 @@ bool ReadHeader(reader& in, cell_rows const& body)
 	for (size_t h = 0; h < width; ++h)
 	{
 		std::string_view const text = body.cell(h, 0);
-		if (build.pivoted && !text.starts_with('>'))
+		// A quoted cell keeps its spaces, which ParseHeaderCell trims, so a key is `>` after them.
+		size_t const markAt = text.find_first_not_of(" \t\r\n");
+		if (build.pivoted && (markAt == std::string_view::npos || text[markAt] != '>'))
 		{
 			for (size_t f = h; f < width; ++f)
 			{
@@ -465,7 +467,8 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		auto       type      = TypeOfCell(*cell, why);
 		if (!type)
 		{
-			Unreadable(column_at, line, why);
+			// The cell read; its annotation contradicts what the name means, so this is validation.
+			Refuse(column_at, line, why);
 			ok = false;
 			continue;
 		}
@@ -529,7 +532,7 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		auto type = TypeOfCell(*cell, why);
 		if (!type)
 		{
-			Unreadable(at, line, "the pivot of table '", build.name, "': ", why);
+			Refuse(at, line, "the pivot of table '", build.name, "': ", why);
 			return false;
 		}
 		uint32_t const input = IndexOfInput(build, cell->name);
@@ -648,7 +651,11 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		build.foreignDomain[c]  = domain->kind == domain_kind::Column;
 		for (size_t m = 2; domain->kind == domain_kind::Members && m < option->items.size(); ++m)
 		{
-			build.starMembers[c].push_back(option->items[m].text);
+			// The name ReadMembers read, unescaped: the cells a `*` copies are those names.
+			if (auto member = NameOf(option->items[m], in.storage, at, "a domain member"))
+			{
+				build.starMembers[c].push_back(*member);
+			}
 		}
 	}
 	return ok;
@@ -1411,7 +1418,8 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 	build.text     = section.body;
 	build.bodyLine = section.body_line;
 	build.body     = isGrid ? nullptr : &bodies.back();
-	build.ownRows  = HasRows(section.body, isGrid);
+	// A table's first record is its header, so it needs a second.
+	build.ownRows  = isGrid ? GridHasRows(section.body) : build.body->rows() > 1;
 	return true;
 }
 
@@ -1498,10 +1506,9 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		}
 		cell_rows& compiled = storage.compiled[rowsAt];
 		storage.rows[rowsAt++] = section_rows{build.table, {}, build.bodyLine, &compiled};
-		if (!CompileBody(build, *build.body, site(record, build.section), compiled))
-		{
-			out.refused.emplace_back(build.name);
-		}
+		// A body that does not compile leaves its schema sound, so machines are still checked
+		// against the table; its own entries say why its rows are not there.
+		CompileBody(build, *build.body, site(record, build.section), compiled);
 	}
 
 	// BuildSchema's entries carry no lines, since it reads no file: each is placed on the line of
@@ -1527,7 +1534,13 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		if (t < commands.size())
 		{
 			table_build const& build = *std::next(builds.begin(), static_cast<std::ptrdiff_t>(t));
-			bool const         onHeader = entry.path.size() > 1 && build.body != nullptr && build.body->rows() > 0;
+			// An input is declared by the bracket's (input ..), not by the header; a band column named
+			// for it is the header's.
+			auto const named = [&](auto const& list) { return std::any_of(list.begin(), list.end(),
+				[&](auto const& item) { return entry.path.size() > 1 && item.name == entry.path[1]; }); };
+			bool const         bracketInput = named(build.inputs) && !named(build.columns);
+			bool const         onHeader = entry.path.size() > 1 && build.body != nullptr && build.body->rows() > 0
+				&& !bracketInput;
 			entry.line = onHeader ? build.body->line_of_row(0) : headerLines[t];
 		}
 		record.validation.push_back(entry);
@@ -1539,18 +1552,31 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		return;
 	}
 	// Machines are still checked, against the tables that built.
+	// An entry belongs to the last table of its name: a second [table t] is the one a name clash
+	// refuses, and the first stays a table machines are checked against.
+	std::vector<bool> entered(commands.size(), false);
+	for (load_entry const& entry : built.validation)
+	{
+		if (size_t const t = tableOf(entry); t < commands.size())
+		{
+			entered[t] = true;
+		}
+	}
 	std::vector<create_table> sound;
 	for (size_t t = 0; t < commands.size(); ++t)
 	{
-		bool const refused = std::any_of(built.validation.begin(), built.validation.end(),
-			[&](load_entry const& entry) { return !entry.path.empty() && entry.path.front() == SectionSegment(commands[t]); });
-		if (refused)
-		{
-			out.refused.emplace_back(commands[t].name);
-		}
-		else
+		if (!entered[t])
 		{
 			sound.push_back(commands[t]);
+		}
+	}
+	// A name is refused when none of the tables bearing it is sound.
+	for (size_t t = 0; t < commands.size(); ++t)
+	{
+		if (entered[t] && std::none_of(sound.begin(), sound.end(),
+			[&](create_table const& ok) { return ok.name == commands[t].name; }))
+		{
+			out.refused.emplace_back(commands[t].name);
 		}
 	}
 	load_record scratch;

@@ -182,6 +182,7 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 	// bracket that could not be read, its rows are skipped up to the next bracket line.
 	bool     bodyOpen = false;
 	bool     skipping = false;
+	std::vector<std::string> openPath;   // the open section's bracket label, for an entry about its body
 	if (text.starts_with("\xEF\xBB\xBF"))
 	{
 		pos      = 3;
@@ -256,6 +257,7 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 			made.header    = std::move(*header);
 			made.body_line = closed->line + 1;
 			sections.push_back(std::move(made));
+			openPath = path;
 			bodyOpen = true;
 			skipping = false;
 			continue;
@@ -303,7 +305,7 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 	if (inQuote && bodyOpen)
 	{
 		// The section is dropped: its body cannot be read, and reading it would say so a second time.
-		PushEntry(record.reading, load_severity::Error, {}, int(quoteLine), 0,
+		PushEntry(record.reading, load_severity::Error, openPath, int(quoteLine), 0,
 			"a quoted cell is never closed; the file ends inside it");
 		sections.pop_back();
 		return sections;

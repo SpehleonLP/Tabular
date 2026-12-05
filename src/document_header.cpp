@@ -14,7 +14,7 @@ constexpr std::string_view kTypeNames[] = {"hash", "flags", "int", "double", "co
 
 bool IsSpace(char c)
 {
-	return c == ' ' || c == '\t' || c == '\r';
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
 // What ends a name or a type: the grammar's punctuation, or a space.
