@@ -384,6 +384,11 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		{
 			place.Refuse("its order has ", out.order.size(), " columns; a bridge table's order is its one key");
 		}
+		else if (orderKnown && out.columns[out.order[0]].type != column_type::Hash)
+		{
+			// The key is what a row's from is compared with, and from is a hash.
+			place.RefuseAt(out.columns[out.order[0]].name, "is the key of a bridge table, so it is a hash column like from");
+		}
 		if (c.wait != UINT32_MAX)
 		{
 			if (c.wait >= out.columns.size())
@@ -1282,6 +1287,7 @@ bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell con
 	// A bridge row from a value to itself is no bridge; a blank from is 0 and
 	// never equals a target, which hashes to something.
 	if (def.pick == pick_policy::Bridge && def.from_column != UINT32_MAX
+		&& values[slots.slot[def.from_column]].i != 0
 		&& values[slots.slot[def.from_column]].i == values[slots.slot[def.order[0]]].i)
 	{
 		refuse(def.columns[def.order[0]], std::string("the row goes from a value to itself; a bridge to the state it leaves is no bridge"));

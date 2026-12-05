@@ -805,7 +805,11 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 		std::string text = cc(std::string("owner "), rows.owners[r], "'s row (from ", from(r), ", gates");
 		for (size_t g = 0; g < def.gates.size(); ++g)
 		{
-			text = cc(text, " ", gate(r, g));
+			// A one-gate table leaves its second slot unused.
+			if (def.gates[g] != UINT32_MAX)
+			{
+				text = cc(text, " ", gate(r, g));
+			}
 		}
 		return cc(text, ")");
 	};
@@ -829,6 +833,10 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 		}
 		for (size_t g = 0; g < def.gates.size(); ++g)
 		{
+			if (def.gates[g] == UINT32_MAX)
+			{
+				continue;
+			}
 			int64_t const mine = gate(a, g);
 			int64_t const its  = gate(b, g);
 			if (def.gates[g] == def.wait)

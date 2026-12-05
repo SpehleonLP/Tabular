@@ -214,6 +214,33 @@ mode: flags, >to: flags, steps: command
 	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is the key", "table b")) << s.text();
 }
 
+// A bridge row's from is a hash and is compared with the key, so the key must be a hash too.
+TEST(PickBridgeSchema, AnIntKeyIsRefused)
+{
+	auto s = Read(R"(
+[table b
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+mode: flags, >to: int, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is the key of a bridge table", "to")) << s.text();
+}
+
+TEST(PickBridgeSchema, AStringKeyIsRefused)
+{
+	auto s = Read(R"(
+[table b
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+mode: flags, >to: string, steps: command
+)");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is a string", "to")) << s.text();
+}
+
 TEST(PickBridgeSchema, ABridgeTableWithNoStepsIsRefused)
 {
 	auto s = Read(R"(
@@ -410,6 +437,26 @@ TEST(PickBridgeLoad, ARowFromAValueToItselfIsRefused)
 	auto loaded = LoadBridge(store, "walk,0,0,idle,()\nwalk,0,0,walk,()\n");
 	ASSERT_FALSE(loaded.has_value());
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "to itself", 3)) << loaded.text();
+}
+
+// A one-gate table leaves its second gate slot unused: the label and the cover test skip it.
+TEST(PickBridgeLoad, AOneGateTableLabelsNoSecondGate)
+{
+	auto s = Read(R"(
+[table b
+  (input from hash)
+  (input mode flags)
+  (pick bridge)
+  (order to)]
+from, mode: flags, >to, steps: command
+)");
+	ASSERT_TRUE(s.has_value()) << s.text();
+	relation_store store(std::move(*s));
+	constexpr std::string_view header = "from,mode,to,steps\n";
+	ASSERT_TRUE(LoadCsv(store, csv_rows{0, 1, std::string(header) + ",0,walk,()\n"}).has_value());
+	auto loaded = LoadCsv(store, csv_rows{0, 2, std::string(header) + "run,2,walk,()\n"});
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasError(loaded.record, "validation", "owner 1's row (from 0, gates 0) covers it")) << loaded.text();
 }
 
 TEST(PickBridgeLoad, ARowAnEarlierRowCoversIsRefusedNamingBoth)
