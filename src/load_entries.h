@@ -6,7 +6,6 @@
 #include "load_site.h"
 #include "tabular/relation.h"
 
-#include <span>
 #include <string>
 
 namespace tabular

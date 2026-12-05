@@ -13,8 +13,7 @@ bool IsBlank(char c)
 	return c == ' ' || c == '\t' || c == '\r';
 }
 
-// Where a bracket line ends: the ']' that closes it, outside strings, parentheses
-// and '#' comments.
+// Where a bracket line ends: the ']' that closes it, outside strings and '#' comments.
 struct bracket_end
 {
 	size_t   close = std::string_view::npos;
@@ -126,7 +125,7 @@ std::optional<bracket_end> FindClose(std::string_view text, size_t open, uint32_
 	return end;
 }
 
-// csv_text's quoting rule: a '"' opens a quoted cell only at a cell's start, and
+// The cell reader's quoting rule (ReadCells): a '"' opens a quoted cell only at a cell's start, and
 // inside one a doubled quote is a quote. Returns the quote state at the line's end;
 // opened says a quote opened on this line and is the one still open, if any.
 bool ScanCsvLine(std::string_view line, bool inQuote, bool& opened)

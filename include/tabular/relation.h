@@ -92,17 +92,8 @@ enum class domain_kind : uint8_t
 	Members,   // a literal list
 	Column,    // the distinct values another table's column holds in its current rows
 	Rows,      // the table's own rows: the keys over their rows together take the sub-tuples the rows name
-	// A fall-through key (`fallthrough` in a file; a hash key, at most eight
-	// per table). Open: any value may arrive, and keys no
-	// run has fall through to blanks (key 0, a blank CSV cell, which only such
-	// a key may hold): with several, they give way in key order, tried as bits
-	// in counting order, the first the lowest (commands-and-messages spec,
-	// Part 4). So the domain is every fall-through key blank for every tuple
-	// of the other keys, plus every run the rows name whose twin with them all
-	// blank is in it: that all-blank run is the catch-all that must be total,
-	// and a run keyed on a value is checked because it is there. A machine
-	// branching on argument-free event types keys on one, from a hash input
-	// the host fills for one step; a hierarchy puts one on its substate key.
+	// Open: any value may arrive and keys no run has fall through to blanks (a
+	// hash key, at most eight per table; docs/definition.md, "Key domains").
 	FallThrough,
 	// A machine clause's output closes a key the same way; it is a fifth kind.
 };
@@ -452,27 +443,15 @@ private:
 	mutable std::atomic<int>    _refs{1};
 };
 
-// Live rows for every table of a schema.
-//
-// Rows keep their table's order, or insertion order without one; a retract
-// keeps the survivors' order. A versioned table (a read-only one, a mutable
-// best one, or a mutable one some best table's key domain comes from) keeps
-// rows with equal order keys by owner id, then by index within the owner's
-// load (or, mutable, the owner's inserts), so a version does not depend on
-// which owner wrote last. Row indices are valid only until the next Insert, Load or
-// Retract, because each moves rows; a reader that must keep its rows across
-// them holds the table's Version.
-//
-// A best table's published version is total over its key domain. A change
-// that brings rows (an Insert, a Load of one row or more) is refused unless the
-// version it would publish is total, has no dead row and no two owners' rows
-// with equal flags overlapping, and unless every best table whose domain comes
-// from the changed table stays so against its new domain. A bare Retract, or a
-// Load of no rows, is never refused. A command's report, when given, is
-// cleared and, if the change is accepted, filled with every orphan run of each
-// table the change touched and of their dependents, and after a bare retract
-// with every run of theirs that is not total too: their state, not what the
-// change altered. By table index, then key.
+// Live rows for every table of a schema. Rows keep their table's order, then
+// owner id, then index within the owner's load; row indices are valid only until
+// the next Insert, Load or Retract, so a reader that must keep rows across them
+// holds the table's Version. A best table's published version is total over its
+// key domain: a change that brings rows is refused unless it stays so, a bare
+// Retract never is (docs/definition.md, "Key domains"). A command's report, when
+// given, is cleared and, if the change is accepted, filled with the orphan runs
+// (and, after a bare retract, the not-total ones) of the tables it touched, by
+// table index, then key.
 //
 // One thread at a time: a Load or Retract replacing a version while another
 // thread takes it from Version is a race.

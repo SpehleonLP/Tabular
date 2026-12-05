@@ -1,6 +1,6 @@
 #include "tabular/document.h"
 #include "document_internal.h"
-#include "csv_cells.h"
+#include "tabular/rows_csv.h"
 
 #include <algorithm>
 

@@ -1,3 +1,4 @@
+#include "tabular/rows_csv.h"
 #include "command_text.h"
 #include "csv_cells.h"
 #include "load_entries.h"
@@ -57,6 +58,15 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 	// A command cell's list, built here and viewed by strings: sized once, so
 	// the views stay put.
 	std::vector<std::string> lists(def.grid_cells == column_type::Command ? (file.rows() - 1) * (width - 1) : 0);
+	// The header names each cell's column, so an error points at the cell; one per
+	// header, not one per cell.
+	std::vector<column_def> headerColumns;
+	headerColumns.reserve(width);
+	headerColumns.emplace_back();
+	for (size_t h = 1; h < width; ++h)
+	{
+		headerColumns.push_back(column_def{std::string(file.cell(h, 0)), def.grid_cells});
+	}
 	for (size_t r = 1; r < file.rows(); ++r)
 	{
 		uint32_t const line = file.line_of_row(r);
@@ -80,8 +90,7 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 		for (size_t h = 1; h < width; ++h)
 		{
 			std::string_view const cellText = file.cell(h, r);
-			// The header names the column, so an error points at the cell.
-			column_def const column{std::string(file.cell(h, 0)), def.grid_cells};
+			column_def const& column = headerColumns[h];
 			std::string why;
 			auto        bad = [&]()
 			{

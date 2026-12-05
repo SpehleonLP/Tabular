@@ -18,7 +18,8 @@ struct section
 
 // A bracket line starts with '[' at column 0, outside an open CSV quote (a quoted
 // cell may span lines, and a continuation line may start with '['). It ends at
-// the ']' that closes it, outside strings and parentheses, and may span lines;
+// the ']' that closes it, outside strings and '#' comments (a ']' reached with a '(' still
+// open is a fault), and may span lines;
 // only a '#' comment may follow that ']' on its line. Before the first bracket
 // only blank and '#' lines may appear. The head word is not checked here.
 // Every sexpr and body views into text.

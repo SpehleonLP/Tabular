@@ -22,9 +22,14 @@ engine, no files.
 in `record.reading`, meaning in `record.validation`, every entry at its line with the section as
 written first in its path, and a load goes on past a fault whenever the rest can still be read.
 A failure a running script causes (a condition or getter that cannot answer, a pick's NaN or wide
-input, an `Insert`) is an `ErrorContext`, answered by `Holds`, the picks and `Insert`, or given to
+input) is an `ErrorContext`, answered by `Holds` and the picks, or given to
 `host_binding::report`. A caller's wrong call (an index out of range, a column of the wrong type)
 asserts.
+`Insert(insert_row)` answers `bool`, false only for what its caller cannot know beforehand (a
+unique order's key the table already holds, or a versioned table whose owner's rows plus this
+one fail the publish check), with the table unchanged; the row's own content against its columns
+is the caller's and asserted. A table that takes inserts is engine-made and never loaded from a
+file, and a table that is loaded takes no inserts.
 
 **Why it exists: the hot-reload line (owner, 2026-10-12).** The main script engine can already
 express all of this. It is the full Turing machine, with `wait` and `lock` (cooperative, no
@@ -118,7 +123,7 @@ the feature is wrong, not the rule.
 | Layer | Contents |
 |---|---|
 | Relations | rows, key columns, match operators, pick policies; queries |
-| Machines | a state vector, inputs and four clause lists (create, entry, step, exit) over picked tables; transition and entry tables are clauses; bridges, state functions and function chains are states and clauses (R5(b), R6); edges |
+| Machines | a state vector, inputs and five clause lists (create, entry, step, exit, bridge) over picked tables; transition and entry tables are clauses; bridges, state functions and function chains are states and clauses (R5(b), R6); edges |
 
 **A row (owner, 2026-10-12).**
 
@@ -290,6 +295,9 @@ file a key's domain is its rows unless the bracket's `(domain key ..)` says othe
   `Prepare` closes a clause's key by its source (see Machines), and the table keeps one of the
   four kinds above for its own loads.
 
+A joint domain is capped at 2^24 key values (tuples times keys, 128 MiB of int64): one past it
+is refused, naming the table, since it would not fit memory or a load's time anyway.
+
 A key's domain is a set of key tuples. The key columns declared `rows` together contribute
 the distinct joint sub-tuples the table's rows hold in them, never a product of each column's
 values, which would close one column's domain from another's values; every other key column
@@ -342,7 +350,7 @@ refuses a document with machines rather than drop them). It holds:
   `int` or `double` with an initial value;
 - the machine's **inputs**, named and typed like a table's (a hash or an int too, since an
   input may feed a key);
-- four ordered **clause lists**, `create`, `entry`, `step` and `exit`. A clause reads one
+- five ordered **clause lists**, `create`, `entry`, `step`, `exit` and `bridge`. A clause reads one
   picked table that answers one value per column (a best, an or or a weighted table): `from` the table, `where` each key column = a source, `given` each table input = a
   source, then `set` state columns from the picked row's value columns and/or `emit` a command
   column (the suffix included), and optionally `overrides` an earlier clause (see Hierarchy).
@@ -461,9 +469,10 @@ and answers null, after asking every input. A `resolve` the machine needs and a 
 refusal releases those already returned. Every input is a getter's: Tabular has no message concept (see Messages). Emitted commands are not handed to the host but returned (P12; built 2026-10-19,
 commands-and-messages spec Part 2): `Step` and `Rebind` return a `std::span<emitted const>`,
 and `instance::Emitted()` is the same span for the last run, which is how creation's commands
-are read. An `emitted` is `{list, table, command}`: the list the clause is in (so a host tells
-an exit's abort from an entry's start), its table, and the row's command, a view into the
-version the binding that ran the clause holds. The span is valid until the instance next runs,
+are read. An `emitted` is `{list, table, column, row, command}`: the list the clause is in (so a host tells
+an exit's abort from an entry's start), its table, the clause's emit column and the picked row
+(as `LoadIndexOf` takes it, so a host that resolved every cell at its load finds it by index),
+and the row's command, a view into the version the binding that ran the clause holds. The span is valid until the instance next runs,
 is moved or destroyed; a rebind's exit commands view the old binding's versions, so the
 instance keeps the old binding until its next run. The buffer behind it holds one entry per
 clause that can emit, across every list, sized when the instance is created (and again by a
@@ -529,10 +538,13 @@ with every state column at its initial value, after running the `create` list an
    in their order; only a miss of all is `NoRun`. The answer says it fell through
    (`clause_answer::fellThrough`). An override's miss is not a hold: it answers `Missed`, writes
    and emits nothing, is not reported, and the clause it overrides answers alone.
-5. **Entry.** "Entered" means a hash state column of next differs from current at the end of
-   the step list, so A → B → A within one step enters nothing. Then the `entry` list runs once
-   against next, its writes landing on top of the step list's (so across lists, step writes,
-   then entry writes). An entry clause may not set a hash state column (the definition build
+5. **Bridge, exit, entry.** "Entered" means a hash state column of next differs from current at
+   the end of the step list, so A → B → A within one step enters nothing. Then the `bridge` list
+   runs first (see Bridges), then `exit`, then the `entry` list, once each against next, their
+   writes landing in that order on top of the step list's (so across lists, step writes, bridge
+   writes, exit writes, then entry writes; a bridge may set an int or double column, never a hash
+   one, so an exit that sets the same column overwrites it, and entry reads a bridge's write as
+   it reads every earlier one). An entry clause may not set a hash state column (the definition build
    refuses it), so entry never enters again, and a change of state is always a step row, written
    where it can be read (owner, 2026-10-19). Int and double state columns are data the machine
    keeps, not states: a change to one enters nothing, and entry may write them.
@@ -550,12 +562,21 @@ with every state column at its initial value, after running the `create` list an
    as every clause did before. Creation, `Rebind` and `Close` run their entry or exit lists
    whole: everything is entered or left.
 6. Next becomes current (the two vectors are swapped).
-7. **Emits.** Every clause of the step, exit and entry lists (in that order, each in clause
-   order) that answered and has an `emit` adds its row's command to the step's results, a view
+7. **Emits.** Every clause of the exit, bridge, step and entry lists (in that order, each in
+   clause order) that answered and has an `emit` adds its row's command to the step's results, a view
    into the version the binding holds; the step returns them, with the step's state already
    current. A held clause emits nothing, and an overridden clause emits nothing when its
    override hit and emits (the override's command replaces it). Creation's results are the create list's, then
    entry's.
+
+**Lazy and scoped getters.** An ordinary getter is read for every step, before any clause runs.
+A **lazy** getter (`input_getter::lazy`) is read at most once per step, on the step's thread, the
+first time a running clause uses its input, so a step whose clauses all hold before reaching it
+never pays for it; a lazy failure holds and reports as any getter's does, and an unread lazy
+input keeps its previous value for edges. An optional `in_scope(data, self)` says whether the
+input has a value for self this step. Out of scope nothing failed: `read` is not called, the
+input's clauses hold, nothing is reported and the report-once budget is not spent, so a real
+failure on a later step is still reported (a message's payload on another message's step).
 
 **Reports (P15).** A failure reaches `report` once per instance: a getter failure once per
 input (`table` is `kNoTable`, `row` `kNoRow`, the error the getter's, naming the machine and
@@ -645,6 +666,28 @@ aborts of what the state started before it destroys the instance. It cannot be r
 allocates nothing beyond a report's first occurrence (tested); the other lists' answers are left
 as they were.
 
+**`WouldRepeat(instance, self)`** says a `Step` now would change nothing and emit nothing, so a
+host woken with nothing to dispatch can skip it. The last run must have been a step that changed
+no state column and emitted nothing, and each input must be where that step read it: a value that
+only bands read in the same cell between every band edge it feeds, any other (a key, a ranking
+flags input, a cyclic table input) the same value; a getter that fails must have failed then too,
+and a NaN must have been a NaN. Such a step is the same function of the same arguments, so it is
+the same no-op: an entry or exit list ran only if a hash column moved, which rules it out, and a
+`set` writes only a row's value. Anything else a step reads rules a machine out for good, in any
+of its lists: a weighted table (the seed), an edge band (the previous value), a script condition
+(the host), a mutable table, a mutable table a domain is read from, and a lazy input (no value
+until a clause reaches it). It never answers true before the first step, or after a `Rebind` or
+`Close`. It calls each getter once, stopping at the first that moved, reports nothing and writes
+nothing, so what it compares with stays the step that settled, however many skips follow;
+`Answer`, `Emitted` and provenance stay there too, and no pass is counted for a skip. A host asks
+only for a step with no message of its own to dispatch. A host that leaves the step out calls
+`SkipIfRepeats`, the same answer, which on true also advances each previous value as the step
+would have (a failed read or a NaN keeps the last real value), so a `Rebind` onto a machine with
+edges carries the history an always-stepping instance would. `Changed(instance)` says whether
+the last run emitted a command or a state column differs from where the run began; it compares
+the state vectors and allocates nothing. A clause emitting `()` emits, so a machine whose rows do
+never settles.
+
 **Reload (P14).** `Rebind(instance, binding, self, seed)` moves an instance onto a new binding. It
 is a step that enters a state with migration where the step list would be, and it uses the step's
 own pieces (the input read, the exit and entry lists, the results), so a reload has no list or pick
@@ -674,7 +717,7 @@ value, so the next step crosses from the last value a step read. An input new to
 retyped, or one with no previous value yet, takes the value read at the rebind, as at creation.
 Previous values are raw, so a changed range is applied by the clamp where they are used.
 
-`Rebind` cannot be refused, and returns nothing. Everything a binding reads, it holds (its
+`Rebind` cannot be refused, and returns the span of what exit emitted, then entry. Everything a binding reads, it holds (its
 `Machine` and the versions that machine was proved against). Migration always lands on a valid
 state, and a clause that cannot answer holds as in a step. The binding may be the one the
 instance already has, which restarts its state, or one of a machine with a different name.
@@ -692,6 +735,28 @@ instance, and drops the old binding. A refused `Prepare` changes nothing, so the
 running (promise 5). The worked example (spec §4) is tested this way: adding the member `sleep`
 keeps `mode`, and deleting `panic` while an instance panics resets `mode` to `idle`; the old exit
 aborts the run and the new entry starts `idle`'s animation.
+
+**The `bridge` list.** A bridge is a transition's own clause. It keys on exactly one hash state
+column `c`, through a `left.c` key (the value being left, read from current) and a `state.c` key
+(the value entered, read from next), and may bind other keys and inputs as any clause does. It
+runs only on a step that changed `c`, before exit and entry. A **hit** is the column's whole
+transition: `c`'s exit and entry clauses do not run, and the bridge's command stands in their
+place. A **miss** is no bridge (`Missed`, no report), and the exit and entry run as usual, so a
+bridge table need not be total; it is the only table excused, besides an override's. Its from and
+to keys may not be fall-through keys, a row from a value to itself is refused (it could never
+answer), it may not override or be overridden, and an exit or entry clause keyed on several
+columns still runs when another of them changed unbridged. Like exit and entry it may not set a
+hash state column. Creation, `Rebind` and `Close` run no bridge list.
+
+**A step row's command is for staying.** A step clause's command runs only on a step where no
+hash state column it sets changed; a transition's commands belong to the exit, entry or bridge
+tables. So the load refuses a step row that always changes a column it sets (its `state.<col>`
+key cell and its set cell are both written and differ) and carries a command other than `()`,
+naming the row and telling the author to move the command. A row whose key is blank or
+fall-through, or whose set is blank, can stay, so its command stands and is dropped on the steps
+that move it. An override is judged by its base's sets. A `state.<col>` key reads the state as
+written so far, so where an earlier step clause (other than an override's base) sets the column
+the row may be a net stay; the load does not refuse it, and the run-time rule alone applies.
 
 **Bridges are states (R5(b)).** A transition row writes `mode = bridge_c, target = walk`; the
 bridge states have rows keyed on `target` and on an event (`clip_done`, the host's event input on a fall-through key) that move along when
@@ -841,12 +906,14 @@ clamp has no place for NaN (owner, 2026-10-18).
 (`add_input::cyclic`): its range is a period, as an animation phase's `0..1` is. A pick wraps
 the input into `[lo, hi)` instead of clamping it, so 1.52 on `0..1` is 0.52 and 7 is 0, and a
 value that is not finite is refused, since a period has no place for an infinity either. A band
-on a cyclic input does not wrap: one that should run across the period's end is two rows.
+on a cyclic input does not wrap: one that should run across the period's end is two rows. An edge on a cyclic input moves the shorter way round, exactly half a period upward, and
+crosses when it reaches the end of the band it travelled toward; a band over the whole period
+leaves no value outside it to cross from, so it is never crossed.
 `cyclic` on an input with no range is refused, and so is `cyclic` on a machine input: the table
 input whose bands read it declares it, and the machine's would be accepted and ignored.
 
 **A band is well formed (2026-10-18).** A band cell has both ends finite and start before end,
-in every table whatever its input's range, checked where the cell enters a table. The range
+in every table whatever its input's range, checked where the cell enters a table. A `double` or `vec2` cell that is not finite (`nan`, `inf`) is refused as a CSV cell is read. The range
 check then only tests containment.
 
 **Edges (P13).** A band column marked `edge` (`edge` in a file,
@@ -1125,10 +1192,16 @@ changed through the table's generation counter (see Generation).
    read-only; a table that is written to at run time is built with `create_table`, whose `read_only`
    is explicit. Any diagnostic fails the definition, an unknown option included, because a
    misspelled `unique` silently ignored is a table that is not unique.
+   Reading goes on past a fault: a bracket that cannot be read is an entry and the next bracket
+   is still read; a bad declaration inside a bracket is an entry and the others still read; a
+   `(` lost in a bracket is an entry that says the rest of the bracket cannot be read in step,
+   and reading resumes at the next line starting with `[`. A machine that names a refused table
+   is left out without an entry of its own. A `host_heads` section is passed through unread as a
+   `host_section`, its words after the head atoms.
 3. **CSV front end** (built: `tabular/rows_csv.h`): rows loaded from CSV text into a read-only
    table. The header names the columns in any order, every non-condition column exactly once.
    A hash cell is `CityHash32` of its text; flags are unsigned decimal or `0x` hex below 2^32;
-   an int is signed decimal; a double is read whole; a command column's cell, declared or suffix, is read as one list of commands (see Suffix). A cell
+   an int is signed decimal; a double is read whole and must be finite; a vec2 is `a..b`, both floats finite; a command column's cell, declared or suffix, is read as one list of commands (see Suffix). A cell
    must parse whole, and an empty cell is refused in every column type, except a blank
    condition cell, which is no condition. A condition cell is handed, as text, to a
    function the caller passes to the loader (`csv_rows::condition`, returning

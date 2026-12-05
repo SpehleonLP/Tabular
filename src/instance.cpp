@@ -1403,8 +1403,8 @@ std::span<emitted const> Rebind(instance& subject, Binding const& binding, void 
 	// Both bindings live to the end: holding fresh keeps a rebind onto the
 	// binding subject already holds safe when the assignment below drops its
 	// reference; old is what the exit and migration read until then.
-	counted_ptr<Binding const> const old(instance_access::BindingOf(subject)); // owned: the assignment below drops the subject's reference
-	counted_ptr<Binding const> const fresh = CountedWrap(&binding);
+	counted_ptr<Binding const> old(instance_access::BindingOf(subject)); // owned: the assignment below drops the subject's reference
+	counted_ptr<Binding const> fresh = CountedWrap(&binding);
 	detail::machine_def const&       from  = machine_access::Of(old->machine()).def;
 	detail::machine_def const&       to    = machine_access::Of(fresh->machine()).def;
 	shared_array<cell>&             current = instance_access::Current(subject);
@@ -1437,8 +1437,8 @@ std::span<emitted const> Rebind(instance& subject, Binding const& binding, void 
 	}
 	// Exit's commands view the old binding's versions, so it is kept until the
 	// next run, when the caller is done with them.
-	instance_access::Left(subject)      = old;
-	instance_access::BindingOf(subject) = fresh;
+	instance_access::Left(subject)      = std::move(old);
+	instance_access::BindingOf(subject) = std::move(fresh);
 	SizeFor(subject, binding_access::Of(binding));
 	current = migrated.clone();
 	next    = std::move(migrated);

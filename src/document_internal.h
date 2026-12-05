@@ -11,7 +11,6 @@
 #include "load_site.h"
 #include "Support/load_record.h"
 #include "Support/shared_array.hpp"
-#include "Support/strings.h"
 
 #include <array>
 #include <deque>

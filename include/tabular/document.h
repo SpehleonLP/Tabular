@@ -81,30 +81,13 @@ struct schema_document
 //   list,from,where,given,set,emit,overrides
 //   step,grazer_brain,mode=state.mode,,mode=next,command,
 //
-// A table's first body row declares its columns, one header cell each:
-// `>key`, `>key?` (falls through), `^edge` (a band edge), `name: type`, and
-// `name = default`. A band or a ranking flags column is named for its input; a
-// last command cell is the suffix. The bracket takes (input name type [lo..hi]
-// [cyclic]), (pick none|best|all), (pick or col), (pick weighted col),
-// (order cols.. [unique]), (domain key members..), (domain key table.column) and
-// (pivot headers cells[: type]); with no (pick) it is best, and then each key's
-// domain is its rows unless a (domain ..) lists it.
-//
-// Every table a file declares is read-only: a reload loads a new version. The result
-// owns a copy of text. Each machine is checked against the tables before it is returned.
-//
-// The caller's record says what was wrong; its who, why, name and where say whose file it is,
-// so nothing here takes a label. Syntax is an Error in record.reading (a bracket that does not
-// close, an s-expression, a header cell, a body's CSV); a declaration that does not fit is an
-// Error in record.validation (an option, a name, a table BuildSchema refuses, a machine
-// CheckMachine refuses). Each entry names the line it is found on, and its path starts with the
-// section as the file wrote it ("table t", "grid g", "machine m") and then the column, clause or
-// input inside it. Reading goes on past a fault: a bracket that cannot be read is an entry and
-// the next bracket is still read; a bad declaration inside a bracket is an entry and the others
-// still read; a '(' lost in a bracket is an entry that says the rest of the bracket cannot be
-// read in step, and reading resumes at the next line starting with '['. A machine that names a
-// refused table is left out without an entry of its own. Nothing is returned when the record
-// gained any entry.
+// The file format, the bracket options and the diagnostics: docs/definition.md,
+// "First version". Every table a file declares is read-only. The result owns a
+// copy of text, and each machine is checked against the tables before it is
+// returned. Syntax is an Error in record.reading, a declaration that does not fit
+// one in record.validation, each at its line with the section as the file wrote
+// it first in its path; reading goes on past a fault, and nothing is returned
+// when the record gained any entry.
 //
 // A bracket whose head is one of host_heads is passed through as a host_section
 // instead of being refused as unknown; its words after the head must be atoms.

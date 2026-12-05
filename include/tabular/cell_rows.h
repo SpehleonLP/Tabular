@@ -1,14 +1,14 @@
 #ifndef TABULAR_CELL_ROWS_H
 #define TABULAR_CELL_ROWS_H
 
-#include "Support/load_record.h"
-
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+struct load_record;
 
 namespace tabular
 {

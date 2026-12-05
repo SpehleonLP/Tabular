@@ -1,6 +1,5 @@
 #include "tabular/cell_rows.h"
-
-#include "Support/strings.h"
+#include "Support/load_record.h"
 
 #include <algorithm>
 #include <cassert>

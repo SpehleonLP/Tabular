@@ -1,4 +1,5 @@
 #include "csv_cells.h"
+#include "load_entries.h"
 #include "table_layout.h"
 
 #include <algorithm>
@@ -229,6 +230,16 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 	std::vector<uint32_t>  lineOf;   // per loaded row
 	hash_names             hashed;
 	bool                   cellsOk = true;
+	// One column per header and one scratch key tuple and row, made once rather than per cell.
+	std::vector<column_def> headerColumns;
+	headerColumns.reserve(headers.size());
+	for (flag_header const& header : headers)
+	{
+		headerColumns.push_back(column_def{header.name, cells.type});
+	}
+	std::vector<cell> keys;
+	std::vector<cell> row(valueCount);
+	keys.reserve(def.key_count);
 	for (size_t r = 1; r < file.rows(); ++r)
 	{
 		uint32_t const line = file.line_of_row(r);
@@ -237,8 +248,8 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 			cellsOk = false;
 			continue;
 		}
-		std::vector<cell> keys;
-		bool              keysOk = true;
+		keys.clear();
+		bool keysOk = true;
 		for (uint32_t k = 0; k < def.key_count; ++k)
 		{
 			std::string why;
@@ -259,11 +270,11 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 			{
 				continue;   // a blank cell is no row
 			}
-			std::vector<cell> row(valueCount);
+			std::fill(row.begin(), row.end(), cell::Integer(0));
 			if (cells.type != column_type::String)
 			{
 				std::string why;
-				auto        value = ReadCell(column_def{headers[h].name, cells.type}, cellText, hashed, line, why);
+				auto        value = ReadCell(headerColumns[h], cellText, hashed, line, why);
 				if (!value)
 				{
 					cellsOk = false;

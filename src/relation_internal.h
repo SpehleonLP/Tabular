@@ -71,7 +71,7 @@ inline held_condition Hold(closure const& c)
 
 }
 
-// A table's rows: three parallel slices, one per kind of column, so a row
+// A table's rows: parallel slices, one per kind of column, so a row
 // moves as one when the table is sorted or compacted. A writable table's live
 // in the store; a read-only table's live in its current TableVersion.
 struct table_rows : slot_layout

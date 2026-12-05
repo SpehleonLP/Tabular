@@ -15,9 +15,9 @@ namespace tabular::detail
 // False, with what is wrong in why, when command is not one list of commands, as
 // every command column holds (R9): a ')' that closes nothing, a '(' never closed, a string never
 // closed, or text that is not exactly one parenthesised list (`(a) (b)`, a
-// bare atom). Lexically a command is parentheses, double-quoted strings (`\"`
-// and `\\` escape inside one) and atoms, and nothing about what it means is
-// checked.
+// bare atom). Lexically a command is parentheses, double-quoted strings (a
+// backslash escapes whatever follows it, docs/definition.md) and atoms, and
+// nothing about what it means is checked.
 bool CheckCommandList(std::string_view command, std::string& why);
 
 // Command cells as the one list the store keeps: the cells joined with a

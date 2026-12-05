@@ -80,7 +80,7 @@ Each command adopts the closures it is given whether it succeeds or not. A refus
 
 A versioned table is immutable once built and refcounted. Versioned tables are read-only tables, mutable `best` tables, and mutable tables that some best table's key domain reads from. Every change builds a whole new version, checks it, and only then swaps it in. A refusal leaves the current version untouched. `Version(table)` gives a reader a `counted_ptr<TableVersion const>` whose row numbers stay valid as long as it is held. `Generation(table)` changes exactly when the rows change.
 
-Within equal order keys, a versioned table sorts rows by owner id and then by position within that owner's load. The result therefore does not depend on which owner wrote last. `LoadIndexOf(table, row)` returns a read-only table's row's position in its load, so a front end that finds a row at fault after the load can name the line its author wrote (with `section_rows::record_lines`).
+Within equal order keys, a versioned table sorts rows by owner id and then by position within that owner's load. The result therefore does not depend on which owner wrote last. `LoadIndexOf(table, row)` returns a read-only table's row's position in its load, so a front end that finds a row at fault after the load can name the line its author wrote (a `cell_rows` row names its line with `line_of_row`).
 
 ### Ordering and lookups
 
@@ -107,28 +107,7 @@ A row *holds* when every band contains its input, every edge band was crossed si
 
 ### Totality: what a best table guarantees
 
-Each key of a `best` table must declare a **domain**: the key values the table promises to answer. A domain is one of:
-
-- `members`: a literal list.
-- `{table, column}`: the distinct values another table's column currently holds. Domains that depend on each other in a cycle are refused.
-- `rows`: the key tuples the table's own rows name.
-- **fall-through** (`>name?` in the header, in place of a domain): an open hash key. A value no run is keyed on falls through to the blank run (key 0). Up to eight per table; a miss retries with fall-through keys blanked in key order, the first fall-through key being the lowest bit, so `(sub, kind)` tries `(0, kind)`, then `(sub, 0)`, then `(0, 0)`. The run with every fall-through key blank is required.
-
-A change that brings rows is refused unless the version it would publish meets all of these conditions:
-
-1. **Total.** Every key tuple in the domain has a run that answers every input. Bands must cover the input's whole range for every flag group, and a row with a script condition or an edge doesn't count toward that cover. Best tables therefore require every band input to be `ranged`.
-2. **No dead rows.** No row is fully shadowed by an earlier unconditional row, so every row is reachable.
-3. **No overlap between owners.** Rows from two owners with equal flags never overlap.
-
-The same must hold for every best table whose domain is read from the changed table, checked against its new domain.
-
-A bare `Retract`, or a `Load` of zero rows, is never refused. Afterwards, the optional `run_note` report lists every run that is now not total.
-
-A run whose key lies outside the domain is an **orphan**. It is reported but never checked.
-
-On refusal, `record.validation` holds an entry for every offending row of the load, at the row's line (or its index, when the load has no lines). An entry can also name the earlier row it clashes with, or the row that covers a dead row.
-
-The proof is computed on a flat **run layout** (`src/layout.h`). Each run is grouped by flag set, and each group's input space is cut at every band edge into cells. Each cell lists the rows a pick would try there, ending at the first unconditional row. A machine keeps this layout as its compiled pick.
+Each key of a `best` table declares a **domain** (`members`, another table's column, its own `rows`, or an open fall-through key), and a change that brings rows is refused unless the version it would publish is total over it, with no dead row and no overlap between owners. A bare `Retract` is never refused; a run outside the domain is an orphan, reported and never checked. A refusal puts an entry for every offending row in `record.validation`. The rules are `docs/definition.md`, "Key domains"; the proof runs on the flat run layout in `src/layout.h`, which a machine keeps as its compiled pick.
 
 ### Grids
 
@@ -201,33 +180,9 @@ Machine sources are written as `state.<col>`, `left.<col>` (a bridge clause only
 
 Tables are authored in a spreadsheet, so all three loads share one RFC 4180 reader: a cell holding a comma, a double quote or a line break is quoted, with `""` for a quote inside, exactly as a spreadsheet saves it. `(message food "eat")` is saved as `"(message food ""eat"")"`.
 
-**`LoadCsv(store, csv_rows)`** reads a header row that names every column once, in any order. It replaces the owner's rows atomically. Its cell rules:
+**`LoadCsv(store, csv_rows)`** reads a header row that names every column once, in any order, and replaces the owner's rows atomically; `LoadCells` is its typing half for rows already read as `cell_rows`. A condition cell goes to the caller's `condition` compiler. The cell rules (trimming, skipped lines, per-type reading, blank cells, command lists and the suffix) are `docs/definition.md`, "First version", item 3.
 
-- Cells are trimmed. `#` lines, blank lines, rows of nothing but separators (a spreadsheet's empty row) and a leading BOM are skipped. Trailing empty cells are ignored; a non-empty cell past the header is refused.
-- A hash cell is the CityHash32 of its text, matching a script literal of the same name.
-- A flags cell is decimal or `0x` hex.
-- A band or vec2 cell is written `a..b`. A blank cell in an edge column means "no edge".
-- A condition cell is passed to the caller's `condition` compiler, unless it is blank, which means "no condition".
-- Every other blank cell is refused.
-- A command cell, declared or suffix, is read as a list of commands (below).
-
-**Command cells.** The commas between cells carry no meaning; they only lay commands out in neat columns. A suffix is every cell from its column on, joined with spaces and read as a sequence of s-expressions; a declared command column is its one cell, read the same way. Then:
-
-- A cell of several items that doesn't start with `(` is one command written without its parentheses, and is wrapped: `message this hard-land` → `(message this hard-land)`. A single word stays a word.
-- A command starting with `(` may run across cells.
-- A cell of `()` (or `( )`) is the explicit "do nothing" and adds nothing; no cells at all is `()`.
-- The whole is wrapped into one list. So the bridge row
-
-  ```
-  falling, hard, _, idle, message this hard-land, :lock, hard-land, :unlock, stand-from-hard-land, idle
-  ```
-
-  emits `((message this hard-land) :lock hard-land :unlock stand-from-hard-land idle)`. A clip and a message differ by their head, not by quoting.
-- Refused, naming the line: a cell of several items, not starting with `(`, that isn't whole by itself (`message food (say`, `a) (b`); a string still open at a cell's end (an unquoted comma inside it); and a result that isn't exactly one list.
-
-The builder and the store take a command column's text already in this form (`((anim chew))`) and only check its shape; they wrap nothing.
-
-**Pivoted loads** (`pivoted = true`) write the table as a grid. Key columns go down the side and flag headers go across the top. Each header takes the next bit, `A|B` ORs headers to its left, and `None` (a best table's first header only) is 0. Each non-empty cell becomes one row. `flag_names` returns the bit → name mapping.
+**Pivoted loads** (`pivoted = true`) write the table as a grid. Key columns go down the side and flag headers go across the top. Each non-empty cell becomes one row. `flag_names` returns the bit → name mapping.
 
 **`LoadGridCsv`** takes column keys from the header row and a row key from each line's first cell. Every cell is required. Command cells are read by the same rule.
 
@@ -252,9 +207,7 @@ A `create_machine` declares the following:
 
 Clauses can only read *earlier* clauses in the same list, so each list is a DAG by construction. Entry, exit and bridge clauses may not write a hash state column, so entering a state never re-triggers itself. No ordinary key may read an earlier clause's fall-through key, since that can answer blank.
 
-**A step row's command is for staying.** A step clause's command runs only on a step where no hash state column it sets changed; a transition's commands belong to the exit, entry or bridge tables. So the load refuses a step row that always changes a column it sets (its `state.<col>` key cell and its set cell are both written and differ) and carries a command other than `()`, naming the row and telling the author to move the command. A row whose key is blank or fall-through, or whose set is blank, can stay, so its command stands and is dropped on the steps that move it. An override is judged by its base's sets. A `state.<col>` key reads the state as written so far, so where an earlier step clause (other than an override's base) sets the column the row may be a net stay; the load does not refuse it, and the run-time rule alone applies.
-
-**A bridge** is a transition's own clause. It keys on exactly one hash state column `c`, through a `left.c` key (the value being left) and a `state.c` key (the value entered), and may bind other keys and inputs as any clause does. It runs only on a step that changed `c`. A **hit** is the column's whole transition: `c`'s exit and entry clauses do not run, and the bridge's command stands in their place. A **miss** is no bridge (outcome `Missed`, no report), and the exit and entry run as usual, so a bridge table need not be total; it is the only table excused, besides an override's. Its from and to keys may not be fall-through keys, a row from a value to itself is refused (it could never answer), it may not override or be overridden, and an exit or entry clause keyed on several columns still runs when another of them changed unbridged.
+A step row's command is for staying, and a bridge is a transition's own clause that replaces a column's exit and entry (`docs/definition.md`, "The bridge list").
 
 ### Messages are the host's
 
@@ -307,58 +260,22 @@ The `Binding` is immutable and shared by every instance of a host object type.
 
 ### Instances
 
-An `instance` is composited into the host object (it is never `new`ed) and is move-only. All of its buffers are sized at creation, so `Step` allocates nothing. The one exception is the first report of a given failure, which builds its error.
+An `instance` is composited into the host object (never `new`ed) and is move-only; its buffers are sized at creation, so `Step` allocates nothing beyond a report's first occurrence.
 
-**`CreateInstance(binding, id, seed, self)`** does the following:
+- `CreateInstance(binding, id, seed, self)` runs `create` then `entry`; its commands are in `Emitted()`.
+- `Step(instance, self, seed)` reads the inputs, runs `step`, then `bridge`, `exit` and `entry` when a hash state column changed, and returns a `span<emitted const>` (exit, bridge, step, entry, each in clause order). A clause that cannot answer holds; `Answer(list, clause)` says what each did (`clause_outcome`).
+- `WouldRepeat` / `SkipIfRepeats` let a host leave out a step that would change and emit nothing.
+- `Rebind(instance, newBinding, self, seed)` is hot reload: old exit, migration by name, new entry. It returns exit's commands then entry's, and holds the old binding until the instance's next run.
+- `Close(instance, self, seed)` runs the exit list when the host object leaves, and returns its commands.
+- Edges compare against each input's previous value (`Edges` in the spec).
 
-1. Sets the initial state and reads every eager input once; a lazy input is read only when a running clause reaches it.
-2. Runs `create` and then `entry`.
-3. Leaves the commands from `create` and then from `entry` in `instance.Emitted()`, one evaluation's pieces in that order.
-
-Creation crosses no edges.
-
-**Results.** Every run returns a `span<emitted const>`, each `emitted{list, table, command}`: the list the clause is in (so a host tells an exit's abort from an entry's start), its table, and the picked row's command list. The span is a view into a fixed per-instance buffer sized at `Bind` (one slot per clause that can emit), and the command text views the table version the binding holds. Both stay valid until the instance's next run. `Emitted()` returns the same span.
-
-**`Step(instance, self, seed)`** does the following:
-
-1. Reads every eager input once, from its getter. A lazy getter (`input_getter::lazy`) is skipped here; it is read at most once per step, the first time a running clause uses its input, and a step whose clauses all hold before reaching it never calls it. A lazy failure holds and reports as any getter's does.
-2. Copies `current` into `next`, so a column no clause writes keeps its value.
-3. Runs `step` in order. Clauses read state from `next`, so they see earlier writes, and a later write wins.
-4. If any hash state column changed (A → B → A counts as no change), runs `bridge` on each changed column, then `exit` and then `entry`, only the clauses entered on a changed column no bridge hit on. A bridge reads `left.` as the state being left and `state.` as the new one; `exit` reads the state being left and `entry` the new state. Writes land in that evaluation order, bridge, then exit, then entry, which is not the emission order of step 5: a bridge may set an int or double column (never a hash one), so an exit that sets the same column overwrites the bridge's write, and an entry reads the bridge's write as it reads every earlier one. Entry's writes land last.
-5. Swaps `next` into `current`, then returns the commands from `exit`, then `bridge`, then `step` (only the clauses whose set columns stayed), then `entry`, so the host sees the new state already current and runs the leaving's aborts, the transition's own commands and the step's before the entry's starts. These are one evaluation's result and come back in that one span: a host joins them into one command list (decision 11), so a state an exit starts runs before one the entry starts, and a `:lock` holds from where it stands in that list onward. The `exit` table is keyed like the `entry` table, and both run only when a hash state column really changed: a step that leaves the mode where it was (including a transition back to the same member) runs neither. A host that closes an instance runs `Close`'s exit instead; a host that drops one without `Close` (a kill) runs no exit list.
-
-A clause that cannot answer **holds**: it writes nothing and emits nothing. `Answer(list, clause)` returns a `clause_answer` whose outcome is one of:
-
-| Outcome | Meaning |
-|---|---|
-| `NotRun` | The clause's list did not run, none of an entry/exit clause's columns changed (or a bridge hit on each that did), a bridge's column did not change, or an override's base didn't answer |
-| `Answered` | The clause picked a row and wrote its sets |
-| `NoRun` | The key tuple has no run in the proved domain, even after falling through |
-| `Failed` | A script condition could not answer, or an input was refused |
-| `SourceHeld` | An upstream clause or input had no value |
-| `Missed` | An override had no run for its key tuple, or only a less specific one than its base's, so its base answered alone; or a bridge had no run for its transition, so the exit and entry ran. Not a hold, never reported. |
-
-`clause_answer::fellThrough` says whether the clause's own keys had no run and a retry with fall-through keys blanked answered.
-
-**`WouldRepeat(instance, self)`** says a `Step` now would change nothing and emit nothing, so a host woken with nothing to dispatch can skip it. The last run must have been a step that changed no state column and emitted nothing, and each input must be where that step read it: a value that only bands read in the same cell between every band edge it feeds, any other (a key, a ranking flags input, a cyclic table input) the same value; a getter that fails must have failed then too, and a NaN must have been a NaN. Such a step is the same function of the same arguments, so it is the same no-op: an entry or exit list ran only if a hash column moved, which rules it out, and a `set` writes only a row's value. Anything else a step reads rules a machine out for good, in any of its lists: a weighted table (the seed), an edge band (the previous value), a script condition (the host), a mutable table, a mutable table a domain is read from, and a lazy input (no value until a clause reaches it). It calls each getter once, reports nothing and writes nothing, so what it compares with stays the step that settled, however many skips follow; `Answer`, `Emitted` and provenance stay there too, and no pass is counted for a skip. A host that leaves the step out calls `SkipIfRepeats`, the same answer, which on true also advances each previous value as the step would have (a failed read or a NaN keeps the last real value), so a `Rebind` onto a machine with edges carries the history an always-stepping instance would. A skip reads none of the seed, which only a weighted clause does. Creation, `Rebind` and `Close` are no such step. A clause emitting `()` emits, so a machine whose rows do never settles.
-
-**Edges** compare against each input's *previous value*. That is the last real value read, ignoring failed reads, NaN and steps on which a lazy input went unread. A crossing is spent even if the clause reading it held, and a fast input that jumps across a short band still counts as crossing it.
-
-**`Rebind(instance, newBinding, self, seed)`** is hot reload:
-
-1. Runs the old `exit`. Its commands come first in the result.
-2. Migrates state columns by name. A value is kept if the column has the same type and, for a hash, the value is still a member. Otherwise the column resets to its new initial value; int and double are never converted into each other.
-3. Runs the new `entry`. Its commands follow exit's.
-
-`create` does not rerun. Edge history carries over for inputs that kept their name, their type and their getter. Rebind cannot be refused. The old exit's commands view the old binding's tables, so the instance holds the old binding until its next run. The host may drop its own reference right after `Rebind`, but then that next run releases the old binding, so its getters' release functions run inside that `Step`, on the stepping thread.
-
-**`Close(instance, self, seed)`** ends the instance when the host object leaves. Closing is not a transition, so no exit row per state is needed: it runs the exit list against the current state, crossing no edge, and returns its commands, so the host hears the aborts of what the state started. The host runs them and destroys the instance. It cannot be refused and allocates nothing beyond a report's first occurrence.
+The rules for each are `docs/definition.md`, "Machines" and "Reload".
 
 **The command runner is the host's.** A returned list is a program that runs over time: zero-tick commands, clips that take seconds, host commands like `:lock`/`:unlock`. The runner chases the machine's current state; if the machine moves on mid-list, the rest is cancelled, and with no bridge row the host simply cuts. Tabular knows nothing of any of it.
 
-**Randomness** for a weighted clause is `Draw(seed, DrawSite(machine, list, clause))`. That is a three-round pcg3d hash with no generator state. A draw is therefore reproducible across threads, independent of ordering, and stable across reloads that keep the machine's name and the clause's position. The host varies `seed` per instance and per step.
+**Randomness** for a weighted clause is `Draw(seed, DrawSite(machine, list, clause))`, with no generator state; the host varies `seed` per instance and step.
 
-**Provenance** is a debug aid. When `TABULAR_PROVENANCE` is on (the Debug config, through the `<tabular/build_config.h>` that Tabular's `CMakeLists.txt` generates), each instance keeps a ring of its last 16 clause picks. Each entry records the keys, the inputs and the previous values that clause read. In builds with it off, the ring and `Provenance()` don't exist. An ABI tag (or MSVC's `detect_mismatch`) makes a mixed build fail to link.
+**Provenance** is a debug aid (`TABULAR_PROVENANCE`, on in the Debug config): each instance keeps a ring of its last 16 clause picks (`instance::Provenance()`).
 
 ### Threading
 

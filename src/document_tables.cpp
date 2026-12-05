@@ -1,6 +1,7 @@
 #include "document_internal.h"
 #include "document_header.h"
 #include "csv_cells.h"
+#include "load_entries.h"
 
 #include <algorithm>
 #include <charconv>
@@ -141,7 +142,7 @@ bool GridHasRows(std::string_view body)
 	return false;
 }
 
-// `(key name type ...)` and its kin: the option's head word, for refusals.
+// `(input name type ...)` and its kin: the option's head word, for refusals.
 std::string_view HeadOf(sexpr const& option)
 {
 	return option.items.empty() ? std::string_view() : option.items[0].text;
@@ -1524,11 +1525,15 @@ bool ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		}
 		return found;
 	};
+	// An entry belongs to the last table of its name: a second [table t] is the one a name clash
+	// refuses, and the first stays a table machines are checked against.
+	std::vector<bool> entered(commands.size(), false);
 	for (load_entry& entry : built.validation)
 	{
 		size_t const t = tableOf(entry);
 		if (t < commands.size())
 		{
+			entered[t] = true;
 			table_build const& build = *std::next(builds.begin(), static_cast<std::ptrdiff_t>(t));
 			// An input is declared by the bracket's (input ..), not by the header; a band column named
 			// for it is the header's.
@@ -1539,7 +1544,7 @@ bool ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 				&& !bracketInput;
 			entry.line = onHeader ? build.body->line_of_row(0) : headerLines[t];
 		}
-		record.validation.push_back(entry);
+		record.validation.push_back(std::move(entry));
 	}
 	if (schema)
 	{
@@ -1548,16 +1553,6 @@ bool ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		return ok;
 	}
 	// Machines are still checked, against the tables that built.
-	// An entry belongs to the last table of its name: a second [table t] is the one a name clash
-	// refuses, and the first stays a table machines are checked against.
-	std::vector<bool> entered(commands.size(), false);
-	for (load_entry const& entry : built.validation)
-	{
-		if (size_t const t = tableOf(entry); t < commands.size())
-		{
-			entered[t] = true;
-		}
-	}
 	std::vector<create_table> sound;
 	for (size_t t = 0; t < commands.size(); ++t)
 	{

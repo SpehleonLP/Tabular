@@ -336,10 +336,10 @@ tl::expected<std::unique_ptr<Workload>, ErrorContext> Build(std::string_view sou
 		load.owner     = 1;
 		load.text      = rows[t];
 		load.condition = &Conditions;
-		load_record record;
-		if (!LoadCsv(built->store, load, record))
+		load_record loaded;
+		if (!LoadCsv(built->store, load, loaded))
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(record)).with("table ", t));
+			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(loaded)).with("table ", t));
 		}
 		built->rows += size_t(std::count(rows[t].begin(), rows[t].end(), '\n')) - 1;
 	}

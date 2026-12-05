@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <tuple>
 #include <vector>
 
 namespace tabular

@@ -9,11 +9,8 @@
 #include "Support/strings.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cassert>
 #include <cmath>
-#include <iterator>
-#include <unordered_map>
 #include <utility>
 
 namespace tabular
