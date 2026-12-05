@@ -105,7 +105,7 @@ struct table_build
 	std::vector<bool>                          foreignDomain;
 	// Rows its [fragment ..] sections add after its own, in section order.
 	std::vector<compiled_row>                  fragmentRows;
-	csv_text const*                            body     = nullptr;   // its own rows; null for a grid
+	cell_rows const*                            body     = nullptr;   // its own rows; null for a grid
 	std::string_view                           text;                 // its section's body, as written
 	bool                                       ownRows  = false;     // its body has rows, not just a header
 	uint32_t                                   table    = 0;
@@ -116,7 +116,7 @@ struct table_build
 
 // Whether a body has any row. A table's first record is its header, so it needs
 // a second; a grid's header is part of the grid, so one record is rows. A
-// record is skipped as csv_text skips it: blank, nothing but separators (a
+// record is skipped as ReadCells skips it: blank, nothing but separators (a
 // spreadsheet's empty row), or a first unquoted character of '#'.
 bool HasRows(std::string_view body, bool headerIsData)
 {
@@ -432,7 +432,7 @@ uint32_t IndexOfInput(table_build const& build, std::string_view name)
 // ranking flags column named for its input, and a last command cell that is the
 // suffix. A pivot's row is its keys, then flag headers; its other two columns
 // are the bracket's.
-bool ReadHeader(reader& in, csv_text const& body)
+bool ReadHeader(reader& in, cell_rows const& body)
 {
 	table_build&           build = in.build;
 	site const&            at    = in.at;
@@ -654,35 +654,6 @@ bool ReadHeader(reader& in, csv_text const& body)
 	return ok;
 }
 
-bool IsBlank(char c)
-{
-	return c == ' ' || c == '\t' || c == '\r';
-}
-
-// A cell as plain CSV: quoted only where csv_text would otherwise read other
-// text, so the cell comes back exactly.
-void AppendCell(std::string& out, std::string_view text, bool first)
-{
-	bool const quote = text.find_first_of(",\"\n") != std::string_view::npos
-		|| (!text.empty() && (IsBlank(text.front()) || IsBlank(text.back())))
-		|| (first && text.starts_with('#'));
-	if (!quote)
-	{
-		out += text;
-		return;
-	}
-	out += '"';
-	for (char c : text)
-	{
-		if (c == '"')
-		{
-			out += '"';
-		}
-		out += c;
-	}
-	out += '"';
-}
-
 bool IsStar(std::string_view cell)
 {
 	return cell == "*";
@@ -876,13 +847,11 @@ bool Answered(table_build const& build, std::span<compiled_row const> earlier, c
 	return false;
 }
 
-// The one place a table's rows are rewritten into the plain CSV the loaders
-// read: the header becomes bare names, fragments' rows follow the table's own,
-// `*` rows become their copies, blank
-// cells take their column's fill, and every record keeps the file line it came
-// from.
-bool CompileBody(table_build const& build, csv_text const& body, site const& at, std::string& text,
-	shared_array<uint32_t>& lines)
+// The one place a table's rows are rewritten into the cells the loaders type:
+// the header becomes bare names, fragments' rows follow the table's own, `*`
+// rows become their copies, blank cells take their column's fill, and every
+// row keeps the file line it came from.
+bool CompileBody(table_build const& build, cell_rows const& body, site const& at, cell_rows& out)
 {
 	// A row shorter than the header still takes the fills it has cells for.
 	size_t fillWidth = 0;
@@ -942,27 +911,26 @@ bool CompileBody(table_build const& build, csv_text const& body, site const& at,
 		return false;
 	}
 
-	lines = shared_array<uint32_t>(kept.size() + (body.rows() > 0 ? 1 : 0));
+	cell_rows::builder compiled;
+	auto const         put = [&](uint32_t line, auto const& cells)
+	{
+		compiled.BeginRow(line);
+		for (std::string_view const cell : cells)
+		{
+			compiled.Append(cell);
+			compiled.EndCell();
+		}
+		compiled.EndRow(true);
+	};
 	if (body.rows() > 0)
 	{
-		lines[0] = body.line_of_row(0);
-		for (size_t h = 0; h < build.headerNames.size(); ++h)
-		{
-			text += h == 0 ? "" : ",";
-			AppendCell(text, build.headerNames[h], h == 0);
-		}
-		text += '\n';
+		put(body.line_of_row(0), build.headerNames);
 	}
-	for (size_t r = 0; r < kept.size(); ++r)
+	for (compiled_row const& row : kept)
 	{
-		lines[r + 1] = kept[r].line;
-		for (size_t c = 0; c < kept[r].cells.size(); ++c)
-		{
-			text += c == 0 ? "" : ",";
-			AppendCell(text, kept[r].cells[c], c == 0);
-		}
-		text += '\n';
+		put(row.line, row.cells);
 	}
+	out = std::move(compiled).Take();
 	return true;
 }
 
@@ -1011,7 +979,7 @@ std::string_view OptionHead(sexpr const& item)
 // names the table's columns, bare; a bracket constant sets a column on every
 // row, one copy per value it lists. A fragment with any fault adds no rows; each
 // fault is an entry.
-bool ReadFragment(section const& section, std::deque<table_build>& builds, std::deque<csv_text>& bodies,
+bool ReadFragment(section const& section, std::deque<table_build>& builds, std::deque<cell_rows>& bodies,
 	DocumentStorage& storage, site const& at, std::span<std::string const> refused)
 {
 	sexpr const& header = section.header;
@@ -1107,7 +1075,7 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 		return false;
 	}
 	bodies.push_back(std::move(*read));
-	csv_text const& body = bodies.back();
+	cell_rows const& body = bodies.back();
 	if (body.rows() == 0)
 	{
 		return ok;
@@ -1328,7 +1296,7 @@ namespace
 
 // A table or grid section, read into builds; false when it was refused, with every fault an
 // entry. Its commands entry is pushed only when the whole section read.
-bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& builds, std::deque<csv_text>& bodies,
+bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& builds, std::deque<cell_rows>& bodies,
 	std::vector<create_table>& commands, std::vector<uint32_t>& headerLines, DocumentStorage& storage, site const& at)
 {
 	sexpr const&           header = section.header;
@@ -1409,7 +1377,7 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 			return false;
 		}
 		bodies.push_back(std::move(*read));
-		csv_text const& body = bodies.back();
+		cell_rows const& body = bodies.back();
 		// A pivot's bracket declares its two columns, so one with no keys
 		// needs no header row.
 		if (body.rows() == 0 && !build.pivoted)
@@ -1454,7 +1422,7 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 	std::deque<table_build>  builds;
 	// Each table's body as records. Header-form names view into them, so they
 	// live until the schema is built.
-	std::deque<csv_text>      bodies;
+	std::deque<cell_rows>      bodies;
 	std::vector<create_table> commands;
 	std::vector<uint32_t>     headerLines;   // per table, the line its bracket opens on
 
@@ -1515,8 +1483,7 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 	auto const hasRows = [](table_build const& b) { return b.ownRows || !b.fragmentRows.empty(); };
 	size_t const rowsCount = static_cast<size_t>(std::count_if(builds.begin(), builds.end(), hasRows));
 	storage.rows           = shared_array<section_rows>(rowsCount);
-	storage.compiled       = shared_array<std::string>(rowsCount);
-	storage.compiled_lines = shared_array<shared_array<uint32_t>>(rowsCount);
+	storage.compiled       = shared_array<cell_rows>(rowsCount);
 	size_t rowsAt          = 0;
 	for (table_build const& build : builds)
 	{
@@ -1529,16 +1496,12 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 			storage.rows[rowsAt++] = section_rows{build.table, build.text, build.bodyLine};
 			continue;
 		}
-		std::string&            text     = storage.compiled[rowsAt];
-		shared_array<uint32_t>& lines    = storage.compiled_lines[rowsAt];
-		if (!CompileBody(build, *build.body, site(record, build.section), text, lines))
+		cell_rows& compiled = storage.compiled[rowsAt];
+		storage.rows[rowsAt++] = section_rows{build.table, {}, build.bodyLine, &compiled};
+		if (!CompileBody(build, *build.body, site(record, build.section), compiled))
 		{
 			out.refused.emplace_back(build.name);
-			++rowsAt;
-			continue;
 		}
-		storage.rows[rowsAt++] = section_rows{build.table, text, build.bodyLine,
-			std::span<uint32_t const>(lines.begin(), lines.size())};
 	}
 
 	// BuildSchema's entries carry no lines, since it reads no file: each is placed on the line of

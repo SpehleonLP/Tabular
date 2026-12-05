@@ -6,7 +6,7 @@
 
 #include "tabular/document.h"
 #include "tabular/machine.h"
-#include "csv_text.h"
+#include "tabular/cell_rows.h"
 #include "document_sections.h"
 #include "load_site.h"
 #include "Support/load_record.h"
@@ -43,17 +43,16 @@ struct DocumentStorage
 {
 	std::string                    text;    // the file, which every view below points into
 	shared_array<section_rows>     rows;
-	// Per entry of rows: a table's body compiled to plain CSV, and the file
-	// line of each of its records. A grid's entry is unused; its rows view text.
-	shared_array<std::string>              compiled;
-	shared_array<shared_array<uint32_t>>   compiled_lines;
+	// Per entry of rows: a table's body compiled, each row on the file line it
+	// came from. A grid's entry is unused; its rows view text.
+	shared_array<cell_rows>        compiled;
 	// Every table's name, by table number, so rows can be refused a store built
 	// from another schema.
 	shared_array<std::string>      table_names;
 	shared_array<machine_storage>  machines;
 	shared_array<create_machine>   commands;
 	// Each machine's body, whose cells its clauses' names view.
-	shared_array<detail::csv_text> bodies;
+	shared_array<cell_rows>        bodies;
 	// The sections the caller claimed, and every one's words end to end, which
 	// each section's words views.
 	shared_array<host_section>     hosts;
@@ -72,9 +71,9 @@ inline bool IsAtom(sexpr const& item, std::string_view text)
 }
 
 // A body's rows as records, or nothing with the syntax problems in the record.
-inline std::optional<csv_text> ReadBody(std::string_view text, uint32_t first_line, site const& at)
+inline std::optional<cell_rows> ReadBody(std::string_view text, uint32_t first_line, site const& at)
 {
-	return csv_text::Read(text, first_line, {}, at.record(), at.path());
+	return ReadCells(text, first_line, at.record(), at.path());
 }
 
 // The words a bracket is called in an entry's path: "table t", "machine m"; the head alone when

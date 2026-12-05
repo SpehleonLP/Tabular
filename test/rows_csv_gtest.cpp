@@ -494,30 +494,28 @@ TEST(RowsCsv, ALoadFillsTheReportWithItsOrphans)
 	EXPECT_TRUE(report.empty()) << "a refused load, refused before the store sees it, leaves the report empty too";
 }
 
-TEST(RowsCsv, RecordLinesNameTheSourceLineOfARefusedRow)
+TEST(RowsCsv, CellsOnLinesNameTheSourceLineOfARefusedRow)
 {
 	relation_store store = Store();
 	uint32_t const lines[] = {10, 40, 41};
-	csv_rows rows{0, 1,
+	auto const cells = CellsOnLines(
 		"package,section,mask,x,on_spawn\n"
 		"a,1,0,0,()\n"
-		"b,notanumber,0,0,()\n"};
-	rows.record_lines = lines;
-	auto loaded = LoadCsv(store, rows);
+		"b,notanumber,0,0,()\n", lines);
+	auto loaded = LoadCells(store, csv_rows{0, 1}, cells);
 	ASSERT_FALSE(loaded.has_value());
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'section'", 41)) << loaded.text();
 }
 
-TEST(RowsCsv, RecordLinesNameThePartnerRowOfAClashByItsLine)
+TEST(RowsCsv, CellsOnLinesNameThePartnerRowOfAClashByItsLine)
 {
 	relation_store store = Store();
 	uint32_t const lines[] = {10, 40, 41};
-	csv_rows rows{0, 1,
+	auto const cells = CellsOnLines(
 		"package,section,mask,x,on_spawn\n"
 		"a,1,0,0,()\n"
-		"a,1,0,0,()\n"};
-	rows.record_lines = lines;
-	auto loaded = LoadCsv(store, rows);
+		"a,1,0,0,()\n", lines);
+	auto loaded = LoadCells(store, csv_rows{0, 1}, cells);
 	ASSERT_FALSE(loaded.has_value());
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "same key as line 40", 41)) << loaded.text();
 }

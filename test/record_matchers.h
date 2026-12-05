@@ -10,6 +10,7 @@
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -160,6 +161,37 @@ inline load_outcome LoadCsv(tabular::relation_store& store, tabular::csv_rows co
 		out.value = std::monostate{};
 	}
 	return out;
+}
+
+inline load_outcome LoadCells(tabular::relation_store& store, tabular::csv_rows const& command, tabular::cell_rows const& cells)
+{
+	load_outcome out;
+	if (tabular::LoadCells(store, command, cells, out.record))
+	{
+		out.value = std::monostate{};
+	}
+	return out;
+}
+
+// text's rows, each moved to the source line lines[row]: what a host that compiled its rows from a
+// file hands the loader.
+inline tabular::cell_rows CellsOnLines(std::string_view text, std::span<uint32_t const> lines)
+{
+	load_record read;
+	auto const  cells = tabular::ReadCells(text, 1, read);
+	assert(cells && cells->rows() == lines.size());
+	tabular::cell_rows::builder out;
+	for (size_t r = 0; r < cells->rows(); ++r)
+	{
+		out.BeginRow(lines[r]);
+		for (size_t c = 0; c < cells->width(r); ++c)
+		{
+			out.Append(cells->cell(c, r));
+			out.EndCell();
+		}
+		out.EndRow(true);
+	}
+	return std::move(out).Take();
 }
 
 inline load_outcome LoadGridCsv(tabular::relation_store& store, tabular::csv_grid const& command)

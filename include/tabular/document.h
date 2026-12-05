@@ -1,6 +1,7 @@
 #ifndef TABULAR_DOCUMENT_H
 #define TABULAR_DOCUMENT_H
 
+#include "tabular/cell_rows.h"
 #include "tabular/relation.h"
 
 #include <cstdint>
@@ -16,16 +17,15 @@ namespace tabular
 struct DocumentStorage;
 struct create_machine;   // tabular/machine.h, which a caller reading machines() includes
 
-// One table's CSV body, kept for loading. text views into the document; a
-// grid's is its section of the file, from first_line on. A table's is its
-// body compiled to plain CSV, record i of which came from the file line
-// record_lines[i].
+// One table's body, kept for loading. A grid's is its section of the file as
+// text, from first_line on. A table's is cells: its body with defaults, `*`
+// rows and fragments applied, each row on the file line it came from.
 struct section_rows
 {
-	uint32_t                  table = 0;
-	std::string_view          text;
-	uint32_t                  first_line = 1;
-	std::span<uint32_t const> record_lines;
+	uint32_t          table = 0;
+	std::string_view  text;
+	uint32_t          first_line = 1;
+	cell_rows const*  cells = nullptr;   // null for a grid
 };
 
 // A section whose head the caller claimed (ReadDocument's host_heads): Tabular

@@ -1,6 +1,5 @@
 #include "csv_cells.h"
 #include "table_layout.h"
-#include "csv_text.h"
 
 #include <algorithm>
 #include <cassert>
@@ -174,7 +173,7 @@ bool ReadHeaders(std::vector<std::string_view> const& headers, bool firstIsNone,
 
 }
 
-bool LoadPivotedCsv(relation_store& store, csv_rows const& command, load_record& record)
+bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows const& file, load_record& record)
 {
 	table_def const& def = store.definition().tables()[command.table];
 	assert(def.pivot_headers != UINT32_MAX);
@@ -188,12 +187,6 @@ bool LoadPivotedCsv(relation_store& store, csv_rows const& command, load_record&
 	column_def const&            cells      = def.columns[def.pivot_cells];
 
 	std::vector<std::string> const path{section};
-	auto read = csv_text::Read(command.text, command.first_line, command.record_lines, record, path);
-	if (!read)
-	{
-		return false;
-	}
-	csv_text const& file = *read;
 	if (file.rows() == 0)
 	{
 		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(command.first_line), 0,

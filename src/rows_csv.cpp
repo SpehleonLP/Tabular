@@ -2,7 +2,6 @@
 #include "csv_cells.h"
 #include "load_entries.h"
 #include "table_layout.h"
-#include "csv_text.h"
 #include "command_text.h"
 #include "cityhash/src/city.h"
 
@@ -47,7 +46,7 @@ struct pending_conditions
 
 // A suffix row's command: its cells from the first undeclared one on, as one
 // list (see CommandList). Nothing, with what is wrong in why, when they are not.
-std::optional<std::string> SuffixList(detail::csv_text const& file, size_t row, size_t first, std::string& why)
+std::optional<std::string> SuffixList(cell_rows const& file, size_t row, size_t first, std::string& why)
 {
 	std::vector<std::string_view> cells;
 	for (size_t c = first; c < file.width(row); ++c)
@@ -210,6 +209,20 @@ void RecordCell(load_record& record, std::string const& section, std::string_vie
 
 bool LoadCsv(relation_store& store, csv_rows const& command, load_record& record)
 {
+	auto defs = store.definition().tables();
+	assert(command.table < defs.size());
+	assert(!defs[command.table].is_grid);
+	if (command.report)
+	{
+		command.report->clear();
+	}
+	std::vector<std::string> const path{SectionSegment(defs[command.table])};
+	auto read = ReadCells(command.text, command.first_line, record, path);
+	return read && LoadCells(store, command, *read, record);
+}
+
+bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& file, load_record& record)
+{
 	// A refusal leaves the report empty, and most refusals here come before
 	// the store sees the load.
 	if (command.report)
@@ -222,7 +235,7 @@ bool LoadCsv(relation_store& store, csv_rows const& command, load_record& record
 	assert(!def.is_grid);
 	if (command.pivoted)
 	{
-		return detail::LoadPivotedCsv(store, command, record);
+		return detail::LoadPivotedCells(store, command, file, record);
 	}
 	std::string const section = SectionSegment(def);
 
@@ -235,12 +248,6 @@ bool LoadCsv(relation_store& store, csv_rows const& command, load_record& record
 	uint32_t const conditionCount = layout.conditionCount;
 
 	std::vector<std::string> const path{section};
-	auto read = detail::csv_text::Read(command.text, command.first_line, command.record_lines, record, path);
-	if (!read)
-	{
-		return false;
-	}
-	detail::csv_text const& file = *read;
 	if (file.rows() == 0)
 	{
 		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(command.first_line), 0,

@@ -33,7 +33,10 @@ public:
 	// The line a row starts on: a quoted cell may run over several.
 	uint32_t line_of_row(size_t row) const { return _rows[row].line; }
 
-protected:
+	// Fills a cell_rows (below the class); the only way to build one.
+	class builder;
+
+private:
 	struct cell_span
 	{
 		uint32_t offset = 0;
@@ -49,6 +52,34 @@ protected:
 	std::string            _text;    // every cell's text, end to end
 	std::vector<cell_span> _cells;
 	std::vector<row_span>  _rows;
+};
+
+// The one way to fill a cell_rows: the reader below builds it from text, and
+// a host that already holds cells (a document's compiled table) builds it row
+// by row. A row is begun, given its cells' text and ended; a row ended with
+// keep == false leaves nothing behind.
+class cell_rows::builder
+{
+public:
+	explicit builder(size_t text_capacity = 0);
+	void BeginRow(uint32_t line);
+	// Text of the cell in progress.
+	void Append(char c);
+	void Append(std::string_view text);
+	void EndCell();
+	// Whether any cell of the row in progress has text.
+	bool RowHasText() const { return _anyText; }
+	void EndRow(bool keep);
+	cell_rows Take() &&;
+
+private:
+	cell_rows _out;
+	bool      _open      = false;
+	bool      _anyText   = false;
+	uint32_t  _rowLine   = 0;
+	size_t    _rowCells  = 0;
+	size_t    _rowText   = 0;
+	size_t    _cellStart = 0;
 };
 
 // Every syntax problem is an Error in record.reading at `path` (the section the

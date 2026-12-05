@@ -1,6 +1,5 @@
 #include "command_text.h"
 #include "csv_cells.h"
-#include "csv_text.h"
 #include "load_entries.h"
 
 #include <cassert>
@@ -19,12 +18,12 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 	std::string const section = SectionSegment(def);
 
 	std::vector<std::string> const path{section};
-	auto read = detail::csv_text::Read(command.text, command.first_line, {}, record, path);
+	auto read = ReadCells(command.text, command.first_line, record, path);
 	if (!read)
 	{
 		return false;
 	}
-	detail::csv_text const& file = *read;
+	cell_rows const& file = *read;
 	if (file.rows() == 0 || file.used_width(0) < 2)
 	{
 		// Comment and blank lines may lead, so the header is the first row's own line.

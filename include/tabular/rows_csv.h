@@ -1,6 +1,7 @@
 #ifndef TABULAR_ROWS_CSV_H
 #define TABULAR_ROWS_CSV_H
 
+#include "tabular/cell_rows.h"
 #include "tabular/relation.h"
 #include <functional>
 #include <optional>
@@ -64,11 +65,6 @@ struct csv_rows
 	bool                      pivoted    = false;     // the table's pivot: keys, then flag headers
 	std::vector<std::string>* flag_names = nullptr;   // filled by a pivoted load: index = bit
 	std::vector<run_note>*    report     = nullptr;   // the load's report (see relation_store); empty on a refusal
-	// When set, record i of text (blank and comment rows are not records)
-	// starts on source line record_lines[i], and first_line is not read: text
-	// compiled from a file names the lines its author wrote. text has as many
-	// records as lines (asserted).
-	std::span<uint32_t const> record_lines;
 };
 
 // True when the rows were loaded. Otherwise the table is untouched and record has
@@ -78,6 +74,12 @@ struct csv_rows
 // refuses of the rows (record.validation, at the rows' lines). The table must be
 // a row table of the store.
 bool LoadCsv(relation_store& store, csv_rows const& command, load_record& record);
+
+// LoadCsv for rows already read: the typing half, with text not read. Each row
+// of cells names its own line (cell_rows::line_of_row), so a document's table,
+// compiled from the author's rows, reports the lines the author wrote;
+// first_line is where the header's absence is reported. Entries as LoadCsv's.
+bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& cells, load_record& record);
 
 // A grid in CSV: the header row's cells after the first are the column keys,
 // each line's first cell its row key, and every other cell one grid cell.

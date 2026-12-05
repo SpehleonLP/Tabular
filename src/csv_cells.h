@@ -93,7 +93,7 @@ void RecordCell(load_record& record, std::string const& section, std::string_vie
 	std::string&& why);
 
 // The pivoted front end of LoadCsv (the table has a pivot).
-bool LoadPivotedCsv(relation_store& store, csv_rows const& command, load_record& record);
+bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows const& file, load_record& record);
 
 }
 

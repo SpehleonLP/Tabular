@@ -68,7 +68,6 @@ set(TABULAR_HEADERS
 	src/document_sections.h
 	src/document_header.h
 	src/sexpr.h
-	src/csv_text.h
 	src/float_text.h
 	src/layout.h
 	src/machine_internal.h

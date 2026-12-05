@@ -1,11 +1,11 @@
-#include "csv_text.h"
+#include "tabular/cell_rows.h"
 
 #include "Support/strings.h"
 
 #include <algorithm>
 #include <cassert>
 
-namespace tabular::detail
+namespace tabular
 {
 
 namespace
@@ -31,8 +31,8 @@ std::string_view Trim(std::string_view text)
 
 }
 
-std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_line, std::span<uint32_t const> record_lines,
-	load_record& record, std::span<std::string const> path)
+std::optional<cell_rows> ReadCells(std::string_view text, uint32_t first_line, load_record& record,
+	std::span<std::string const> path)
 {
 	// A BOM is the editor's, not the first column's name. Unicode is left as
 	// written: a Hash column must hash the bytes a script literal hashes.
@@ -41,32 +41,21 @@ std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_lin
 		text.remove_prefix(3);
 	}
 
-	csv_text out;
-	out._text.reserve(text.size());
+	cell_rows::builder out(text.size());
 	size_t   pos       = 0;
 	size_t   lineStart = 0;   // where the line `line` begins in text, for a problem's column
 	uint32_t line      = first_line;
 	bool     whole     = true;
-	// A problem at text[at]. Text compiled from a file has no columns of its own
-	// and names the record in progress by the line its author wrote.
+	// A problem at text[at], whose line starts at atLine.
 	auto problem = [&](uint32_t where, size_t atLine, size_t at, char const* what)
 	{
 		whole = false;
-		if (record_lines.empty())
-		{
-			PushEntry(record.reading, load_severity::Error, path, static_cast<int>(where), static_cast<int>(at - atLine + 1), std::string(what));
-		}
-		else
-		{
-			size_t const index = std::min(out._rows.size(), record_lines.size() - 1);
-			PushEntry(record.reading, load_severity::Error, path, static_cast<int>(record_lines[index]), 0, std::string(what));
-		}
+		PushEntry(record.reading, load_severity::Error, path, static_cast<int>(where), static_cast<int>(at - atLine + 1), std::string(what));
 	};
 	while (pos < text.size())
 	{
 		uint32_t const rowLine  = line;
-		uint32_t const first    = static_cast<uint32_t>(out._cells.size());
-		bool           anyText  = false;
+		out.BeginRow(rowLine);
 		bool           comment  = false;
 		bool           rowEnded = false;
 		size_t         cellIndex = 0;
@@ -82,7 +71,6 @@ std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_lin
 			{
 				comment = true;
 			}
-			cell_span span{static_cast<uint32_t>(out._text.size()), 0};
 			if (!comment && pos < text.size() && text[pos] == '"')
 			{
 				uint32_t const opened      = line;
@@ -102,7 +90,7 @@ std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_lin
 					{
 						if (pos < text.size() && text[pos] == '"')
 						{
-							out._text.push_back('"');
+							out.Append('"');
 							++pos;
 							continue;
 						}
@@ -113,7 +101,7 @@ std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_lin
 						++line;
 						lineStart = pos;
 					}
-					out._text.push_back(c);
+					out.Append(c);
 				}
 				while (pos < text.size() && IsBlank(text[pos]))
 				{
@@ -143,11 +131,9 @@ std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_lin
 						"a cell that is not quoted holds '\"'; a cell holding quotes is quoted whole, each quote inside written twice");
 				}
 				pos = end;
-				out._text.append(raw);
+				out.Append(raw);
 			}
-			span.size = static_cast<uint32_t>(out._text.size()) - span.offset;
-			anyText   = anyText || span.size > 0;
-			out._cells.push_back(span);
+			out.EndCell();
 			++cellIndex;
 			if (pos < text.size() && text[pos] == ',')
 			{
@@ -165,31 +151,68 @@ std::optional<csv_text> csv_text::Read(std::string_view text, uint32_t first_lin
 		}
 		// A comment row, and a blank one (a spreadsheet writes an empty row as
 		// its separators), are not rows.
-		if (comment || !anyText)
-		{
-			out._text.resize(out._cells[first].offset);
-			out._cells.resize(first);
-			continue;
-		}
-		out._rows.push_back(row_span{first, static_cast<uint32_t>(out._cells.size()) - first, rowLine});
+		out.EndRow(!comment && out.RowHasText());
 	}
 	if (!whole)
 	{
 		return std::nullopt;
 	}
-	// The document reader compiles the text and its lines from the same records.
-	assert(record_lines.empty() || out._rows.size() == record_lines.size());
-	for (size_t r = 0; r < record_lines.size(); ++r)
-	{
-		out._rows[r].line = record_lines[r];
-	}
-	return out;
+	return std::move(out).Take();
 }
 
-}
-
-namespace tabular
+cell_rows::builder::builder(size_t text_capacity)
 {
+	_out._text.reserve(text_capacity);
+}
+
+void cell_rows::builder::BeginRow(uint32_t line)
+{
+	assert(!_open);
+	_open      = true;
+	_rowLine   = line;
+	_rowCells  = _out._cells.size();
+	_rowText   = _out._text.size();
+	_cellStart = _rowText;
+	_anyText   = false;
+}
+
+void cell_rows::builder::Append(char c)
+{
+	_out._text.push_back(c);
+}
+
+void cell_rows::builder::Append(std::string_view text)
+{
+	_out._text.append(text);
+}
+
+void cell_rows::builder::EndCell()
+{
+	assert(_open);
+	cell_span const span{static_cast<uint32_t>(_cellStart), static_cast<uint32_t>(_out._text.size() - _cellStart)};
+	_anyText   = _anyText || span.size > 0;
+	_cellStart = _out._text.size();
+	_out._cells.push_back(span);
+}
+
+void cell_rows::builder::EndRow(bool keep)
+{
+	assert(_open);
+	_open = false;
+	if (!keep)
+	{
+		_out._text.resize(_rowText);
+		_out._cells.resize(_rowCells);
+		return;
+	}
+	_out._rows.push_back(row_span{static_cast<uint32_t>(_rowCells), static_cast<uint32_t>(_out._cells.size() - _rowCells), _rowLine});
+}
+
+cell_rows cell_rows::builder::Take() &&
+{
+	assert(!_open);
+	return std::move(_out);
+}
 
 size_t cell_rows::used_width(size_t row) const
 {
@@ -209,18 +232,6 @@ std::string_view cell_rows::cell(size_t column, size_t row) const
 	}
 	cell_span const& span = _cells[_rows[row].first + column];
 	return std::string_view(_text).substr(span.offset, span.size);
-}
-
-std::optional<cell_rows> ReadCells(std::string_view text, uint32_t first_line, load_record& record,
-	std::span<std::string const> path)
-{
-	auto read = detail::csv_text::Read(text, first_line, {}, record, path);
-	if (!read)
-	{
-		return std::nullopt;
-	}
-	// csv_text adds only its reader, so the rows it read are all of it.
-	return cell_rows(std::move(*read));
 }
 
 }

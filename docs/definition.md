@@ -1135,7 +1135,7 @@ changed through the table's generation counter (see Generation).
    `std::optional<closure>(text, why)`), which returns the compiled condition, or nothing with `why` set, which the loader records at the cell; that is the whole of Tabular's part in compiling
    conditions (owner, 2026-10-16: expanding Tabular to own this went badly in the first
    version). The function is needed only when a non-blank condition cell appears.
-   **Quoting** (built 2026-10-19, `src/csv_text.h`, one reader for the rows, pivoted and grid
+   **Quoting** (built 2026-10-19, `src/csv_text.cpp`, one reader for the rows, pivoted and grid
    front ends): RFC 4180, as a spreadsheet exports it. A cell holding a comma, a double quote or
    a line break is quoted whole, each quote inside written twice, so `(message food "eat")` is
    saved as `"(message food ""eat"")"` and read back as written. Spaces outside the quotes are

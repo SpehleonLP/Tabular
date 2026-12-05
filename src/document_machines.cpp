@@ -348,7 +348,7 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 	}
 	storage.machines = shared_array<machine_storage>(machineCount);
 	storage.commands = shared_array<create_machine>(machineCount);
-	storage.bodies   = shared_array<csv_text>(machineCount);
+	storage.bodies   = shared_array<cell_rows>(machineCount);
 
 	size_t built = 0;
 	for (section const& section : sections)
@@ -360,7 +360,7 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 		}
 		machine_storage& store = storage.machines[built];
 		create_machine&  out   = storage.commands[built];
-		csv_text&        csv   = storage.bodies[built];
+		cell_rows&       csv   = storage.bodies[built];
 		++built;
 
 		site const at(record, SectionName(header));

@@ -195,10 +195,9 @@ bool LoadDocumentRows(relation_store& store, schema_document const& document, ui
 		}
 		else
 		{
-			csv_rows command{body.table, owner, body.text, body.first_line, condition};
-			command.pivoted      = def.pivot_headers != UINT32_MAX;
-			command.record_lines = body.record_lines;
-			read                 = LoadCsv(store, command, record);
+			csv_rows command{body.table, owner, {}, body.first_line, condition};
+			command.pivoted = def.pivot_headers != UINT32_MAX;
+			read            = LoadCells(store, command, *body.cells, record);
 		}
 		loaded = read && loaded;
 	}

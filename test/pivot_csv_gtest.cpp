@@ -317,17 +317,17 @@ TEST(PivotCsv, APivotedLoadFillsTheReportWithItsOrphans)
 	EXPECT_EQ(report[0].key[0].i, 2);
 }
 
-TEST(PivotCsv, RecordLinesNameTheSourceLine)
+TEST(PivotCsv, CellsOnLinesNameTheSourceLine)
 {
 	relation_store store = StoreFrom(kLookup);
 	uint32_t const lines[] = {10, 40, 41};
-	csv_rows rows{0, 1,
+	auto const cells = CellsOnLines(
 		"label,None,Injured\n"
 		"1,c1_none,c1_injured\n"
-		"notanumber,c2_none,c2_injured\n"};
-	rows.pivoted      = true;
-	rows.record_lines = lines;
-	auto loaded = LoadCsv(store, rows);
+		"notanumber,c2_none,c2_injured\n", lines);
+	csv_rows rows{0, 1};
+	rows.pivoted = true;
+	auto loaded = LoadCells(store, rows, cells);
 	ASSERT_FALSE(loaded.has_value());
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'label'", 41)) << loaded.text();
 }

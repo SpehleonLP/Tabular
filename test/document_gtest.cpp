@@ -24,6 +24,23 @@ static bool Mentions(std::string const& message, std::string_view text)
 namespace
 {
 
+// A document table's compiled rows as plain lines, cells joined by ',' with no quoting: what the
+// compiled cells say, for tests that compare one compilation with another.
+std::string Flat(section_rows const& rows)
+{
+	std::string out;
+	for (size_t r = 0; r < rows.cells->rows(); ++r)
+	{
+		for (size_t c = 0; c < rows.cells->width(r); ++c)
+		{
+			out += c == 0 ? "" : ",";
+			out += rows.cells->cell(c, r);
+		}
+		out += '\n';
+	}
+	return out;
+}
+
 constexpr std::string_view kSpawnPoints = R"(
 [table spawn_points
   (pick none)
@@ -442,7 +459,7 @@ TEST(Document, RowsAreKeptForTablesWithBodies)
 	ASSERT_TRUE(d.has_value()) << d.text();
 	ASSERT_EQ(d->rows().size(), 2u);
 	EXPECT_EQ(d->rows()[0].table, 0u);
-	EXPECT_EQ(d->rows()[0].text, "v\n1\n");
+	EXPECT_EQ(Flat(d->rows()[0]), "v\n1\n");
 	EXPECT_EQ(d->rows()[0].first_line, 2u);
 	EXPECT_EQ(d->rows()[1].table, 2u);
 	EXPECT_EQ(d->rows()[1].first_line, 7u);
@@ -770,14 +787,14 @@ TEST(Document, ARowsLoadIndexNamesItsLine)
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 7, condition_reader())), "");
 	ASSERT_EQ(d->rows().size(), 1u);
-	std::span<uint32_t const> const lines = d->rows()[0].record_lines;
-	ASSERT_EQ(lines.size(), 4u);
+	cell_rows const& lines = *d->rows()[0].cells;
+	ASSERT_EQ(lines.rows(), 4u);
 
 	uint32_t const want[] = {5, 6, 3};   // labels 1, 2, 3 in row order
 	for (size_t row = 0; row < 3; ++row)
 	{
 		size_t const index = store.LoadIndexOf(0, row);
-		EXPECT_EQ(lines[index + 1], want[row]) << "row " << row;
+		EXPECT_EQ(lines.line_of_row(index + 1), want[row]) << "row " << row;
 	}
 }
 
@@ -1494,11 +1511,35 @@ TEST(Document, ACompiledRowRefusalNamesItsSourceLine)
 		"\"2\", \"20,\"\"x\"\"\"\n", "t.tabular");
 	ASSERT_TRUE(d.has_value()) << d.text();
 	ASSERT_EQ(d->rows().size(), 1u);
-	EXPECT_EQ(d->rows()[0].text, "k,v\n1,10\n2,\"20,\"\"x\"\"\"\n") << "cells are re-quoted only where they must be";
+	EXPECT_EQ(d->rows()[0].cells->cell(1, 2), "20,\"x\"");
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
 	EXPECT_TRUE(HasEntryAtLine(loaded.record, 6)) << loaded.text();
+}
+
+// A cell with a comma, a quote and a line break is quoted in the file, and is the same text in the store.
+TEST(Document, AQuotedCellWithACommaAndANewlineReachesTheStoreUnchanged)
+{
+	auto d = ReadDocument("[table t (order k)]\n>k: int, s: string\n1, \"a,b\nc\"\"d\"\n", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	relation_store store(std::move(d->tables));
+	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
+	ASSERT_EQ(store.RowCount(0), 1u);
+	EXPECT_EQ(std::string_view(store.StringAt(0, 0, 1)), "a,b\nc\"d");
+}
+
+// The column is named as well as the line, for a cell the author wrote, a star copy and a fragment's.
+TEST(Document, ACompiledCellErrorNamesTheAuthorsLineAndColumn)
+{
+	auto d = ReadDocument("[table t (domain mode idle walk) (order mode)]\n>mode, n: int\n# a note\n*, many\n"
+		"[fragment t]\nmode, n\nidle, few\n", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	relation_store store(std::move(d->tables));
+	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "table t", "'n'", 4)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "table t", "'n'", 7)) << loaded.text();
 }
 
 TEST(Document, TheRemovedOptionsAreUnknown)
@@ -1531,7 +1572,7 @@ TEST(Document, ABlankCellTakesTheColumnDefault)
 		"1, , \n"
 		"2, Hurt, 4, (run) (stop)\n", "t.tabular");
 	ASSERT_TRUE(d.has_value()) << d.text();
-	EXPECT_EQ(d->rows()[0].text, "k,status,n,command\n1,None,3,(idle)\n2,Hurt,4,(run) (stop)\n");
+	EXPECT_EQ(Flat(d->rows()[0]), "k,status,n,command\n1,None,3,(idle)\n2,Hurt,4,(run) (stop)\n");
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	size_t const one = RowOf(store, cell::Integer(1));
@@ -1566,7 +1607,7 @@ TEST(Document, ABlankBandIsTheInputsWholeRange)
 	ASSERT_TRUE(written.has_value()) << written.text();
 	// A store reads no band cell back, so the compiled rows are compared: the
 	// blank compiles to what the author could have written.
-	EXPECT_EQ(blank->rows()[0].text, written->rows()[0].text);
+	EXPECT_EQ(Flat(blank->rows()[0]), Flat(written->rows()[0]));
 	relation_store a(std::move(blank->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(a, *blank, 1, condition_reader())), "");
 	EXPECT_EQ(a.Value(0, RowOf(a, cell::Integer(3)), 2).i, 30);
@@ -1584,7 +1625,7 @@ TEST(Document, ABlankEdgeIsStillNoEdge)
 {
 	auto d = ReadDocument("[table t (input x double 0..1) (pick all)]\nk: int, ^x\n1,\n", "t.tabular");
 	ASSERT_TRUE(d.has_value()) << d.text();
-	EXPECT_EQ(d->rows()[0].text, "k,x\n1,\n");
+	EXPECT_EQ(Flat(d->rows()[0]), "k,x\n1,\n");
 	relation_store store(std::move(d->tables));
 	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
 	EXPECT_EQ(store.RowCount(0), 1u) << "the loader reads a blank edge cell as no edge";
@@ -1601,7 +1642,7 @@ std::string CompiledOf(std::string_view text)
 	{
 		return "refused: " + d.text();
 	}
-	return d->rows().empty() ? std::string("no rows") : std::string(d->rows()[0].text);
+	return d->rows().empty() ? std::string("no rows") : std::string(Flat(d->rows()[0]));
 }
 
 // What a best pick of table 0 answers in column 2, keyed on mode with one
@@ -1812,7 +1853,7 @@ walk,0..1,0..1,walk,(hold)
 	ASSERT_TRUE(b.has_value()) << b.text();
 	EXPECT_EQ(Describe(a->tables), Describe(b->tables));
 	ASSERT_EQ(a->rows().size(), 1u);
-	EXPECT_EQ(a->rows()[0].text, b->rows()[0].text);
+	EXPECT_EQ(Flat(a->rows()[0]), Flat(b->rows()[0]));
 
 	relation_store sa(std::move(a->tables));
 	relation_store sb(std::move(b->tables));
