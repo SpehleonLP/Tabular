@@ -104,7 +104,7 @@ A row *holds* when every band contains its input, every edge band was crossed si
 | `all` | Every holding row, in row order | Read-only. Not usable from a machine. |
 | `or` | OR of the `output` flags column over holding rows | 0 when no row holds, so no default row is needed. Read-only. |
 | `weighted` | One row drawn in proportion to a `Double` weight column | No inputs and no conditions. Uses `Draw(seed, site)`. Read-only. |
-| `bridge` | The first holding row in row order | One key, the target. A flags column reading a flags input is a gate (any shared bit holds); one or two gates, and `(pick bridge <gate>)` names the wait gate. A hash column reading a hash input is the `from` condition; blank is any. Answers Hit, Pending or Miss; not proved total. No bands, edges or conditions. Read-only. |
+| `bridge` | The first holding row in row order | One key, the target. A flags column reading a flags input is a gate (any shared bit holds); one or two gates, and `(pick bridge <gate>)` names the wait gate. A hash column reading a hash input is the `from` condition; blank is any. Answers Hit, Pending or Miss; not proved total. Rows from several owners are tried in owner-id order and then row order, so a lower owner id wins where their conditions overlap without being equal. No bands, edges or conditions. Read-only. |
 
 ### Totality: what a best table guarantees
 

@@ -815,9 +815,12 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 	};
 	// Whether b can never be the row that answers once a is tried: a's from is
 	// any or b's, and per non-wait gate a's bits are any, or b's are set and
-	// all among a's. The wait gate must match exactly (or be any in a): a row
-	// that holds but for the wait gate is Pending and names its wait bits, so a
-	// later row with other wait bits still changes the answer.
+	// all among a's. a's wait gate must be any: a row failing only on the wait
+	// gate is Pending, and the last such row names the wait bits, so a covered
+	// row with equal non-blank wait bits could still be that last row when a
+	// row with other wait bits lies between. With a's wait any, a holds
+	// whenever b holds or fails only on the wait gate, so b is never the Hit
+	// or the Pending row.
 	auto covers = [&](size_t a, size_t b)
 	{
 		if (from(a) != 0 && from(a) != from(b))
@@ -830,7 +833,7 @@ bool CheckBridge(check_subject const& subject, std::vector<load_entry>& errors)
 			int64_t const its  = gate(b, g);
 			if (def.gates[g] == def.wait)
 			{
-				if (mine != 0 && mine != its)
+				if (mine != 0)
 				{
 					return false;
 				}

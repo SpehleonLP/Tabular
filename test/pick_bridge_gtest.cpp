@@ -470,12 +470,42 @@ TEST(PickBridgeLoad, ACoveredRowWithOtherWaitBitsLoadsAndIsPending)
 	EXPECT_EQ(a.wait_bits, 1u);
 }
 
-TEST(PickBridgeLoad, ARowWithTheSameWaitBitsAsAnEarlierCoveringRowIsRefused)
+TEST(PickBridgeLoad, ARowWithTheSameNonBlankWaitBitsAsAnEarlierRowLoads)
+{
+	relation_store store = LoadedBridge("run,0,1,walk,()\nrun,2,1,walk,()\n");
+	EXPECT_EQ(Ask(store, "run", 0, 0, "walk").outcome, bridge_outcome::Pending);
+}
+
+TEST(PickBridgeLoad, ARowBetweenTwoEqualWaitRowsKeepsTheLaterOneAlive)
+{
+	relation_store store = LoadedBridge(
+		",0,1,walk,()\n"
+		"run,0,2,walk,()\n"
+		",0,1,walk,()\n");
+	bridge_answer const a = Ask(store, "run", 0, 0, "walk");
+	EXPECT_EQ(a.outcome, bridge_outcome::Pending);
+	EXPECT_EQ(a.row, 2u);
+	EXPECT_EQ(a.wait_bits, 1u);
+}
+
+TEST(PickBridge, ARowOfALowerOwnerWinsWhereConditionsOverlapWithoutBeingEqual)
 {
 	relation_store store = StoreOfBridge();
-	auto loaded = LoadBridge(store, "run,0,1,walk,()\nrun,2,1,walk,()\n");
-	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "never picked", 3)) << loaded.text();
+	ASSERT_TRUE(LoadBridge(store, "run,3,0,walk,()\n", 2).has_value());
+	ASSERT_TRUE(LoadBridge(store, "run,6,0,walk,()\n", 1).has_value());
+	bridge_answer const a = Ask(store, "run", 2, 0, "walk");
+	EXPECT_EQ(a.outcome, bridge_outcome::Hit);
+	EXPECT_EQ(store.OwnerOf(0, a.row), 1u);
+}
+
+TEST(PickBridge, AQueryFromOfZeroMatchesOnlyBlankFromRows)
+{
+	relation_store store = LoadedBridge("run,0,0,walk,()\n,0,0,walk,()\n");
+	cell const keys[]   = {cell::Integer(Hash("walk"))};
+	cell const inputs[] = {cell::Integer(0), cell::Integer(0), cell::Integer(0)};
+	bridge_answer const a = PickBridge(*store.Version(0), pick_query{keys, inputs});
+	EXPECT_EQ(a.outcome, bridge_outcome::Hit);
+	EXPECT_EQ(a.row, 1u);
 }
 
 TEST(PickBridgeLoad, AnEarlierRowWithNoWaitBitsKillsALaterOne)
