@@ -163,7 +163,7 @@ struct reload_log
 host_binding TaggedHost(reload_log& log, std::string tag, bool integerThreat = false)
 {
 	host_binding host;
-	host.resolve = [integerThreat](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [integerThreat](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
 		if (name == "energy")
 		{
@@ -185,7 +185,8 @@ host_binding TaggedHost(reload_log& log, std::string tag, bool integerThreat = f
 		{
 			return input_getter{&ReadEvent};
 		}
-		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+		why = cc(std::string("no wire named '"), name, "'");
+		return std::nullopt;
 	};
 	host.report = [&log, tag](uint64_t, uint32_t, size_t, ErrorContext const&)
 	{
@@ -295,7 +296,7 @@ struct reload_world
 	}
 
 	// The first document's machine prepared against the store as it is now.
-	tl::expected<counted_ptr<Machine const>, ErrorContext> Prepared(std::string_view source = {})
+	outcome<counted_ptr<Machine const>> Prepared(std::string_view source = {})
 	{
 		if (!source.empty())
 		{
@@ -304,7 +305,8 @@ struct reload_world
 		schema_document const& doc = source.empty() ? *documents.front() : *documents.back();
 		if (doc.machines().empty())
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "the document has no machine"));
+			ADD_FAILURE() << "the document has no machine";
+			return {};
 		}
 		return Prepare(doc.machines()[0], store);
 	}
@@ -1163,7 +1165,7 @@ TEST(MachineBridge, ABridgeStateWithNoRowsIsRefusedByTheMachinesProof)
 	w.Load(1, kWalkerEnterRows);
 	auto prepared = w.Prepared();
 	std::string const refusal = RefusalOf(prepared);
-	EXPECT_TRUE(Mentions(refusal, "machine 'walker' step clause 0")) << refusal;
+	EXPECT_TRUE(Mentions(refusal, "step clause 0")) << refusal;
 	EXPECT_TRUE(Mentions(refusal, "the key is in the clause's domain")) << refusal;
 }
 

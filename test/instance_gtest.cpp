@@ -11,6 +11,7 @@
 #include "tabular/rows_csv.h"
 #include "cityhash/src/city.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -117,7 +118,7 @@ cell ReadMessage(void*, void const* self, ErrorContext*)
 host_binding HostGetters()
 {
 	host_binding host;
-	host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
 		static std::map<std::string_view, cell (*)(void*, void const*, ErrorContext*)> const reads = {
 			{"energy", &ReadEnergy}, {"threat", &ReadThreat}, {"t", &ReadT}, {"food_near", &ReadFoodNear},
@@ -125,7 +126,8 @@ host_binding HostGetters()
 		auto found = reads.find(name);
 		if (found == reads.end())
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+			why = cc(std::string("no wire named '"), name, "'");
+			return std::nullopt;
 		}
 		return input_getter{found->second, nullptr, nullptr};
 	};
@@ -563,14 +565,15 @@ void ReleaseLogged(void* data)
 host_binding LoggedGetters(getter_log& log, std::string_view refuse = {})
 {
 	host_binding host;
-	host.resolve = [&log, refuse, inner = HostGetters()](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [&log, refuse, inner = HostGetters()](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
 		log.resolved.emplace_back(name);
 		if (name == refuse)
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "the host has no wire for it"));
+			why = "the host has no wire for it";
+			return std::nullopt;
 		}
-		auto getter = inner.resolve(name);
+		auto getter = inner.resolve(name, why);
 		if (getter)
 		{
 			getter->data    = &log;
@@ -602,42 +605,49 @@ TEST(MachineBind, ResolvesEveryInputOnceInDeclarationOrder)
 	EXPECT_EQ(log.released, 2) << "each getter released once, with the last holder of the binding";
 }
 
+namespace
+{
+
+// The file line of the first place text has needle, 1-based.
+uint32_t LineOf(std::string_view text, std::string_view needle)
+{
+	return uint32_t(std::count(text.begin(), text.begin() + text.find(needle), '\n')) + 1;
+}
+
+}
+
 TEST(MachineBind, AnInputTheHostCannotSupplyIsRefusedAndTheGettersReleased)
 {
 	machine_fixture f = Grazer();
 	ASSERT_TRUE(f.machine);
 	getter_log log;
-	auto bound = Bind(f.machine, LoggedGetters(log, "threat"));
-	std::string const error = RefusalOf(bound);
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' input 'threat'")) << error;
-	EXPECT_TRUE(Mentions(error, "the host has no wire for it")) << error;
+	auto       bound = Bind(f.machine, LoggedGetters(log, "threat"));
+	EXPECT_FALSE(bound);
+	EXPECT_EQ(ErrorCount(bound.record, "validation"), 1u) << bound.text();
+	EXPECT_TRUE(HasErrorAtLine(bound.record, "validation", "the host has no wire for it", LineOf(kGrazer, "[machine grazer")))
+		<< bound.text();
+	ASSERT_EQ(bound.record.validation.size(), 1u);
+	EXPECT_EQ(bound.record.validation[0].path, (std::vector<std::string>{"machine grazer", "input threat"}));
 	EXPECT_EQ(log.released, 1) << "energy's getter, returned before the refusal";
 }
 
-TEST(MachineBind, AGetterWithNoReadIsRefused)
+TEST(MachineBind, EveryInputTheHostCannotSupplyIsAnEntry)
 {
 	machine_fixture f = Grazer();
 	ASSERT_TRUE(f.machine);
-	int        released = 0;
 	host_binding host;
-	host.resolve = [&released](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
-		return input_getter{nullptr, &released, [](void* d) { ++*static_cast<int*>(d); }};
+		why = cc(std::string("no wire for '"), name, "'");
+		return std::nullopt;
 	};
-	std::string const error = RefusalOf(Bind(f.machine, std::move(host)));
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' input 'energy'")) << error;
-	EXPECT_TRUE(Mentions(error, "the host returned a getter with no read function")) << error;
-	EXPECT_EQ(released, 1) << "a refused getter is adopted too";
-}
-
-TEST(MachineBind, AMissingResolverOrMachineIsRefused)
-{
-	machine_fixture f = Grazer();
-	ASSERT_TRUE(f.machine);
-	std::string const noResolver = RefusalOf(Bind(f.machine, host_binding{}));
-	EXPECT_TRUE(Mentions(noResolver, "machine 'grazer' has inputs, and the host binding has no resolve")) << noResolver;
-	std::string const noMachine = RefusalOf(Bind(counted_ptr<Machine const>(), HostGetters()));
-	EXPECT_TRUE(Mentions(noMachine, "Bind was given no machine")) << noMachine;
+	auto bound = Bind(f.machine, std::move(host));
+	EXPECT_FALSE(bound);
+	ASSERT_EQ(bound.record.validation.size(), 2u) << bound.text();
+	EXPECT_EQ(bound.record.validation[0].path, (std::vector<std::string>{"machine grazer", "input energy"}));
+	EXPECT_EQ(bound.record.validation[1].path, (std::vector<std::string>{"machine grazer", "input threat"}));
+	EXPECT_EQ(bound.record.validation[0].text, "no wire for 'energy'");
+	EXPECT_EQ(bound.record.validation[1].text, "no wire for 'threat'");
 }
 
 // ---- Step: the next vector, clause order, holds -------------------------------------
@@ -1521,7 +1531,7 @@ cell ReadProbe(void* data, void const*, ErrorContext* error_out)
 host_binding ProbeHost(input_probe& probe, bool lazy, int& reports)
 {
 	host_binding host;
-	host.resolve = [&probe, lazy](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [&probe, lazy](std::string_view, std::string&) -> std::optional<input_getter>
 	{
 		return input_getter{&ReadProbe, &probe, nullptr, lazy};
 	};
@@ -1967,7 +1977,7 @@ TEST(InputScope, OutOfScopeHoldsAndSpendsNoReport)
 	input_probe  probe;
 	int          reports = 0;
 	host_binding scoped  = ProbeHost(probe, false, reports);
-	scoped.resolve = [&probe](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	scoped.resolve = [&probe](std::string_view, std::string&) -> std::optional<input_getter>
 	{
 		return input_getter{&ReadProbe, &probe, nullptr, false, &ProbeInScope};
 	};

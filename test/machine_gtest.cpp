@@ -113,6 +113,12 @@ outcome<schema_document> Document(std::string_view tables, std::string_view mach
 	return ReadDocument(std::string(tables) + std::string(machines), "grazer.tabular");
 }
 
+// The file line of the first place text has needle, 1-based.
+uint32_t LineOf(std::string_view text, std::string_view needle)
+{
+	return uint32_t(std::count(text.begin(), text.begin() + text.find(needle), '\n')) + 1;
+}
+
 std::string Without(std::string_view text, std::string_view line)
 {
 	std::string out(text);
@@ -263,7 +269,7 @@ TEST(GrazerMachine, AStateMemberWithNoRunIsRefused)
 	// Entry answers for sleep, so the brain is what is missing it.
 	grazer_fixture f(Parsed(kGrazerTables, machines), kBrainRows, std::string(kEnterRows) + "sleep, (anim sleep)\n");
 	std::string const error = RefusalOf(Prepare(f.Definition(), f.store));
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' step clause 0 (table 'grazer_brain')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 0 (table 'grazer_brain')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'grazer_brain' key (" + H("sleep") + ", ")) << error;
 	EXPECT_TRUE(Mentions(error, "no row has this key, and the key is in the clause's domain")) << error;
 }
@@ -273,8 +279,32 @@ TEST(GrazerMachine, TheEntryClauseIsProvedOverTheMembersToo)
 	grazer_fixture f(Parsed(kGrazerTables, kGrazerMachine), kBrainRows,
 		Without(kEnterRows, "walk,  (anim walk)\n"));
 	std::string const error = RefusalOf(Prepare(f.Definition(), f.store));
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' entry clause 0 (table 'grazer_enter')")) << error;
+	EXPECT_TRUE(Mentions(error, "entry clause 0 (table 'grazer_enter')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'grazer_enter' key (" + H("walk") + ") has no row with no script condition")) << error;
+}
+
+// Prepare names every clause it cannot prove, each at its own line, not the first.
+TEST(GrazerMachine, EveryClausePrepareCannotProveIsAnEntryAtItsLine)
+{
+	std::string const machines = Replace(kGrazerMachine, "(members idle walk eat panic)",
+		"(members idle walk eat panic sleep)");
+	std::string const text = std::string(kGrazerTables) + machines;
+	grazer_fixture    f(Parsed(kGrazerTables, machines), kBrainRows, kEnterRows);
+	auto              machine = Prepare(f.Definition(), f.store);
+	EXPECT_FALSE(machine.has_value());
+	uint32_t const entry = LineOf(text, "entry,grazer_enter");
+	uint32_t const step  = LineOf(text, "step,grazer_brain");
+	EXPECT_TRUE(HasErrorAtLine(machine.record, "validation", "table 'grazer_enter' key (" + H("sleep") + ")", entry))
+		<< machine.text();
+	EXPECT_TRUE(HasErrorAtLine(machine.record, "validation", "table 'grazer_brain' key (" + H("sleep") + ", ", step))
+		<< machine.text();
+	EXPECT_TRUE(HasErrorAtSegment(machine.record, "validation", "has no row", "entry clause 0 (table 'grazer_enter')"));
+	EXPECT_TRUE(HasErrorAtSegment(machine.record, "validation", "has no row", "step clause 0 (table 'grazer_brain')"));
+	for (load_entry const& each : machine.record.validation)
+	{
+		EXPECT_EQ(each.path.front(), "machine grazer");
+		EXPECT_TRUE(each.line == entry || each.line == step) << each.line;
+	}
 }
 
 TEST(GrazerMachine, AClauseNamingALaterClauseIsRefusedAtDefinitionBuild)
@@ -301,7 +331,7 @@ TEST(GrazerMachine, ANextStateThatIsNotAMemberIsRefused)
 		"panic, calm,    0..1,    0,    ,            sleep");
 	grazer_fixture    f(Parsed(kGrazerTables, kGrazerMachine), brain, kEnterRows);
 	std::string const error = RefusalOf(Prepare(f.Definition(), f.store));
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' step clause 0 (table 'grazer_brain')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 0 (table 'grazer_brain')")) << error;
 	EXPECT_TRUE(Mentions(error, "sets state column 'mode' from column 'next' to " + H("sleep")
 		+ ", which is not one of its members")) << error;
 }
@@ -390,7 +420,7 @@ TEST(MachinePrepare, AValueAnEarlierClauseAnswersWithNoRunIsRefused)
 	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,mood\ncalm,happy\nalert,tense\n"})), "(accepted)");
 	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{1, 1, "mood,next\nhappy,calm\n"})), "(accepted)");
 	std::string const error = RefusalOf(Prepare(doc->machines()[0], store));
-	EXPECT_TRUE(Mentions(error, "machine 'chain' step clause 1 (table 'react')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 1 (table 'react')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'react' key (" + H("tense")
 		+ ") has no row with no script condition; no row has this key, and the key is in the clause's domain")) << error;
 }
@@ -494,6 +524,54 @@ TEST(MachineDefinition, TheGrazerIsWellFormed)
 	ASSERT_EQ(m.entry.size(), 1u);
 	EXPECT_EQ(m.entry[0].emit, "command");
 	EXPECT_EQ(RefusalOf(CheckMachine(m, doc->tables)), "(accepted)");
+}
+
+TEST(MachineDefinition, ItCarriesTheLinesAMachineAndItsClausesWereWrittenOn)
+{
+	std::string const text = std::string(kGrazerTables) + std::string(kGrazerMachine);
+	auto              doc  = ReadDocument(text, "grazer.tabular");
+	ASSERT_TRUE(doc.has_value()) << RefusalOf(doc);
+	create_machine const& m = doc->machines()[0];
+	EXPECT_EQ(m.line, LineOf(text, "[machine grazer"));
+	ASSERT_EQ(m.entry.size(), 1u);
+	EXPECT_EQ(m.entry[0].line, LineOf(text, "entry,grazer_enter"));
+	ASSERT_EQ(m.step.size(), 1u);
+	EXPECT_EQ(m.step[0].line, LineOf(text, "step,grazer_brain"));
+}
+
+// Every clause that does not hold is an entry on its own line, and a clause reading a clause already
+// refused adds none.
+TEST(MachineDefinition, EveryBadClauseIsAnEntryAtItsLineAndItsReadersAddNone)
+{
+	std::string machines = Replace(kGrazerMachine, "entry,grazer_enter,mode=state.mode,", "entry,grazer_enter,mood=state.mode,");
+	machines             = Replace(machines, "mode=next,,", "mode=nxt,,\nstep,tally,level=clause.0.next,,,,");
+	std::string const text = std::string(kGrazerTables) + machines;
+	auto              doc  = ReadDocument(text, "grazer.tabular");
+	EXPECT_FALSE(doc.has_value());
+	ASSERT_EQ(doc.record.validation.size(), 2u) << doc.text();
+	load_entry const& entry = doc.record.validation[0];
+	load_entry const& step  = doc.record.validation[1];
+	EXPECT_EQ(entry.path, (std::vector<std::string>{"machine grazer", "entry clause 0 (table 'grazer_enter')"}));
+	EXPECT_EQ(entry.line, LineOf(text, "entry,grazer_enter"));
+	EXPECT_NE(entry.text.find("where names column 'mood'"), std::string::npos) << entry.text;
+	EXPECT_EQ(step.path, (std::vector<std::string>{"machine grazer", "step clause 0 (table 'grazer_brain')"}));
+	EXPECT_EQ(step.line, LineOf(text, "step,grazer_brain"));
+	EXPECT_NE(step.text.find("set reads column 'nxt'"), std::string::npos) << step.text;
+}
+
+TEST(MachineDefinition, EveryBadInputAndStateColumnIsAnEntryAtTheMachinesLine)
+{
+	std::string machines = Replace(kGrazerMachine, "(input energy double 0..1)", "(input energy hash)\n  (input energy double 0..1)");
+	machines             = Replace(machines, "(initial idle))", "(initial walk))\n  (state mode int (initial 0))");
+	std::string const text = std::string(kGrazerTables) + machines;
+	auto              doc  = ReadDocument(text, "grazer.tabular");
+	EXPECT_FALSE(doc.has_value());
+	uint32_t const line = LineOf(text, "[machine grazer");
+	EXPECT_TRUE(HasErrorAtLine(doc.record, "validation", "state column 'mode' is declared twice", line)) << doc.text();
+	EXPECT_TRUE(HasErrorAtLine(doc.record, "validation", "input 'energy' is declared twice", line)) << doc.text();
+	EXPECT_TRUE(HasErrorAtSegment(doc.record, "validation", "declared twice", "state mode")) << doc.text();
+	EXPECT_TRUE(HasErrorAtSegment(doc.record, "validation", "declared twice", "input energy")) << doc.text();
+	EXPECT_EQ(ErrorCount(doc.record, "validation"), 2u) << doc.text();
 }
 
 TEST(MachineDefinition, ReadSchemaRefusesADocumentWithMachines)
@@ -702,7 +780,7 @@ TEST(GrazerMachine, AClauseReachingARunTheLoadNeverProvedIsRefused)
 		"eat,       ,    0..1,    1,    ,            idle");
 	grazer_fixture    f(Parsed(tables, kGrazerMachine), brain, kEnterRows);
 	std::string const error = RefusalOf(Prepare(f.Definition(), f.store));
-	EXPECT_TRUE(Mentions(error, "machine 'grazer' step clause 0 (table 'grazer_brain')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 0 (table 'grazer_brain')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'grazer_brain' key (" + H("eat") + ", " + std::string("0")
 		+ "): energy 0 has no row with no flags and no script condition; its first row is owner 1's row with key ("
 		+ H("eat") + ", " + std::string("0") + "), flags 1, energy 0..1")) << error;
@@ -939,7 +1017,7 @@ TEST(MachinePrepare, AWeightedClauseTupleWithNoRunIsRefused)
 	relation_store store(std::move(doc->tables));
 	ASSERT_EQ(RefusalOf(LoadCsv(store, csv_rows{0, 1, "mode,w,next\nidle,1,walk\nidle,3,idle\n"})), "(accepted)");
 	std::string const error = RefusalOf(Prepare(doc->machines()[0], store));
-	EXPECT_TRUE(Mentions(error, "machine 'drift' step clause 0 (table 'wander')")) << error;
+	EXPECT_TRUE(Mentions(error, "step clause 0 (table 'wander')")) << error;
 	EXPECT_TRUE(Mentions(error, "table 'wander' key (" + H("walk")
 		+ ") has no row to draw; no row has this key, and the key is in the clause's domain")) << error;
 }
@@ -990,7 +1068,7 @@ TEST(Machine, AnIntInputFeedsABand)
 	auto prepared = Prepare(doc->machines()[0], store);
 	ASSERT_TRUE(prepared.has_value()) << RefusalOf(prepared);
 	host_binding host;
-	host.resolve = [](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view, std::string&) -> std::optional<input_getter>
 	{
 		return input_getter{&ReadPending, nullptr, nullptr};
 	};
@@ -1027,7 +1105,7 @@ TEST(Machine, AnIntInputBeyondFloatPrecisionHasNoValueAndReportsOnce)
 	ASSERT_TRUE(prepared.has_value()) << RefusalOf(prepared);
 	int          reports = 0;
 	host_binding host;
-	host.resolve = [](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view, std::string&) -> std::optional<input_getter>
 	{
 		return input_getter{&ReadPending, nullptr, nullptr};
 	};
@@ -1131,9 +1209,10 @@ struct exit_fixture
 		}
 		machine = *prepared;
 		host_binding host;
-		host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+		host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+			why = cc(std::string("no wire named '"), name, "'");
+			return std::nullopt;
 		};
 		host.report = [](uint64_t, uint32_t, size_t, ErrorContext const&) {};
 		auto bound = Bind(machine, std::move(host));
@@ -1263,9 +1342,10 @@ struct table_machine
 		}
 		machine = *prepared;
 		host_binding host;
-		host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+		host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+			why = cc(std::string("no wire named '"), name, "'");
+			return std::nullopt;
 		};
 		host.report = [this](uint64_t, uint32_t, size_t, ErrorContext const&) { ++reports; };
 		auto bound = Bind(machine, std::move(host));
@@ -1350,7 +1430,7 @@ TEST(BridgeTable, ARowFromAValueToItselfIsRefused)
 {
 	table_machine dead(kBridgeTables, kBridgeMachine, BridgeRows("from,to,command\na,b,(cross a b)\nb,b,(stay b)\n"));
 	EXPECT_FALSE(dead.machine);
-	EXPECT_TRUE(Mentions(dead.refusal, "machine 'door' bridge clause 0 (table 'cross')")) << dead.refusal;
+	EXPECT_TRUE(Mentions(dead.refusal, "bridge clause 0 (table 'cross')")) << dead.refusal;
 	EXPECT_TRUE(Mentions(dead.refusal, "table 'cross' row 1")) << dead.refusal;
 	EXPECT_TRUE(Mentions(dead.refusal, "bridges state column 'mode' from a value to itself")) << dead.refusal;
 
@@ -1364,7 +1444,7 @@ TEST(BridgeTable, OnlyABridgeTableIsExcusedFromTotality)
 	std::string const asExit = Replace(kBridgeMachine, "bridge,cross,from=left.mode", "exit,cross,from=state.mode");
 	table_machine partial(kBridgeTables, asExit, BridgeRows());
 	EXPECT_FALSE(partial.machine);
-	EXPECT_TRUE(Mentions(partial.refusal, "machine 'door' exit clause 1 (table 'cross')")) << partial.refusal;
+	EXPECT_TRUE(Mentions(partial.refusal, "exit clause 1 (table 'cross')")) << partial.refusal;
 
 	table_machine bridged(kBridgeTables, kBridgeMachine, BridgeRows());
 	EXPECT_TRUE(bridged.machine) << "the control: as a bridge it may miss. " << bridged.refusal;
@@ -1440,7 +1520,7 @@ TEST(StayingCommand, ARowThatAlwaysChangesItsColumnMayNotCarryACommand)
 {
 	table_machine refused(kDriftTables, kDriftMachine, {"mode,next,command\n,b,()\nc,a,(leave c)\n"});
 	EXPECT_FALSE(refused.machine);
-	EXPECT_TRUE(Mentions(refused.refusal, "machine 'drifter' step clause 0 (table 'drift')")) << refused.refusal;
+	EXPECT_TRUE(Mentions(refused.refusal, "step clause 0 (table 'drift')")) << refused.refusal;
 	EXPECT_TRUE(Mentions(refused.refusal, "table 'drift' row 1")) << refused.refusal;
 	EXPECT_TRUE(Mentions(refused.refusal, "always changes state column 'mode'")) << refused.refusal;
 	EXPECT_TRUE(Mentions(refused.refusal, "move the command to an entry, exit or bridge table")) << refused.refusal;

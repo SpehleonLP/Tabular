@@ -5,6 +5,8 @@
 
 #include "Support/load_record.h"
 #include "tabular/document.h"
+#include "tabular/instance.h"
+#include "tabular/machine.h"
 #include "tabular/relation.h"
 #include "tabular/rows_csv.h"
 
@@ -176,6 +178,39 @@ inline load_outcome LoadDocumentRows(tabular::relation_store& store, tabular::sc
 	if (tabular::LoadDocumentRows(store, document, owner, condition, out.record))
 	{
 		out.value = std::monostate{};
+	}
+	return out;
+}
+
+// CheckMachine, Prepare and Bind with the record they fill kept beside the answer.
+inline load_outcome CheckMachine(tabular::create_machine const& definition, tabular::schema const& tables)
+{
+	load_outcome out;
+	if (tabular::CheckMachine(definition, tables, out.record))
+	{
+		out.value = std::monostate{};
+	}
+	return out;
+}
+
+inline outcome<counted_ptr<tabular::Machine const>> Prepare(tabular::create_machine const& definition,
+	tabular::relation_store const& store, std::vector<tabular::run_note>* report = nullptr)
+{
+	outcome<counted_ptr<tabular::Machine const>> out;
+	if (auto machine = tabular::Prepare(definition, store, report, out.record))
+	{
+		out.value = std::move(machine);
+	}
+	return out;
+}
+
+inline outcome<counted_ptr<tabular::Binding const>> Bind(counted_ptr<tabular::Machine const> const& machine,
+	tabular::host_binding&& host)
+{
+	outcome<counted_ptr<tabular::Binding const>> out;
+	if (auto binding = tabular::Bind(machine, std::move(host), out.record))
+	{
+		out.value = std::move(binding);
 	}
 	return out;
 }

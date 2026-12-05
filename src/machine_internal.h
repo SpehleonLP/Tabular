@@ -12,6 +12,7 @@
 #include <array>
 #include <memory>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -89,15 +90,21 @@ struct state_column
 struct machine_def
 {
 	std::string                                              name;
+	uint32_t                                                 line = 0;   // the machine's bracket; 0 when built by hand
 	shared_array<state_column>                               state;
 	shared_array<input_def>                                  inputs;
 	std::array<shared_array<resolved_clause>, kTriggerCount> lists;
 };
 
-tl::expected<machine_def, ErrorContext> ResolveMachine(create_machine const& definition, schema const& tables);
+// The definition resolved against the schema, or nothing with an entry in record.validation for every
+// input, state column and clause that does not hold.
+std::optional<machine_def> ResolveMachine(create_machine const& definition, schema const& tables, load_record& record);
 
-// Where a refusal is, in the author's terms, for the file reader and the
-// definition build alike: "machine 'grazer' step clause 0 (table 'grazer_brain')".
+// A clause as an entry's path names it: "step clause 0 (table 'grazer_brain')".
+std::string ClauseSegment(size_t list, size_t index, std::string_view table);
+
+// The same under its machine, for a message a running script's failure carries:
+// "machine 'grazer' step clause 0 (table 'grazer_brain')".
 std::string ClausePlace(std::string_view machine, size_t list, size_t index, std::string_view table);
 
 // One clause as Prepare proved it: the version it read and every run of its

@@ -255,7 +255,7 @@ struct effect_log
 host_binding LoggingHost(effect_log& log)
 {
 	host_binding host;
-	host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
 		if (name == "energy")
 		{
@@ -289,7 +289,8 @@ host_binding LoggingHost(effect_log& log)
 		{
 			return input_getter{&ReadSpeed};
 		}
-		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+		why = cc(std::string("no wire named '"), name, "'");
+		return std::nullopt;
 	};
 	host.report = [&log](uint64_t instance, uint32_t table, size_t row, ErrorContext const& error)
 	{
@@ -912,7 +913,7 @@ TEST(HandlerRules, CreateAndCloseReadThePayloadThroughItsGetter)
 	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
 	int reads = 0;
 	host_binding host;
-	host.resolve = [&reads](std::string_view) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [&reads](std::string_view, std::string&) -> std::optional<input_getter>
 	{
 		return input_getter{&ReadNyCounted, &reads};
 	};

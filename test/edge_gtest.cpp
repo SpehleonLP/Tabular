@@ -386,7 +386,7 @@ cell ReadEnergy(void*, void const* self, ErrorContext*)
 host_binding EdgeGetters()
 {
 	host_binding host;
-	host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
 		if (name == "threat")
 		{
@@ -396,7 +396,8 @@ host_binding EdgeGetters()
 		{
 			return input_getter{&ReadEnergy, nullptr, nullptr};
 		}
-		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+		why = cc(std::string("no wire named '"), name, "'");
+		return std::nullopt;
 	};
 	return host;
 }

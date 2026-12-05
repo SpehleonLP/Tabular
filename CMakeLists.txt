@@ -75,6 +75,7 @@ set(TABULAR_HEADERS
 	src/pick_internal.h
 	src/relation_internal.h
 	src/load_entries.h
+	src/load_site.h
 	src/fresh_row_names.h
 	src/table_layout.h
 	src/version_checks.h

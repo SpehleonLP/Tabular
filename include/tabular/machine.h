@@ -83,6 +83,8 @@ struct add_clause
 	// too, and the override falls through on each of those keys, read from the
 	// same source; its own fall-through keys give way first.
 	uint32_t                      overrides = UINT32_MAX;
+	// The file line the clause was written on, which a refusal names; 0 when built by hand.
+	uint32_t                      line      = 0;
 };
 
 // A state column. A hash names one of its members; an int or a double holds
@@ -132,6 +134,9 @@ struct create_machine
 	// changed c. A hit is c's whole transition, so c's exit and entry clauses do
 	// not run; a key tuple with no run is a miss ("no bridge"), not a hold.
 	std::span<add_clause const> bridge;
+	// The file line of the machine's bracket, which a refusal of its state or inputs names; 0 when
+	// built by hand.
+	uint32_t                    line = 0;
 };
 
 // Whether definition is well formed against the schema: every name it uses
@@ -155,7 +160,14 @@ struct create_machine
 // override directly (it reads the coalesced answer through the clause
 // overridden). No rows are read.
 // Prepare checks this first.
-tl::expected<void, ErrorContext> CheckMachine(create_machine const& definition, schema const& tables);
+//
+// Every machine input, state column and clause that fails is an entry in
+// record.validation, at the path {"machine <name>", then "input <name>", "state
+// <name>" or "<list> clause <n> (table '<t>')"} and at the line the definition
+// carries; a clause that reads a clause already refused adds none. A definition
+// whose machine, input or state has no name is a precondition, not a refusal.
+// Returns whether the machine is well formed.
+bool CheckMachine(create_machine const& definition, schema const& tables, load_record& record);
 
 struct machine_access;
 
@@ -210,11 +222,13 @@ private:
 // state.<c>) and its set cell both non-blank and different. A
 // key closed by an overridden clause also takes the values its override's
 // same-named column can answer. Every hash a set can write must be a member of its state column. A
-// refusal names the machine, the clause list and the clause. report, if
-// given, is cleared and, if the machine is accepted, holds every run outside
-// a clause's domain as an orphan, clause by clause in list order.
-tl::expected<counted_ptr<Machine const>, ErrorContext> Prepare(create_machine const& definition,
-	relation_store const& store, std::vector<run_note>* report = nullptr);
+// refusal is an entry in record.validation for each clause that fails, at the
+// path CheckMachine names, and the answer is null; a clause that reads a
+// clause already refused adds none. report, if given, is cleared and, if the
+// machine is accepted, holds every run outside a clause's domain as an orphan,
+// clause by clause in list order.
+counted_ptr<Machine const> Prepare(create_machine const& definition, relation_store const& store,
+	std::vector<run_note>* report, load_record& record);
 
 }
 

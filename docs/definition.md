@@ -374,8 +374,8 @@ source (the two give way level by level, Hierarchy); a clause reading an overrid
 coalesced answer), or reading an overridden column whose override's same-named column has
 another type; a hash state with no members, a duplicate member, or an initial value that is not
 a member. Both the
-file reader and the definition build name a clause the same way: `machine 'grazer' step
-clause 0 (table 'grazer_brain')`. In a file, members
+file reader and the definition build name a clause the same way: the entry's path is the
+machine as written (`machine grazer`), then `step clause 0 (table 'grazer_brain')`. In a file, members
 and literals are hashed as CSV cells are, so within one machine a name hashing to 0 or two names
 with one hash are refused.
 
@@ -437,7 +437,7 @@ in range.
 
 **`Bind(machine, host_binding&&)`** (`tabular/instance.h`) makes a `Binding`: the machine
 plus one `input_getter` per machine input, shared by every instance of an object type and
-held by `counted_ptr`. `host_binding::resolve(name)` is called once per input, in declaration
+held by `counted_ptr`. `host_binding::resolve(name, why)` is called once per input, in declaration
 order, and is the only place a name meets the host: there is no symbol table and no per-step
 lookup. A getter is `{read, data, release}`, like a closure: `read(data, self, error_out)`
 returns the input as a cell (`i` for a hash, flag set or int, `d` for a double), and `self` is
@@ -445,10 +445,11 @@ the host object the instance belongs to, which the host passes to every `CreateI
 `Step` call, so a getter reads that object's own state with one indirect call and no lookup by
 id, and the instance keeps no pointer that a moved host object would leave dangling. The same
 `self` is the `this_in` a row's script condition is tested against. `release` runs once, when
-the binding is dropped. `Bind` refuses, naming the machine and the input, when `resolve` is
-missing (a machine with no inputs needs none), refuses an input, or returns a getter with no
-`read`; it adopts every getter `resolve` returns, so a refusal releases those already
-returned. Every input is a getter's: Tabular has no message concept (see Messages). Emitted commands are not handed to the host but returned (P12; built 2026-10-19,
+the binding is dropped. `resolve(name, why)` answers a getter, or nothing with `why` set; `Bind` records
+each `why` at the machine and the input (and the machine's line) in the caller's `load_record`
+and answers null, after asking every input. A `resolve` the machine needs and a getter with no
+`read` are the host's preconditions. `Bind` adopts every getter `resolve` returns, so a
+refusal releases those already returned. Every input is a getter's: Tabular has no message concept (see Messages). Emitted commands are not handed to the host but returned (P12; built 2026-10-19,
 commands-and-messages spec Part 2): `Step` and `Rebind` return a `std::span<emitted const>`,
 and `instance::Emitted()` is the same span for the last run, which is how creation's commands
 are read. An `emitted` is `{list, table, command}`: the list the clause is in (so a host tells

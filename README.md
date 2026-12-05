@@ -297,7 +297,7 @@ The resulting `Machine` holds the versions it was proved against, so later store
 
 ### `Bind(machine, host_binding)`
 
-`host.resolve(name)` is called once per getter-fed input. It returns an `input_getter`, which is a function pointer, data and a release function. This is the only place a name meets the host.
+`host.resolve(name, why)` is called once per getter-fed input. It returns an `input_getter`, which is a function pointer, data and a release function, or nothing with `why` set to what is wrong with that input. This is the only place a name meets the host.
 
 - `host.report(instance, table, row, error)` is optional. It receives each distinct failure **once per instance**.
 

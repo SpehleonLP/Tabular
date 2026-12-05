@@ -1,6 +1,7 @@
 #include "tabular/instance.h"
 
 #include "layout.h"
+#include "load_site.h"
 #include "machine_internal.h"
 #include "pick_internal.h"
 #include "relation_internal.h"
@@ -189,39 +190,38 @@ uint64_t DrawSite(std::string_view machine, trigger list, uint32_t clause)
 	return (name << 32) | (uint64_t(list) << 24) | (clause & 0xFFFFFFu);
 }
 
-tl::expected<counted_ptr<Binding const>, ErrorContext> Bind(counted_ptr<Machine const> const& machine, host_binding&& host)
+counted_ptr<Binding const> Bind(counted_ptr<Machine const> const& machine, host_binding&& host, load_record& record)
 {
-	if (!machine)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "Bind was given no machine"));
-	}
+	// The host builds the binding it hands in, and the machine is the one Prepare answered.
+	assert(machine);
 	machine_access::Data const& prepared = machine_access::Of(*machine);
 	detail::machine_def const&  def      = prepared.def;
+	assert(def.inputs.empty() || host.resolve);
 	auto data     = std::make_unique<binding_access::Data>();
 	data->machine = machine;
-	if (!def.inputs.empty() && !host.resolve)
-	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "machine '", def.name,
-			"' has inputs, and the host binding has no resolve to supply them"));
-	}
 	// Every getter resolve returns is staged at once, so a refusal below
 	// releases it with the rest when staged is dropped.
 	staged_getters staged;
 	staged.getters.reserve(def.inputs.size());
+	detail::site const at(record, "machine " + def.name);
+	bool               bound = true;
 	for (size_t i = 0; i < def.inputs.size(); ++i)
 	{
 		input_def const& in = def.inputs[i];
-		auto getter = host.resolve(in.name);
+		std::string      why;
+		auto             getter = host.resolve(in.name, why);
 		if (!getter)
 		{
-			return tl::make_unexpected(std::move(getter.error()).with("machine '", def.name, "' input '", in.name, "'"));
+			// The host says what; this says where. Every input is asked, so each that fails is an entry.
+			bound = detail::Fail(at.Under(cc(std::string("input "), in.name)), def.line, why);
+			continue;
 		}
+		assert(getter->read != nullptr);
 		staged.getters.push_back(*getter);
-		if (getter->read == nullptr)
-		{
-			return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, "machine '", def.name, "' input '", in.name,
-				"': the host returned a getter with no read function"));
-		}
+	}
+	if (!bound)
+	{
+		return nullptr;
 	}
 
 	uint32_t              answers = 0;

@@ -13,7 +13,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -58,7 +60,9 @@ struct input_getter
 // What the host supplies to bind a machine.
 //
 // resolve is called once per machine input, at Bind, with the input's name; it is the only
-// place a name meets the host, and there is no symbol table.
+// place a name meets the host, and there is no symbol table. It answers the getter, or nothing
+// with `why` set to what is wrong with that input; Bind records `why` at the machine and the
+// input, and asks every input.
 //
 // report receives each failure that held a clause (P15), once per instance
 // for each (clause, row) whose script condition could not answer, (clause,
@@ -83,7 +87,7 @@ inline constexpr size_t   kNoRow   = SIZE_MAX;
 
 struct host_binding
 {
-	std::function<tl::expected<input_getter, ErrorContext>(std::string_view name)> resolve;
+	std::function<std::optional<input_getter>(std::string_view name, std::string& why)> resolve;
 	std::function<void(uint64_t instance, uint32_t table, size_t row, ErrorContext const& error)> report;
 };
 
@@ -140,12 +144,13 @@ private:
 	mutable std::atomic<int>    _refs{1};
 };
 
-// Binds machine to host: calls host.resolve once per machine input a getter
-// reads, in declaration order. Refused, naming the machine and the input, when
-// resolve is missing, when it refuses an input, or when it returns a getter
-// with no read function. Bind adopts every getter resolve returns, succeed or
-// fail: on a refusal those already returned are released.
-tl::expected<counted_ptr<Binding const>, ErrorContext> Bind(counted_ptr<Machine const> const& machine, host_binding&& host);
+// Binds machine to host: calls host.resolve once per machine input, in declaration
+// order. Null when resolve refuses any input: each refusal is an entry in
+// record.validation at {"machine <name>", "input <name>"}, at the machine's line.
+// The machine and a resolve that supplies its inputs are the caller's. Bind
+// adopts every getter resolve returns, succeed or fail: on a refusal those
+// already returned are released.
+counted_ptr<Binding const> Bind(counted_ptr<Machine const> const& machine, host_binding&& host, load_record& record);
 
 // The draw site of a weighted clause: the machine's name hashed (CityHash32)
 // in the high word, then the clause list (bits 24..31) and the clause's

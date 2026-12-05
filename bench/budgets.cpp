@@ -158,7 +158,7 @@ std::optional<closure> Conditions(std::string_view text, std::string& why)
 host_binding BenchHost()
 {
 	host_binding host;
-	host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
 		if (name == "energy")
 		{
@@ -172,7 +172,8 @@ host_binding BenchHost()
 		{
 			return input_getter{&ReadEvent, nullptr, nullptr};
 		}
-		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+		why = cc(std::string("no wire named '"), name, "'");
+		return std::nullopt;
 	};
 	return host;
 }
@@ -346,12 +347,12 @@ tl::expected<std::unique_ptr<Workload>, ErrorContext> Build(std::string_view sou
 	{
 		return tl::make_unexpected(ErrorContext(ErrorCode::Internal, "the budget document has no machine"));
 	}
-	auto prepared = Prepare(built->document.machines()[0], built->store);
-	if (!prepared)
+	load_record prepareRecord;
+	built->machine = Prepare(built->document.machines()[0], built->store, nullptr, prepareRecord);
+	if (!built->machine)
 	{
-		return tl::make_unexpected(std::move(prepared.error()));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(prepareRecord)));
 	}
-	built->machine = std::move(*prepared);
 	return built;
 }
 
@@ -412,17 +413,18 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 	{
 		for (size_t b = 0; b < binds; ++b)
 		{
-			auto bound = Bind(w.machine, BenchHost());
-			if (!bound)
+			load_record record;
+			if (!Bind(w.machine, BenchHost(), record))
 			{
 				return;
 			}
 		}
 	});
-	auto probe = Bind(w.machine, BenchHost());
+	load_record probeRecord;
+	auto        probe = Bind(w.machine, BenchHost(), probeRecord);
 	if (!probe)
 	{
-		return tl::make_unexpected(std::move(probe.error()));
+		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(probeRecord)));
 	}
 	TABULAR_TRY(r.Add(bindName, bindNs / binds / 1000.0, cc("one Bind of the ", label, ", the fastest of ",
 		sizes.repeats, " runs of ", binds)));
@@ -432,10 +434,11 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 	{
 		for (size_t b = 0; b < count; ++b)
 		{
-			auto bound = Bind(w.machine, BenchHost());
+			load_record record;
+			auto        bound = Bind(w.machine, BenchHost(), record);
 			if (bound)
 			{
-				keptBindings.push_back(std::move(*bound));
+				keptBindings.push_back(std::move(bound));
 			}
 		}
 		return 0;
@@ -448,7 +451,7 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 	TABULAR_TRY(r.Add(cc("bind: ", label, " binding"), *bindingBytes,
 		cc("heap held by one Binding of the ", label, " (its getters, sites, report and rank arrays), malloc overhead included, over 100")));
 
-	Binding const& binding = **probe;
+	Binding const& binding = *probe;
 	std::vector<bench_host> hosts(sizes.instances);
 	for (size_t i = 0; i < hosts.size(); ++i)
 	{
@@ -595,10 +598,11 @@ tl::expected<void, ErrorContext> MeasureBuild(results& r, budget_sizes const& si
 	{
 		for (size_t m = 0; m < count; ++m)
 		{
-			auto prepared = Prepare(brain->document.machines()[0], brain->store);
+			load_record record;
+			auto        prepared = Prepare(brain->document.machines()[0], brain->store, nullptr, record);
 			if (prepared)
 			{
-				keptMachines.push_back(std::move(*prepared));
+				keptMachines.push_back(std::move(prepared));
 			}
 		}
 		return 0;

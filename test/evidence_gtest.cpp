@@ -169,14 +169,15 @@ struct World
 			return {};
 		}
 		host_binding host;
-		host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+		host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 		{
 			static std::map<std::string_view, cell (*)(void*, void const*, ErrorContext*)> const reads = {
 				{"energy", &ReadEnergy}, {"t", &ReadT}, {"food_near", &ReadFoodNear}, {"message", &ReadEvent}};
 			auto found = reads.find(name);
 			if (found == reads.end())
 			{
-				return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+				why = cc(std::string("no wire named '"), name, "'");
+				return std::nullopt;
 			}
 			return input_getter{found->second, nullptr, nullptr};
 		};

@@ -333,40 +333,6 @@ bool ReadState(sexpr const& option, size_t index, hash_names& names, site const&
 	return ok;
 }
 
-// A clause as an entry's path names it: "step clause 0 (table 'grazer_brain')".
-std::string ClauseSegment(size_t list, size_t index, std::string_view table)
-{
-	return cc(std::string(kListNames[list]), " clause ", index, " (table '", table, "')");
-}
-
-// CheckMachine still answers an ErrorContext; this is the one place its answer becomes entries.
-// It names the clause or the machine in a context layer of its own: those layers are matched, the
-// message never, so the entry lands on the clause's line, or the bracket's.
-void RecordCheck(site const& at, ErrorContext const& error, create_machine const& machine,
-	std::span<shared_array<uint32_t> const> rowLines, uint32_t bracketLine)
-{
-	uint32_t     line = 0;
-	site         where = at;
-	std::string  whose = cc(std::string("machine '"), machine.name, "'");
-	if (std::ranges::find(error.context, whose) != error.context.end())
-	{
-		line = bracketLine;
-	}
-	std::span<add_clause const> const lists[kTriggerCount] = {machine.create, machine.entry, machine.step, machine.exit, machine.bridge};
-	for (size_t l = 0; l < kTriggerCount; ++l)
-	{
-		for (size_t c = 0; c < lists[l].size(); ++c)
-		{
-			if (std::ranges::find(error.context, ClausePlace(machine.name, l, c, lists[l][c].table)) != error.context.end())
-			{
-				line  = rowLines[l][c];
-				where = at.Under(ClauseSegment(l, c, lists[l][c].table));
-			}
-		}
-	}
-	PushEntry(at.record().validation, load_severity::Error, where.path(), int(line), 0, std::string(error.message));
-}
-
 }
 
 void ReadMachines(std::span<section const> sections, table_set const& tables, DocumentStorage& storage,
@@ -512,14 +478,12 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			placeable[r] = true;
 			++counts[list];
 		}
-		std::array<shared_array<uint32_t>, kTriggerCount> rowLines;
 		for (size_t l = 0; l < kTriggerCount; ++l)
 		{
 			store.where[l]   = shared_array<shared_array<clause_bind>>(counts[l]);
 			store.given[l]   = shared_array<shared_array<clause_bind>>(counts[l]);
 			store.sets[l]    = shared_array<shared_array<set_state>>(counts[l]);
 			store.clauses[l] = shared_array<add_clause>(counts[l]);
-			rowLines[l]      = shared_array<uint32_t>(counts[l]);
 		}
 		std::array<size_t, kTriggerCount> placed{};
 		bool                              namesRefused = false;
@@ -536,7 +500,6 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 				++list;
 			}
 			size_t const c = placed[list]++;
-			rowLines[list][c] = line;
 			std::string_view const from = csv.cell(1, r);
 			site const             clause = at.Under(ClauseSegment(list, c, from));
 			if (from.empty())
@@ -561,7 +524,7 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			}
 			ok = clauseOk && overridesOk && ok;
 			store.clauses[list][c] = add_clause{from, store.where[list][c], store.given[list][c],
-				store.sets[list][c], csv.cell(5, r), overrides};
+				store.sets[list][c], csv.cell(5, r), overrides, line};
 		}
 		if (!ok || namesRefused || !tables.checkable)
 		{
@@ -569,12 +532,9 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 		}
 
 		out = create_machine{*machineName, store.state, store.inputs, store.clauses[0], store.clauses[1],
-			store.clauses[2], store.clauses[3], store.clauses[4]};
-		auto checked = CheckMachine(out, tables.tables);
-		if (!checked)
-		{
-			RecordCheck(at, checked.error(), out, rowLines, header.line);
-		}
+			store.clauses[2], store.clauses[3], store.clauses[4], header.line};
+		// A refusal is its entries, which ReadDocument counts.
+		CheckMachine(out, tables.tables, record);
 	}
 }
 

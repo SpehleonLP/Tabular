@@ -80,13 +80,14 @@ cell ReadKind(void*, void const* self, ErrorContext*)
 host_binding KindHost()
 {
 	host_binding host;
-	host.resolve = [](std::string_view name) -> tl::expected<input_getter, ErrorContext>
+	host.resolve = [](std::string_view name, std::string& why) -> std::optional<input_getter>
 	{
 		if (name == "kind")
 		{
 			return input_getter{&ReadKind};
 		}
-		return tl::make_unexpected(ErrorContext(ErrorCode::NotFound, "no wire named '", name, "'"));
+		why = cc(std::string("no wire named '"), name, "'");
+		return std::nullopt;
 	};
 	return host;
 }
@@ -117,7 +118,7 @@ struct machine_fixture
 		auto prepared = Prepare(document.machines()[0], store);
 		if (!prepared)
 		{
-			refusal = prepared.error().format();
+			refusal = prepared.text();
 			return;
 		}
 		machine = *prepared;
@@ -540,7 +541,7 @@ TEST(OverrideClause, TheDependentsDomainHoldsTheOverridesValuesToo)
 	machine_fixture f(kModded, {"mode,next,steps,command\nidle,walk,1,()\nwalk,idle,2,()\nsleep,walk,3,()\n",
 		"mode,next,command\nidle,sleep,()\n", "mode,code\nidle,10\nwalk,20\n"});
 	EXPECT_FALSE(f.machine);
-	EXPECT_TRUE(Mentions(f.refusal, "machine 'grazer' step clause 2 (table 'label')")) << f.refusal;
+	EXPECT_TRUE(Mentions(f.refusal, "step clause 2 (table 'label')")) << f.refusal;
 }
 
 TEST(OverrideClause, TheOverridesTableNeedNotBeTotalButItsRunsAreProved)
@@ -552,7 +553,7 @@ TEST(OverrideClause, TheOverridesTableNeedNotBeTotalButItsRunsAreProved)
 	machine_fixture bad(kModded, {kBaseRows, "mode,next,command\nidle,dream,()\n",
 		"mode,code\nidle,10\nwalk,20\nsleep,30\ndream,40\n"});
 	EXPECT_FALSE(bad.machine);
-	EXPECT_TRUE(Mentions(bad.refusal, "machine 'grazer' step clause 1 (table 'brain_mod')")) << bad.refusal;
+	EXPECT_TRUE(Mentions(bad.refusal, "step clause 1 (table 'brain_mod')")) << bad.refusal;
 	EXPECT_TRUE(Mentions(bad.refusal, "which is not one of its members")) << bad.refusal;
 }
 
