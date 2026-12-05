@@ -42,22 +42,21 @@ bool CanBeKey(column_type type)
 // on was refused, whose entry is that table's own.
 struct schema_place
 {
-	std::vector<load_entry>& entries;
-	std::string              table;   // "table <name>" or "grid <name>"
-	size_t                   refusals = 0;
+	detail::site at;   // the table's own place; an item is at.Under(item)
+	size_t       refusals = 0;
 
 	template<typename... Args>
-	void Refuse(Args&&... args)
+	void Refuse(Args const&... args)
 	{
 		++refusals;
-		::Refuse(entries, {table}, cc(std::string(), std::forward<Args>(args)...));
+		detail::Refuse(at, 0, args...);
 	}
 
 	template<typename... Args>
-	void RefuseAt(std::string_view item, Args&&... args)
+	void RefuseAt(std::string_view item, Args const&... args)
 	{
 		++refusals;
-		::Refuse(entries, {table, std::string(item)}, cc(std::string(), std::forward<Args>(args)...));
+		detail::Refuse(at.Under(item), 0, args...);
 	}
 
 	void Block() { ++refusals; }
@@ -84,7 +83,7 @@ std::optional<immutable_array<input_def>> BuildInputs(create_table const& c, sch
 		std::string const item = ItemSegment(in.name, i);
 		if (in.name.empty())
 		{
-			place.RefuseAt(item, "input ", i, " of table '", c.name, "' needs a name");
+			place.RefuseAt(item, "needs a name");
 			continue;
 		}
 		bool twice = false;
@@ -94,31 +93,30 @@ std::optional<immutable_array<input_def>> BuildInputs(create_table const& c, sch
 		}
 		if (twice)
 		{
-			place.RefuseAt(item, "table '", c.name, "' has input '", in.name, "' twice");
+			place.RefuseAt(item, "is declared twice");
 			continue;
 		}
 		if (in.type != column_type::Double && in.type != column_type::Flags)
 		{
-			place.RefuseAt(item, "input '", in.name, "' of table '", c.name, "' is a ", TypeName(in.type),
+			place.RefuseAt(item, "is a ", TypeName(in.type),
 				"; an input is a double or a flag set");
 			continue;
 		}
 		if (in.ranged && in.type != column_type::Double)
 		{
-			place.RefuseAt(item, "input '", in.name, "' of table '", c.name, "' is a ", TypeName(in.type),
+			place.RefuseAt(item, "is a ", TypeName(in.type),
 				"; only a double has a range");
 			continue;
 		}
 		if (in.ranged && !(std::isfinite(in.lo) && std::isfinite(in.hi) && in.lo < in.hi))
 		{
-			place.RefuseAt(item, "input '", in.name, "' of table '", c.name, "' has range ", FloatText(in.lo), "..",
+			place.RefuseAt(item, "has range ", FloatText(in.lo), "..",
 				FloatText(in.hi), "; a range is lo < hi, both finite");
 			continue;
 		}
 		if (in.cyclic && !in.ranged)
 		{
-			place.RefuseAt(item, "input '", in.name, "' of table '", c.name,
-				"' is cyclic and has no range; a cyclic input's range is its period");
+			place.RefuseAt(item, "is cyclic and has no range; a cyclic input's range is its period");
 			continue;
 		}
 		inputs[i] = input_def{std::string(in.name), in.type, in.ranged, in.lo, in.hi, in.cyclic};
@@ -140,13 +138,13 @@ void CheckInput(create_table const& c, add_column const& in, immutable_array<inp
 	{
 		if (in.type == column_type::Band)
 		{
-			place.RefuseAt(item, "band '", in.name, "' of table '", c.name, "' names the double input it tests");
+			place.RefuseAt(item, "names the double input it tests");
 		}
 		return;
 	}
 	if (in.type != column_type::Band && in.type != column_type::Flags)
 	{
-		place.RefuseAt(item, "column '", in.name, "' of table '", c.name, "' is a ", TypeName(in.type),
+		place.RefuseAt(item, "is a ", TypeName(in.type),
 			"; only a band or a flags column reads an input");
 		return;
 	}
@@ -156,14 +154,14 @@ void CheckInput(create_table const& c, add_column const& in, immutable_array<inp
 	}
 	if (in.input >= inputs->size())
 	{
-		place.RefuseAt(item, "column '", in.name, "' of table '", c.name, "' reads input ", in.input, ", but the table has ",
+		place.RefuseAt(item, "reads input ", in.input, ", but the table has ",
 			inputs->size());
 		return;
 	}
 	column_type const wanted = in.type == column_type::Band ? column_type::Double : column_type::Flags;
 	if ((*inputs)[in.input].type != wanted)
 	{
-		place.RefuseAt(item, "column '", in.name, "' of table '", c.name, "' reads input '", (*inputs)[in.input].name, "', a ",
+		place.RefuseAt(item, "reads input '", (*inputs)[in.input].name, "', a ",
 			TypeName((*inputs)[in.input].type), "; a ", TypeName(in.type), " reads a ", TypeName(wanted));
 	}
 }
@@ -173,7 +171,7 @@ std::optional<immutable_array<column_def>> BuildColumns(create_table const& c, i
 {
 	if (c.columns.empty())
 	{
-		place.Refuse("table '", c.name, "' has no columns");
+		place.Refuse("has no columns");
 		return std::nullopt;
 	}
 	size_t const             before = place.refusals;
@@ -184,7 +182,7 @@ std::optional<immutable_array<column_def>> BuildColumns(create_table const& c, i
 		std::string const item = ItemSegment(in.name, i);
 		if (in.name.empty())
 		{
-			place.RefuseAt(item, "column ", i, " of table '", c.name, "' needs a name");
+			place.RefuseAt(item, "needs a name");
 			continue;
 		}
 		bool twice = false;
@@ -194,12 +192,12 @@ std::optional<immutable_array<column_def>> BuildColumns(create_table const& c, i
 		}
 		if (twice)
 		{
-			place.RefuseAt(item, "table '", c.name, "' has column '", in.name, "' twice");
+			place.RefuseAt(item, "is declared twice");
 			continue;
 		}
 		if (in.key && !CanBeKey(in.type))
 		{
-			place.RefuseAt(item, "column '", in.name, "' of table '", c.name, "' is a ", TypeName(in.type),
+			place.RefuseAt(item, "is a ", TypeName(in.type),
 				" and cannot be a key");
 		}
 		CheckInput(c, in, inputs, item, place);
@@ -208,7 +206,7 @@ std::optional<immutable_array<column_def>> BuildColumns(create_table const& c, i
 		// it (a weighted table has no inputs, so no band and no edge).
 		if (in.edge && in.type != column_type::Band)
 		{
-			place.RefuseAt(item, "column '", in.name, "' of table '", c.name, "' is ", in.type == column_type::Int ? "an " : "a ",
+			place.RefuseAt(item, "is ", in.type == column_type::Int ? "an " : "a ",
 				TypeName(in.type), " marked edge; only a band is an edge");
 		}
 		columns[i] = column_def{std::string(in.name), in.type, in.key, in.input, in.edge};
@@ -226,7 +224,7 @@ std::optional<immutable_array<uint32_t>> BuildOrder(create_table const& c, immut
 	order_by const& order = *c.ordering;
 	if (order.columns.empty())
 	{
-		place.Refuse("the order of table '", c.name, "' names no columns");
+		place.Refuse("the order names no columns");
 		return std::nullopt;
 	}
 	size_t const before = place.refusals;
@@ -235,7 +233,7 @@ std::optional<immutable_array<uint32_t>> BuildOrder(create_table const& c, immut
 		uint32_t column = order.columns[k];
 		if (column >= columns.size())
 		{
-			place.Refuse("the order of table '", c.name, "' names column ", column, ", but the table has ", columns.size());
+			place.Refuse("the order names column ", column, ", but the table has ", columns.size());
 			continue;
 		}
 		bool twice = false;
@@ -245,11 +243,11 @@ std::optional<immutable_array<uint32_t>> BuildOrder(create_table const& c, immut
 		}
 		if (twice)
 		{
-			place.RefuseAt(columns[column].name, "the order of table '", c.name, "' names column '", columns[column].name, "' twice");
+			place.RefuseAt(columns[column].name, "the order names it twice");
 		}
 		else if (!ComparesByEquality(columns[column].type))
 		{
-			place.RefuseAt(columns[column].name, "column '", columns[column].name, "' of table '", c.name, "' is a ",
+			place.RefuseAt(columns[column].name, "is a ",
 				TypeName(columns[column].type), " and cannot be in an order");
 		}
 	}
@@ -277,13 +275,13 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		out.edges = out.edges || col.edge;
 		if (col.type == column_type::Condition && ++conditions == 2)
 		{
-			place.RefuseAt(col.name, "table '", c.name, "' has two condition columns; a row carries at most one script condition");
+			place.RefuseAt(col.name, "has two condition columns; a row carries at most one script condition");
 		}
 		if (col.type == column_type::Flags && col.input != UINT32_MAX)
 		{
 			if (out.ranking != UINT32_MAX)
 			{
-				place.RefuseAt(col.name, "table '", c.name, "' ranks by two flags columns, '", out.columns[out.ranking].name, "' and '",
+				place.RefuseAt(col.name, "ranks by two flags columns, '", out.columns[out.ranking].name, "' and '",
 					col.name, "'");
 				continue;
 			}
@@ -293,13 +291,13 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 	out.pick = c.pick;
 	if (c.pick != pick_policy::Or && c.output != UINT32_MAX)
 	{
-		place.Refuse("table '", c.name, "' names an output; only an or table has one");
+		place.Refuse("names an output; only an or table has one");
 	}
 	// Before the no-pick return: a weight on a table nothing draws from is
 	// written and never read, which is the mistake this refuses.
 	if (c.pick != pick_policy::Weighted && c.weight != UINT32_MAX)
 	{
-		place.Refuse("table '", c.name, "' names a weight; only a weighted table has one");
+		place.Refuse("names a weight; only a weighted table has one");
 	}
 	if (c.pick == pick_policy::None)
 	{
@@ -308,7 +306,7 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		// CheckInput has already refused it for that.
 		if (!out.inputs.empty())
 		{
-			place.Refuse("table '", c.name, "' has no pick, so nothing reads its ", out.inputs.size(),
+			place.Refuse("has no pick, so nothing reads its ", out.inputs.size(),
 				" declared inputs; give the table a pick or drop them");
 		}
 		return;
@@ -324,20 +322,18 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		{
 			if (col.type == column_type::Condition)
 			{
-				place.RefuseAt(col.name, "column '", col.name, "' of weighted table '", c.name,
-					"' is a condition; a weighted table has no conditions");
+				place.RefuseAt(col.name, "is a condition; a weighted table has no conditions");
 			}
 		}
 		if (!out.inputs.empty())
 		{
-			place.Refuse("weighted table '", c.name,
-				"' declares inputs, which only a band or a ranking flags column reads, and a weighted table has no conditions");
+			place.Refuse("declares inputs, which only a band or a ranking flags column reads, and a weighted table has no conditions");
 		}
 		// An unnamed weight is an index past the columns, so one check covers
 		// both "no weight" and "a weight that is not a double".
 		if (c.weight >= out.columns.size() || out.columns[c.weight].type != column_type::Double)
 		{
-			place.Refuse("weighted table '", c.name, "' names its weight, one of its double columns", c.weight < out.columns.size()
+			place.Refuse("names its weight, one of its double columns", c.weight < out.columns.size()
 				? cc(std::string("; '"), out.columns[c.weight].name, "' is a ", TypeName(out.columns[c.weight].type)) : std::string());
 		}
 		else
@@ -348,7 +344,7 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 	// A weighted table's ranking column is already refused above, with its inputs.
 	if (c.pick != pick_policy::Best && c.pick != pick_policy::Weighted && out.ranking != UINT32_MAX)
 	{
-		place.Refuse("table '", c.name, "' is ", c.pick == pick_policy::All ? "an all" : "an or",
+		place.Refuse("is ", c.pick == pick_policy::All ? "an all" : "an or",
 			" table, and its flags column '", out.columns[out.ranking].name, "' ranks by an input; only a best table ranks");
 	}
 	// A best table may be mutable: the display relations are engine data that
@@ -357,7 +353,7 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 	// and lifting it later breaks no file.
 	if (!out.read_only && c.pick != pick_policy::Best)
 	{
-		place.Refuse("table '", c.name, "' is picked, and only a best table may be mutable; an all, or or weighted table is read-only");
+		place.Refuse("is picked, and only a best table may be mutable; an all, or or weighted table is read-only");
 	}
 	// Totality covers a best table's band inputs, so each needs a finite domain.
 	if (c.pick == pick_policy::Best)
@@ -366,7 +362,7 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		{
 			if (col.type == column_type::Band && !out.inputs[col.input].ranged)
 			{
-				place.RefuseAt(col.name, "band '", col.name, "' of best table '", c.name, "' reads input '",
+				place.RefuseAt(col.name, "reads input '",
 					out.inputs[col.input].name, "', which declares no range");
 			}
 		}
@@ -381,7 +377,7 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 		}
 		if (k >= out.order.size() || out.order[k] != i)
 		{
-			place.RefuseAt(out.columns[i].name, "table '", c.name, "' is picked, so its order starts with its keys, in column order");
+			place.RefuseAt(out.columns[i].name, "is picked, so its order starts with its keys, in column order");
 			break;
 		}
 		++k;
@@ -390,12 +386,12 @@ void BuildPick(create_table const& c, table_def& out, bool orderKnown, schema_pl
 	{
 		if (c.output == UINT32_MAX)
 		{
-			place.Refuse("or table '", c.name, "' names its output, a flags column");
+			place.Refuse("an or table names its output, a flags column");
 		}
 		else if (c.output >= out.columns.size() || out.columns[c.output].type != column_type::Flags)
 		{
-			place.Refuse("output '", c.output < out.columns.size() ? out.columns[c.output].name : std::string("?"),
-				"' is not a flag set, and it is the output of table '", c.name, "'");
+			place.Refuse("the output '", c.output < out.columns.size() ? out.columns[c.output].name : std::string("?"),
+				"' is not a flag set");
 		}
 		else
 		{
@@ -413,7 +409,7 @@ void BuildPivot(create_table const& c, table_def& out, schema_place& place)
 	pivot_by const& p = *c.pivot;
 	if (out.pick != pick_policy::Best && out.pick != pick_policy::Or)
 	{
-		place.Refuse("table '", c.name, "' is pivoted; only a best or an or table is");
+		place.Refuse("is pivoted; only a best or an or table is");
 		return;
 	}
 	// The headers and the cells are each their own fault; the columns left over are named against
@@ -422,13 +418,13 @@ void BuildPivot(create_table const& c, table_def& out, schema_place& place)
 	bool const     headersOk     = p.headers != UINT32_MAX && p.headers == headersWanted;
 	if (!headersOk)
 	{
-		place.Refuse("the pivot headers of table '", c.name, "' are its ",
+		place.Refuse("the pivot headers are its ",
 			out.pick == pick_policy::Best ? "ranking column" : "output column");
 	}
 	bool cellsOk = !(p.cells >= out.columns.size() || p.cells == p.headers || out.columns[p.cells].key);
 	if (!cellsOk)
 	{
-		place.Refuse("the pivot cells of table '", c.name, "' are a column that is neither a key nor the headers");
+		place.Refuse("the pivot cells are a column that is neither a key nor the headers");
 	}
 	else
 	{
@@ -436,7 +432,7 @@ void BuildPivot(create_table const& c, table_def& out, schema_place& place)
 		if (cellType == column_type::Condition || cellType == column_type::Command)
 		{
 			cellsOk = false;
-			place.Refuse("the pivot cells of table '", c.name, "' are a ", TypeName(cellType), "; they are a value, a band or a string");
+			place.Refuse("the pivot cells are a ", TypeName(cellType), "; they are a value, a band or a string");
 		}
 	}
 	if (!headersOk || !cellsOk)
@@ -448,7 +444,7 @@ void BuildPivot(create_table const& c, table_def& out, schema_place& place)
 	{
 		if (!out.columns[i].key && i != p.headers && i != p.cells)
 		{
-			place.RefuseAt(out.columns[i].name, "table '", c.name, "' is pivoted, so it holds only its keys, '",
+			place.RefuseAt(out.columns[i].name, "is pivoted, so it holds only its keys, '",
 				out.columns[p.headers].name, "' and '", out.columns[p.cells].name, "'; it also has '", out.columns[i].name, "'");
 		}
 	}
@@ -469,29 +465,29 @@ std::optional<table_def> BuildGrid(create_table const& c, schema_place& place)
 	if (!c.columns.empty() || c.ordering || !c.inputs.empty() || c.pick != pick_policy::None
 		|| c.output != UINT32_MAX || c.pivot || c.weight != UINT32_MAX || !c.suffix.empty())
 	{
-		place.Refuse("grid '", c.name, "' has axes and cells; it has no columns, order, inputs, pick, output, pivot, weight or suffix");
+		place.Refuse("has axes and cells; it has no columns, order, inputs, pick, output, pivot, weight or suffix");
 	}
 	for (grid_axis const* axis : {&g.rows, &g.columns})
 	{
 		if (axis->name.empty())
 		{
-			place.Refuse("an axis of grid '", c.name, "' needs a name");
+			place.Refuse("an axis needs a name");
 		}
 		else if (axis->type != column_type::Hash && axis->type != column_type::Int)
 		{
-			place.RefuseAt(axis->name, "axis '", axis->name, "' of grid '", c.name, "' is a ", TypeName(axis->type),
+			place.RefuseAt(axis->name, "is a ", TypeName(axis->type),
 				"; an axis is a hash or an int");
 		}
 	}
 	if (g.cells == column_type::Condition || g.cells == column_type::Band)
 	{
-		place.Refuse("the cells of grid '", c.name, "' are ", TypeName(g.cells), "s; a grid holds values, strings or commands");
+		place.Refuse("the cells are ", TypeName(g.cells), "s; a grid holds values, strings or commands");
 	}
 	// A grid is replaced whole by its one contributor, so it is never a table
 	// that rows are inserted into.
 	if (!c.read_only)
 	{
-		place.Refuse("grid '", c.name, "' is read-only; it cannot be declared writable");
+		place.Refuse("is read-only; it cannot be declared writable");
 	}
 	if (place.refusals != before)
 	{
@@ -519,7 +515,7 @@ std::optional<table_def> BuildTable(std::span<create_table const> all, uint32_t 
 	{
 		if (t.name == declared.name)
 		{
-			place.Refuse("table '", declared.name, "' is defined twice");
+			place.Refuse("is defined twice");
 			return std::nullopt;
 		}
 	}
@@ -541,7 +537,7 @@ std::optional<table_def> BuildTable(std::span<create_table const> all, uint32_t 
 	{
 		if (declared.pivot)
 		{
-			place.Refuse("table '", declared.name, "' is pivoted and has a suffix; a pivot cell cannot carry a command's trailing text");
+			place.Refuse("is pivoted and has a suffix; a pivot cell cannot carry a command's trailing text");
 			suffixed = false;
 		}
 		widened.assign(declared.columns.begin(), declared.columns.end());
@@ -643,17 +639,17 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 		bool const fallThrough = domain.kind == domain_kind::FallThrough;
 		if (domain.kind != domain_kind::None && !in.key)
 		{
-			place.RefuseAt(in.name, "column '", in.name, "' of table '", c.name,
-				fallThrough ? "' falls through, and only a key does" : "' declares a domain, and only a key has one");
+			place.RefuseAt(in.name,
+				fallThrough ? "falls through, and only a key does" : "declares a domain, and only a key has one");
 			continue;
 		}
 		if (!in.key || def.pick != pick_policy::Best)
 		{
 			if (domain.kind != domain_kind::None)
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name,
-					fallThrough ? "' falls through, and only a best table's key falls through to a blank run"
-								: "' declares a domain, and only a best table's keys are checked over one");
+				place.RefuseAt(in.name,
+					fallThrough ? "falls through, and only a best table's key falls through to a blank run"
+								: "declares a domain, and only a best table's keys are checked over one");
 			}
 			continue;
 		}
@@ -661,27 +657,26 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 		switch (domain.kind)
 		{
 		case domain_kind::None:
-			place.RefuseAt(in.name, "key '", in.name, "' of best table '", c.name,
-				"' declares no domain; a key's domain is its members, another table's column, its rows, or open (fallthrough)");
+			place.RefuseAt(in.name, "declares no domain; a key's domain is its members, another table's column, its rows, or open (fallthrough)");
 			continue;
 		case domain_kind::Members:
 		{
 			if (in.type != column_type::Hash && in.type != column_type::Int)
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' is a ", TypeName(in.type),
+				place.RefuseAt(in.name, "is a ", TypeName(in.type),
 					"; only a hash or an int key lists its members");
 				continue;
 			}
 			if (domain.members.empty())
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' lists no members");
+				place.RefuseAt(in.name, "lists no members");
 				continue;
 			}
 			std::vector<int64_t> members;
 			bool                 fits = true;
 			for (cell const& m : domain.members)
 			{
-				if (auto bad = Check32(def.columns[i], def, m.i))
+				if (auto bad = Check32(def.columns[i], m.i))
 				{
 					place.RefuseAt(in.name, std::move(*bad));
 					fits = false;
@@ -699,7 +694,7 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 			for (auto twice = std::adjacent_find(members.begin(), members.end()); twice != members.end();
 				twice = std::adjacent_find(std::upper_bound(twice, members.end(), *twice), members.end()))
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' lists member ", *twice, " twice");
+				place.RefuseAt(in.name, "lists member ", *twice, " twice");
 				repeated = true;
 			}
 			if (repeated)
@@ -720,7 +715,7 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 			}
 			if (resolved.table == UINT32_MAX)
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' takes its domain from table '", domain.table,
+				place.RefuseAt(in.name, "takes its domain from table '", domain.table,
 					"', which the schema does not have");
 				continue;
 			}
@@ -739,14 +734,14 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 			}
 			if (resolved.column == UINT32_MAX)
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' takes its domain from column '", domain.column,
+				place.RefuseAt(in.name, "takes its domain from column '", domain.column,
 					"' of table '", source.name, "', which has no such column");
 				continue;
 			}
 			column_type const sourceType = source.columns[resolved.column].type;
 			if (sourceType != in.type)
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' is a ", TypeName(in.type), ", and the column '",
+				place.RefuseAt(in.name, "is a ", TypeName(in.type), ", and the column '",
 					domain.column, "' of table '", source.name, "' its domain comes from is a ", TypeName(sourceType));
 				continue;
 			}
@@ -758,7 +753,7 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 		{
 			if (in.type != column_type::Hash)
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' is a ", TypeName(in.type),
+				place.RefuseAt(in.name, "is a ", TypeName(in.type),
 					"; a fall-through key is a hash");
 				continue;
 			}
@@ -772,7 +767,7 @@ std::optional<immutable_array<domain_def>> BuildDomains(create_table const& c, t
 			}
 			if (earlier >= kMaxFallThroughKeys)
 			{
-				place.RefuseAt(in.name, "key '", in.name, "' of table '", c.name, "' is fall-through key ", earlier + 1,
+				place.RefuseAt(in.name, "is fall-through key ", earlier + 1,
 					"; a table has at most ", kMaxFallThroughKeys, ", since a lookup that misses may try every combination of blanks");
 				// Counted, so the next one is numbered after it.
 				out.push_back(std::move(resolved));
@@ -852,7 +847,7 @@ std::optional<schema> BuildSchema(std::span<create_table const> tables, load_rec
 	bool                    whole = true;
 	for (uint32_t t = 0; t < tables.size(); ++t)
 	{
-		schema_place place{record.validation, TableSegment(tables[t], t)};
+		schema_place place{detail::site(record, TableSegment(tables[t], t))};
 		auto         built = BuildTable(tables, t, place);
 		if (!built)
 		{
@@ -870,7 +865,7 @@ std::optional<schema> BuildSchema(std::span<create_table const> tables, load_rec
 		{
 			continue;
 		}
-		schema_place place{record.validation, TableSegment(tables[t], t)};
+		schema_place place{detail::site(record, TableSegment(tables[t], t))};
 		auto         domains = BuildDomains(tables[t], out[t], std::span<table_def const>(out.begin(), out.size()), tables, refused, place);
 		if (!domains)
 		{
@@ -914,9 +909,9 @@ bool IsMalformed(closure const& c)
 	return c.function == nullptr && (c.data != nullptr || c.release != nullptr);
 }
 
-std::string MalformedBand(column_def const& column, table_def const& def, cell band)
+std::string MalformedBand(cell band)
 {
-	return cc(std::string("band '"), column.name, "' of '", def.name, "' is ", FloatText(band.v[0]), "..",
+	return cc(std::string("the band is "), FloatText(band.v[0]), "..",
 		FloatText(band.v[1]), "; a band runs low to high, both ends finite");
 }
 
@@ -1127,20 +1122,19 @@ bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell con
 			std::string_view const command = commands[slots.slot[c]];
 			if (command.empty())
 			{
-				refuse(column, cc(std::string("column '"), column.name, "' of '", def.name,
-					"' got an empty command; a row that does nothing holds ()"));
+				refuse(column, std::string("got an empty command; a row that does nothing holds ()"));
 				continue;
 			}
 			std::string shape;
 			if (!detail::CheckCommandList(command, shape))
 			{
-				refuse(column, cc(std::string("column '"), column.name, "' of '", def.name, "': ", shape));
+				refuse(column, std::move(shape));
 				continue;
 			}
 		}
 		if (IsValueColumn(column.type))
 		{
-			if (auto bad = Check32(column, def, values[slots.slot[c]].i))
+			if (auto bad = Check32(column, values[slots.slot[c]].i))
 			{
 				refuse(column, std::move(*bad));
 				continue;
@@ -1155,7 +1149,7 @@ bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell con
 			double const weight = values[slots.slot[c]].d;
 			if (!(std::isnormal(weight) && weight > 0))
 			{
-				refuse(column, cc(std::string("weight '"), column.name, "' of '", def.name, "' is ", FloatText(weight),
+				refuse(column, cc(std::string("the weight is "), FloatText(weight),
 					"; a weight is a normal positive number"));
 				continue;
 			}
@@ -1169,7 +1163,7 @@ bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell con
 			}
 			if (!IsWellFormedBand(band))
 			{
-				refuse(column, MalformedBand(column, def, band));
+				refuse(column, MalformedBand(band));
 				continue;
 			}
 			input_def const& in = def.inputs[column.input];
@@ -1177,7 +1171,7 @@ bool CheckRow(table_def const& def, slot_layout const& slots, std::span<cell con
 			// is partly dead.
 			if (in.ranged && !(in.lo <= band.v[0] && band.v[1] <= in.hi))
 			{
-				refuse(column, cc(std::string("band '"), column.name, "' of '", def.name, "' is ", FloatText(band.v[0]), "..",
+				refuse(column, cc(std::string("the band is "), FloatText(band.v[0]), "..",
 					FloatText(band.v[1]), "; it lies inside the range ", FloatText(in.lo), "..", FloatText(in.hi), " of input '",
 					in.name, "'"));
 			}
@@ -1204,6 +1198,12 @@ ErrorContext EntriesError(std::span<load_entry const> entries)
 	for (load_entry const& entry : entries)
 	{
 		text += text.empty() ? "" : "; ";
+		// The script sees this text alone, so the path leads it.
+		for (std::string const& segment : entry.path)
+		{
+			text += segment;
+			text += ": ";
+		}
 		text += entry.text;
 	}
 	return ErrorContext(ErrorCode::InvalidArgument, text);
@@ -1273,7 +1273,7 @@ tl::expected<void, ErrorContext> relation_store::Insert(insert_row const& comman
 		pos          = OrderBound(rows.cells, count, rows.valueCount, rows.orderSlots, key, true);
 		if (def.unique && lower != pos)
 		{
-			Refuse(errors, {SectionSegment(def)}, cc(std::string("table '"), def.name, "' has a unique order, and owner ",
+			Refuse(errors, {SectionSegment(def)}, cc(std::string("has a unique order, and owner "),
 				rows.owners[lower], " already has a row with this key"));
 			return refused();
 		}
@@ -1505,7 +1505,7 @@ bool relation_store::Storage::CheckDependents(uint32_t changed, table_rows const
 		std::string why;
 		if (!DomainOf(dependent, rows, changed, &candidate, domains, why))
 		{
-			Refuse(errors, {SectionSegment(defs[dependent])}, cc(std::string("table '"), defs[dependent].name, "' changes with table '",
+			Refuse(errors, {SectionSegment(defs[dependent])}, cc(std::string("changes with table '"),
 				defs[changed].name, "': ", why));
 			whole = false;
 			continue;
@@ -1657,8 +1657,8 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 				{
 					key = cc(key, key.empty() ? "" : ", ", cellsOf(mine)[s].i);
 				}
-				std::string text = cc(std::string("table '"), def.name, "' has a unique order, and owner ", ownerOf(other),
-					" already has a row with key (", key, ") of ", names.Name(mine.row));
+				std::string text = cc(std::string("has a unique order, and owner "), ownerOf(other),
+					" already has a row with key (", key, ")");
 				if (other.loaded)
 				{
 					text = cc(text, "; same key as ", names.Name(other.row));
@@ -1712,7 +1712,7 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 				}
 				whole = false;
 				names.Push(errors, SectionSegment(def), lastLoaded, {},
-					cc(std::string("table '"), def.name, "' key (", key, "): the weights total more than a double holds"));
+					cc(std::string("key ("), key, "): the weights total more than a double holds"));
 			}
 			start = end;
 		}
@@ -1782,7 +1782,7 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 			}
 			else
 			{
-				Refuse(errors, {SectionSegment(def)}, cc(std::string("table '"), def.name, "': ", why));
+				Refuse(errors, {SectionSegment(def)}, std::string(why));
 				total = false;
 			}
 		}

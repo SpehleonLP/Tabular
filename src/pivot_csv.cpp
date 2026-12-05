@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cctype>
 #include <string>
 #include <vector>
 
@@ -12,20 +11,6 @@ namespace tabular::detail
 
 namespace
 {
-
-// The CSV reader trims whole cells; a combo's parts are trimmed here.
-std::string_view Trim(std::string_view s)
-{
-	while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-	{
-		s.remove_prefix(1);
-	}
-	while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-	{
-		s.remove_suffix(1);
-	}
-	return s;
-}
 
 bool IsNone(std::string_view name)
 {
@@ -117,7 +102,7 @@ bool ReadHeaders(std::vector<std::string_view> const& headers, bool firstIsNone,
 		while (true)
 		{
 			size_t const     bar  = rest.find('|');
-			std::string_view part = Trim(rest.substr(0, bar));
+			std::string_view part = trim(rest.substr(0, bar));
 			uint32_t         found = 0;
 			for (flag_header const& earlier : out)
 			{
@@ -176,7 +161,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 {
 	table_def const& def = store.definition().tables()[command.table];
 	assert(def.pivot_headers != UINT32_MAX);
-	std::string const section = SectionSegment(def);
+	site const at(record, SectionSegment(def));
 
 	// Slots as the store numbers them: keys and headers are values; the cells
 	// column is a value, a band or a string.
@@ -185,12 +170,9 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 	uint32_t const               valueCount = layout.valueCount;
 	column_def const&            cells      = def.columns[def.pivot_cells];
 
-	std::vector<std::string> const path{section};
 	if (file.rows() == 0)
 	{
-		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(command.first_line), 0,
-			cc(std::string("no header row for pivoted table '"), def.name, "'"));
-		return false;
+		return Fail(at, command.first_line, "no header row for pivoted table '", def.name, "'");
 	}
 	// Trailing empty header cells are a spreadsheet's padding.
 	size_t const width      = file.used_width(0);
@@ -202,7 +184,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 	auto badHeader = [&](std::string&& why)
 	{
 		headerOk = false;
-		RecordCell(record, section, {}, headerLine, std::move(why));
+		Fail(at, headerLine, why);
 	};
 	// The keys, in key order (a picked table's keys are its leading order columns).
 	if (width < def.key_count)
@@ -250,13 +232,9 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 	for (size_t r = 1; r < file.rows(); ++r)
 	{
 		uint32_t const line = file.line_of_row(r);
-		// A spreadsheet pads every row to its widest with empty cells, so
-		// trailing empties past the header say nothing.
-		if (file.width(r) < width || file.used_width(r) > width)
+		if (!RowHasHeaderCells(at, file, r, width, width, false))
 		{
 			cellsOk = false;
-			RecordCell(record, section, {}, line, cc(std::string("row has "),
-				file.width(r) < width ? file.width(r) : file.used_width(r), " cells, but the header has ", width));
 			continue;
 		}
 		std::vector<cell> keys;
@@ -268,7 +246,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 			if (!key)
 			{
 				keysOk = false;
-				RecordCell(record, section, def.columns[def.order[k]].name, line, std::move(why));
+				Fail(InColumn(at, def.columns[def.order[k]].name), line, why);
 				continue;
 			}
 			keys.push_back(*key);
@@ -289,7 +267,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 				if (!value)
 				{
 					cellsOk = false;
-					RecordCell(record, section, headers[h].name, line, std::move(why));
+					Fail(InColumn(at, headers[h].name), line, why);
 					continue;
 				}
 				row[slot[def.pivot_cells]] = *value;

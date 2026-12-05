@@ -1053,7 +1053,7 @@ TEST(CyclicSchema, ARangedDoubleInputMayWrapAndNoOtherInput)
 	std::string const from = "(input zone double 0..1)";
 	unranged.replace(unranged.find(from), from.size(), "(input zone double cyclic)");
 	auto const noRange = ReadSchema(unranged, "edge.tabular");
-	EXPECT_TRUE(HasError(noRange.record, "validation", "input 'zone' of table 'zone' is cyclic and has no range; a cyclic input's range is its period"))
+	EXPECT_TRUE(HasError(noRange.record, "validation", "is cyclic and has no range; a cyclic input's range is its period"))
 		<< noRange.text();
 
 	// The table input whose bands read a machine input wraps; the machine's
@@ -1063,7 +1063,7 @@ TEST(CyclicSchema, ARangedDoubleInputMayWrapAndNoOtherInput)
 	machine.replace(machine.find(machineInputs), machineInputs.size(),
 		"  (input threat double 0..1 cyclic)\n  (input energy double 0..1)]");
 	auto const onMachine = ReadDocument(machine, "edge.tabular");
-	EXPECT_TRUE(HasError(onMachine.record, "validation", "input 'threat' of the machine is cyclic; a table input whose bands read it declares that"))
+	EXPECT_TRUE(HasError(onMachine.record, "validation", "is cyclic; a table input whose bands read it declares that"))
 		<< onMachine.text();
 }
 

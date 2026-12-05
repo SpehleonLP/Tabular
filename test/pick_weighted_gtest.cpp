@@ -234,7 +234,7 @@ TEST(PickWeightedLoad, AZeroNegativeOrNonFiniteWeightIsRefusedNamingItsRow)
 	{
 		relation_store store = StoreFrom(kLoot);
 		auto refusedLoad = LoadLoot(store, {{1, 1, 10}, {1, weight, 20}}, 1);
-		EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"weight 'w'"}, IndexSegment(1)))
+		EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"the weight is"}, IndexSegment(1)))
 			<< weight << ": " << refusedLoad.text();
 		EXPECT_EQ(store.RowCount(0), 0u) << "all or none";
 	}
@@ -370,7 +370,7 @@ TEST(PickWeightedSchema, AConditionColumnIsRefused)
   (order kind)]
 >kind: int, w: double, when
 )");
-	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"when", "weighted"})) << refused.text();
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"is a condition", "weighted"})) << refused.text();
 }
 
 TEST(PickWeightedSchema, ADeclaredInputIsRefused)
@@ -469,5 +469,5 @@ TEST(PickWeightedSchema, AGridCannotNameAWeight)
 	t.weight = 0;
 	auto s = BuildSchema(std::span<create_table const>(&t, 1));
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasText(s.record, "grid")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "has axes and cells")) << s.text();
 }

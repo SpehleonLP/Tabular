@@ -100,11 +100,11 @@ inline bool Is32BitColumn(column_type type)
 
 // The one refusal's text for a 32-bit column's value outside [0, 2^32),
 // whichever front end or table kind it came through; nullopt when v fits.
-inline std::optional<std::string> Check32(column_def const& column, table_def const& def, int64_t v)
+inline std::optional<std::string> Check32(column_def const& column, int64_t v)
 {
 	if (Is32BitColumn(column.type) && !Fits32(v))
 	{
-		return cc(std::string("column '"), column.name, "' of '", def.name, "' is a ",
+		return cc(std::string("is a "),
 			column.type == column_type::Hash ? "hash" : "flag set",
 			" and holds a 32-bit value widened without sign; got ", v);
 	}

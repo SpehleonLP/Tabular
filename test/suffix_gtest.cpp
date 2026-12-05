@@ -340,7 +340,7 @@ TEST(SuffixSchema, TheBuilderRefusesAGridWithASuffixTheReaderNeverPasses)
 	create_table            table{"array", {}, nullptr, true, {}, pick_policy::None, UINT32_MAX, nullptr, &shape, "command"};
 	auto                    s = BuildSchema(std::span<create_table const>(&table, 1));
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasText(s.record, "grid 'array' has axes and cells")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "has axes and cells")) << s.text();
 	EXPECT_TRUE(HasText(s.record, "suffix")) << s.text();
 }
 

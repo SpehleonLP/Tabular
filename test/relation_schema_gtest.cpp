@@ -107,7 +107,7 @@ TEST(RelationSchema, DuplicateTableNameIsRefused)
 	create_table const tables[] = {{"a", columns}, {"a", columns}};
 	auto s = BuildSchema(tables);
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'a'", "table a")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "is defined twice", "table a")) << s.text();
 }
 
 TEST(RelationSchema, DuplicateColumnNameIsRefused)
@@ -131,7 +131,7 @@ TEST(RelationSchema, TableWithoutColumnsIsRefused)
 {
 	auto s = BuildOne(create_table{"bare", {}});
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "'bare'", "table bare")) << s.text();
+	EXPECT_TRUE(HasErrorAtSegment(s.record, "validation", "has no columns", "table bare")) << s.text();
 }
 
 TEST(RelationSchema, OnlyHashFlagsAndIntCanBeKeys)

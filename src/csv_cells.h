@@ -4,6 +4,7 @@
 // Cell readers shared by the CSV front ends. Not a public header.
 
 #include "load_entries.h"
+#include "load_site.h"
 #include "tabular/rows_csv.h"
 
 #include <charconv>
@@ -87,10 +88,21 @@ std::optional<cell> ReadCell(column_def const& column, std::string_view text, ha
 std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_view text, hash_names& names,
 	uint32_t line, std::string& why);
 
-// Appends an Error at {section, column} on `line` to record.validation: a cell the
-// front end could not read. `column` is empty for a row or a key.
-void RecordCell(load_record& record, std::string const& section, std::string_view column, uint32_t line,
-	std::string&& why);
+// Where a cell's problem sits: under its column's name, or at the table itself for a row or a key.
+inline site InColumn(site const& at, std::string_view column)
+{
+	return column.empty() ? at : at.Under(column);
+}
+
+// Whether row `row` has the cells the header names: at least `declared`, and no more than
+// `header` unless `open` (a suffix column takes the rest). A spreadsheet pads every row to its
+// widest with empty cells, so trailing empties say nothing. Records the refusal at `at` when not.
+bool RowHasHeaderCells(site const& at, cell_rows const& file, size_t row, size_t header, size_t declared,
+	bool open);
+
+// A command column's cell as the one list the store keeps; nothing, with what is wrong in why,
+// when the cell is blank or not a command list.
+std::optional<std::string> ReadCommandCell(column_def const& column, std::string_view text, std::string& why);
 
 // The pivoted front end of LoadCsv (the table has a pivot).
 bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows const& file, load_record& record);

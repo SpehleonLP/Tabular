@@ -87,23 +87,23 @@ std::optional<shared_array<input_def>> ResolveInputs(create_machine const& m, pl
 		}
 		if (twice)
 		{
-			ok = here.Fail("input '", in.name, "' is declared twice");
+			ok = here.Fail("is declared twice");
 			continue;
 		}
 		if (!IsScalarValue(in.type))
 		{
-			ok = here.Fail("input '", in.name, "' is a ", TypeName(in.type),
+			ok = here.Fail("is a ", TypeName(in.type),
 				"; a machine input is a hash, a flag set, an int or a double");
 			continue;
 		}
 		if (in.ranged && in.type != column_type::Double)
 		{
-			ok = here.Fail("input '", in.name, "' is a ", TypeName(in.type), "; only a double has a range");
+			ok = here.Fail("is a ", TypeName(in.type), "; only a double has a range");
 			continue;
 		}
 		if (in.ranged && !(std::isfinite(in.lo) && std::isfinite(in.hi) && in.lo < in.hi))
 		{
-			ok = here.Fail("input '", in.name, "' has range ", FloatText(in.lo), "..", FloatText(in.hi),
+			ok = here.Fail("has range ", FloatText(in.lo), "..", FloatText(in.hi),
 				"; a range is lo < hi, both finite");
 			continue;
 		}
@@ -111,8 +111,7 @@ std::optional<shared_array<input_def>> ResolveInputs(create_machine const& m, pl
 		// read this one declares them; here it would be accepted and ignored.
 		if (in.cyclic)
 		{
-			ok = here.Fail("input '", in.name,
-				"' of the machine is cyclic; a table input whose bands read it declares that");
+			ok = here.Fail("is cyclic; a table input whose bands read it declares that");
 			continue;
 		}
 		out[i] = input_def{std::string(in.name), in.type, in.ranged, in.lo, in.hi};
@@ -141,7 +140,7 @@ std::optional<shared_array<state_column>> ResolveState(create_machine const& m, 
 		}
 		if (twice)
 		{
-			ok = here.Fail("state column '", in.name, "' is declared twice");
+			ok = here.Fail("is declared twice");
 			continue;
 		}
 		state_column& column = out[i];
@@ -152,20 +151,20 @@ std::optional<shared_array<state_column>> ResolveState(create_machine const& m, 
 		{
 			if (!in.members.empty())
 			{
-				ok = here.Fail("state column '", in.name, "' is an ", TypeName(in.type),
+				ok = here.Fail("is an ", TypeName(in.type),
 					" and lists members; only a hash state column has members");
 			}
 			continue;
 		}
 		if (in.type != column_type::Hash)
 		{
-			ok = here.Fail("state column '", in.name, "' is a ", TypeName(in.type),
+			ok = here.Fail("is a ", TypeName(in.type),
 				"; a state column is a hash, an int or a double");
 			continue;
 		}
 		if (in.members.empty())
 		{
-			ok = here.Fail("hash state column '", in.name, "' lists no members; its value is always one of them");
+			ok = here.Fail("lists no members; its value is always one of them");
 			continue;
 		}
 		shared_array<int64_t> members(in.members.size());
@@ -175,7 +174,7 @@ std::optional<shared_array<state_column>> ResolveState(create_machine const& m, 
 			if (!Fits32(in.members[member].i))
 			{
 				wide = true;
-				ok   = here.Fail("state column '", in.name, "' lists a member that is not a 32-bit hash: ",
+				ok   = here.Fail("lists a member that is not a 32-bit hash: ",
 					in.members[member].i);
 				continue;
 			}
@@ -189,12 +188,12 @@ std::optional<shared_array<state_column>> ResolveState(create_machine const& m, 
 		auto repeated = std::adjacent_find(members.begin(), members.end());
 		if (repeated != members.end())
 		{
-			ok = here.Fail("state column '", in.name, "' lists member ", *repeated, " twice");
+			ok = here.Fail("lists member ", *repeated, " twice");
 			continue;
 		}
 		if (!std::binary_search(members.begin(), members.end(), in.initial.i))
 		{
-			ok = here.Fail("state column '", in.name, "' starts at ", in.initial.i,
+			ok = here.Fail("starts at ", in.initial.i,
 				", which is not one of its members");
 		}
 		column.members = std::move(members);
@@ -554,7 +553,7 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	auto table = tables.FindTable(c.table);
 	if (!table)
 	{
-		return here.Refuse("the clause reads table '", c.table, "', which the schema does not have");
+		return here.Refuse("the schema has no such table");
 	}
 	out.table = *table;
 	table_def const& t = tables.tables()[out.table];
@@ -563,12 +562,11 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	bool ok = true;
 	if (t.pick == pick_policy::None)
 	{
-		ok = here.Fail("table '", t.name, "' has no pick; a clause reads a picked table");
+		ok = here.Fail("the table has no pick; a clause reads a picked table");
 	}
 	else if (t.pick == pick_policy::All)
 	{
-		ok = here.Fail("table '", t.name,
-			"' is an all table; a clause answers one value per column, and an all pick answers with every row that holds");
+		ok = here.Fail("the table is an all table; a clause answers one value per column, and an all pick answers with every row that holds");
 	}
 
 	out.fallThrough = FallThroughKeysOf(t);
@@ -591,16 +589,14 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 		auto column = tables.FindColumn(out.table, b.target);
 		if (!column)
 		{
-			ok        = here.Fail("where names column '", b.target, "', which table '", t.name,
-				"' does not have");
+			ok        = here.Fail("where names column '", b.target, "', which the table does not have");
 			whereLost = true;
 			continue;
 		}
 		auto k = std::find(keyColumns.begin(), keyColumns.end(), *column);
 		if (k == keyColumns.end())
 		{
-			ok        = here.Fail("where binds column '", b.target, "' of table '", t.name,
-				"', which is not a key; where binds keys, given binds inputs");
+			ok        = here.Fail("where binds column '", b.target, "', which is not a key; where binds keys, given binds inputs");
 			whereLost = true;
 			continue;
 		}
@@ -651,8 +647,7 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	{
 		if (!bound[k])
 		{
-			ok = here.Fail("key '", t.columns[keyColumns[k]].name, "' of table '", t.name,
-				"' is not bound; where gives every key a source");
+			ok = here.Fail("key '", t.columns[keyColumns[k]].name, "' is not bound; where gives every key a source");
 		}
 	}
 
@@ -673,8 +668,7 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 		}
 		if (input == UINT32_MAX)
 		{
-			ok        = here.Fail("given names input '", b.target, "', which table '", t.name,
-				"' does not declare; given binds the table's inputs");
+			ok        = here.Fail("given names input '", b.target, "', which the table does not declare; given binds the table's inputs");
 			givenLost = true;
 			continue;
 		}
@@ -698,8 +692,7 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 	{
 		if (!bound[i])
 		{
-			ok = here.Fail("input '", t.inputs[i].name, "' of table '", t.name,
-				"' is not bound; given gives every input of the table a source");
+			ok = here.Fail("input '", t.inputs[i].name, "' is not bound; given gives every input of the table a source");
 		}
 	}
 	// P13: the instance keeps the previous value of every machine input, read
@@ -775,20 +768,18 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 		auto column = tables.FindColumn(out.table, s.column);
 		if (!column)
 		{
-			ok = here.Fail("set reads column '", s.column, "', which table '", t.name,
-				"' does not have");
+			ok = here.Fail("set reads column '", s.column, "', which the table does not have");
 			continue;
 		}
 		if (t.pick == pick_policy::Or && *column != t.output)
 		{
-			ok = here.Fail("set reads column '", s.column, "' of or table '", t.name,
-				"', which answers only its output '", t.columns[t.output].name, "'");
+			ok = here.Fail("set reads column '", s.column, "', which answers only its output '", t.columns[t.output].name, "'");
 			continue;
 		}
 		column_type const type = t.columns[*column].type;
 		if (!IsScalarValue(type))
 		{
-			ok = here.Fail("set reads column '", s.column, "' of table '", t.name, "', a ",
+			ok = here.Fail("set reads column '", s.column, "', a ",
 				TypeName(type), "; a state column is written from a value column");
 			continue;
 		}
@@ -811,18 +802,15 @@ std::optional<resolved_clause> ResolveClause(add_clause const& c, uint32_t self,
 		}
 		if (t.pick == pick_policy::Or)
 		{
-			ok = here.Fail("the clause emits '", c.emit, "', and or table '", t.name,
-				"' answers the OR of every row that holds, which may be several rows; it has no one row to emit");
+			ok = here.Fail("the clause emits '", c.emit, "', and an or table answers the OR of every row that holds, which may be several rows; it has no one row to emit");
 		}
 		else if (!hasCommand)
 		{
-			ok = here.Fail("the clause emits '", c.emit, "', and table '", t.name,
-				"' has no command column or suffix to emit");
+			ok = here.Fail("the clause emits '", c.emit, "', and the table has no command column or suffix to emit");
 		}
 		else if (!column || t.columns[*column].type != column_type::Command)
 		{
-			ok = here.Fail("the clause emits '", c.emit, "', which is not a command column of table '",
-				t.name, "'");
+			ok = here.Fail("the clause emits '", c.emit, "', which is not a command column of the table");
 		}
 		else
 		{
@@ -925,7 +913,7 @@ bool ResolveBridge(resolved_clause& clause, add_clause const& c, machine_def con
 		if (IsFallThroughKey(t, column))
 		{
 			return here.Fail("a bridge clause binds fall-through key '", t.columns[column].name,
-				"' of table '", t.name, "' to ", from.kind == source_kind::Left ? "left." : "state.", def.state[left].name,
+				"' to ", from.kind == source_kind::Left ? "left." : "state.", def.state[left].name,
 				"; a bridge's from and to keys never fall through (a blank one is an exit or an entry)");
 		}
 	}
@@ -1360,7 +1348,7 @@ std::optional<detail::prepared_clause> ProveClause(machine_def const& def, resol
 	std::string tooLarge;
 	if (!detail::ResolveDomain(rows, domains, tooLarge))
 	{
-		here.Fail("clause on table '", t.name, "': ", tooLarge);
+		here.Fail(tooLarge);
 		return std::nullopt;
 	}
 	// An override's or a bridge's table need not be total (Part 4, and owner
@@ -1435,7 +1423,7 @@ std::optional<detail::prepared_clause> ProveClause(machine_def const& def, resol
 		});
 		if (bad != UINT32_MAX)
 		{
-			members = here.Fail("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+			members = here.Fail("row ", bad, " (owner ", rows.owners[bad],
 				") sets state column '", target.name, "' from column '", t.columns[column].name, "' to ",
 				ValueAt(rows, bad, column), ", which is not one of its members");
 		}
@@ -1536,7 +1524,7 @@ bool CheckStayingCommands(machine_def const& def, std::span<resolved_clause cons
 			});
 			if (bad != UINT32_MAX)
 			{
-				ok = here.Fail("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+				ok = here.Fail("row ", bad, " (owner ", rows.owners[bad],
 					") always changes state column '", def.state[state].name, "' (its key '", t.columns[key].name,
 					"' and its set from '", t.columns[column].name, "' differ) and carries the command '",
 					rows.commands[size_t(bad) * rows.commandCount + rows.slot[clause.emit]],
@@ -1590,7 +1578,7 @@ bool CheckBridgeRows(machine_def const& def, resolved_clause const& clause, deta
 	});
 	if (bad != UINT32_MAX)
 	{
-		return here.Fail("table '", t.name, "' row ", bad, " (owner ", rows.owners[bad],
+		return here.Fail("row ", bad, " (owner ", rows.owners[bad],
 			") bridges state column '", def.state[clause.bridges].name, "' from a value to itself (keys '",
 			t.columns[fromKey].name, "' and '", t.columns[toKey].name, "' are equal); a bridge runs only when its "
 			"column changes, so the row can never answer");

@@ -158,14 +158,14 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 	};
 	for (size_t i = 0; i < rows; ++i)
 	{
-		if (auto bad = Check32(def.grid_rows, def, command.row_keys[i].i))
+		if (auto bad = Check32(def.grid_rows, command.row_keys[i].i))
 		{
 			refuse({grid, "rows", IndexSegment(i)}, rowLine(i), std::move(*bad));
 		}
 	}
 	for (size_t i = 0; i < columns; ++i)
 	{
-		if (auto bad = Check32(def.grid_columns, def, command.column_keys[i].i))
+		if (auto bad = Check32(def.grid_columns, command.column_keys[i].i))
 		{
 			refuse({grid, "columns", IndexSegment(i)}, command.column_line, std::move(*bad));
 		}
@@ -180,7 +180,7 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 			if (!detail::CheckCommandList(command.strings[i].text, shape))
 			{
 				refuse({grid, "cells", IndexSegment(i)}, rowLine(i / columns),
-					cc(std::string("grid '"), def.name, "': ", shape));
+					std::move(shape));
 			}
 		}
 	}
@@ -189,7 +189,7 @@ bool relation_store::LoadGrid(load_grid const& command, load_record& record)
 		column_def const cells{"cells", def.grid_cells};
 		for (size_t i = 0; i < command.values.size(); ++i)
 		{
-			if (auto bad = Check32(cells, def, command.values[i].i))
+			if (auto bad = Check32(cells, command.values[i].i))
 			{
 				refuse({grid, "cells", IndexSegment(i)}, rowLine(i / columns), std::move(*bad));
 			}

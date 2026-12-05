@@ -15,10 +15,9 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 	assert(command.table < defs.size());
 	table_def const& def = defs[command.table];
 	assert(def.is_grid);
-	std::string const section = SectionSegment(def);
+	detail::site const at(record, SectionSegment(def));
 
-	std::vector<std::string> const path{section};
-	auto read = ReadCells(command.text, command.first_line, record, path);
+	auto read = ReadCells(command.text, command.first_line, record, at.path());
 	if (!read)
 	{
 		return false;
@@ -28,9 +27,7 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 	{
 		// Comment and blank lines may lead, so the header is the first row's own line.
 		uint32_t const headerAt = file.rows() == 0 ? command.first_line : file.line_of_row(0);
-		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(headerAt), 0,
-			cc(std::string("grid '"), def.name, "' needs a header row naming its ", def.grid_columns.name, " keys"));
-		return false;
+		return detail::Fail(at, headerAt, "grid '", def.name, "' needs a header row naming its ", def.grid_columns.name, " keys");
 	}
 	// Trailing empty header cells are a spreadsheet's padding.
 	size_t const   width      = file.used_width(0);
@@ -46,7 +43,7 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 		if (!key)
 		{
 			cellsOk = false;
-			detail::RecordCell(record, section, {}, headerLine, std::move(why));
+			detail::Fail(at, headerLine, why);
 			continue;
 		}
 		columnKeys.push_back(*key);
@@ -63,13 +60,9 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 	for (size_t r = 1; r < file.rows(); ++r)
 	{
 		uint32_t const line = file.line_of_row(r);
-		// A spreadsheet pads every row to its widest with empty cells, so
-		// trailing empties past the header say nothing.
-		if (file.width(r) < width || file.used_width(r) > width)
+		if (!detail::RowHasHeaderCells(at, file, r, width, width, false))
 		{
 			cellsOk = false;
-			detail::RecordCell(record, section, {}, line, cc(std::string("row has "),
-				file.width(r) < width ? file.width(r) : file.used_width(r), " cells, but the header has ", width));
 			continue;
 		}
 		std::string keyWhy;
@@ -77,7 +70,7 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 		if (!key)
 		{
 			cellsOk = false;
-			detail::RecordCell(record, section, {}, line, std::move(keyWhy));
+			detail::Fail(at, line, keyWhy);
 		}
 		else
 		{
@@ -93,31 +86,28 @@ bool LoadGridCsv(relation_store& store, csv_grid const& command, load_record& re
 			auto        bad = [&]()
 			{
 				cellsOk = false;
-				detail::RecordCell(record, section, column.name, line, std::move(why));
+				detail::Fail(detail::InColumn(at, column.name), line, why);
 			};
 			if (text_cells)
 			{
-				if (!detail::RequirePresent(column, cellText, why))
-				{
-					bad();
-					continue;
-				}
 				if (def.grid_cells == column_type::Command)
 				{
 					// Every command column is a list of commands, a grid's cells
 					// read as a declared column's are.
-					std::string_view const cells[] = {cellText};
-					std::string shape;
-					auto list = detail::CommandList(cells, shape);
+					auto list = detail::ReadCommandCell(column, cellText, why);
 					if (!list)
 					{
-						why = cc(std::string("column '"), column.name, "': ", shape);
 						bad();
 						continue;
 					}
 					std::string& kept = lists[(r - 1) * (width - 1) + (h - 1)];
 					kept = std::move(*list);
 					strings.emplace_back(std::string_view(kept));
+					continue;
+				}
+				if (!detail::RequirePresent(column, cellText, why))
+				{
+					bad();
 					continue;
 				}
 				strings.emplace_back(cellText);

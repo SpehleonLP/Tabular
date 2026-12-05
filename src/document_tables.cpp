@@ -247,7 +247,7 @@ struct reader
 		}
 		else
 		{
-			return Fail(at, option.line, "table '", build.name, "' picks '", policy, "'", kShapes);
+			return Fail(at, option.line, "picks '", policy, "'", kShapes);
 		}
 		if (option.items.size() != arity)
 		{
@@ -317,7 +317,7 @@ struct reader
 		{
 		case option::Input:
 		{
-			auto input = ReadInputOption(option, storage, at, cc(std::string(" of table '"), build.name, "'"));
+			auto input = ReadInputOption(option, storage, at);
 			if (!input)
 			{
 				return false;
@@ -474,7 +474,7 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		}
 		if (build.pivoted && cell->what != header_cell::mark::Key)
 		{
-			Refuse(column_at, line, "pivoted table '", build.name, "' has '", cell->text,
+			Refuse(column_at, line, "has '", cell->text,
 				"' among its keys; a pivot's header row is its keys, then its flag headers");
 			ok = false;
 			continue;
@@ -494,8 +494,7 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		{
 			if (input == UINT32_MAX)
 			{
-				Refuse(column_at, line, "column '", cell->name, "' of table '", build.name,
-					"' is a band, and the table has no input '", cell->name, "'; a band is named for the input it bands");
+				Refuse(column_at, line, "is a band, and the table has no input '", cell->name, "'; a band is named for the input it bands");
 				ok = false;
 				continue;
 			}
@@ -521,18 +520,18 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		auto           cell = ParseHeaderCell(build.pivotCells, why);
 		if (!cell)
 		{
-			Unreadable(at, line, "the pivot of table '", build.name, "': ", why);
+			Unreadable(at, line, "the pivot: ", why);
 			return false;
 		}
 		if (cell->what == header_cell::mark::Key || cell->fallback)
 		{
-			return Fail(at, line, "the pivot of table '", build.name, "' declares its cells column '", cell->text,
+			return Fail(at, line, "the pivot declares its cells column '", cell->text,
 				"'; it is a name, a type and '^' for an edge");
 		}
 		auto type = TypeOfCell(*cell, why);
 		if (!type)
 		{
-			Refuse(at, line, "the pivot of table '", build.name, "': ", why);
+			Refuse(at, line, "the pivot: ", why);
 			return false;
 		}
 		uint32_t const input = IndexOfInput(build, cell->name);
@@ -542,7 +541,7 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		}
 		if (*type == column_type::Band && input == UINT32_MAX)
 		{
-			return Fail(at, line, "the pivot of table '", build.name, "' has the band '", cell->name,
+			return Fail(at, line, "the pivot has the band '", cell->name,
 				"', and the table has no input '", cell->name, "'; a band is named for the input it bands");
 		}
 		uint32_t const keys = static_cast<uint32_t>(build.columns.size());
@@ -620,7 +619,7 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		uint32_t const c = IndexOfColumn(build, *name);
 		if (c == UINT32_MAX || !build.columns[c].key)
 		{
-			Refuse(at, option->line, "(domain ", *name, " ..) on table '", build.name, "' names '", *name,
+			Refuse(at, option->line, "(domain ", *name, " ..) names '", *name,
 				"', which is not one of its keys");
 			ok = false;
 			continue;
@@ -628,14 +627,13 @@ bool ReadHeader(reader& in, cell_rows const& body)
 		site const column_at = at.Under(std::string(*name));
 		if (fallsThrough[c])
 		{
-			Refuse(column_at, option->line, "key '", *name, "' of table '", build.name,
-				"' falls through, so its domain is open; it takes no (domain ..)");
+			Refuse(column_at, option->line, "falls through, so its domain is open; it takes no (domain ..)");
 			ok = false;
 			continue;
 		}
 		if (given[c])
 		{
-			Refuse(column_at, option->line, "table '", build.name, "' gives key '", *name, "' a second (domain ..)");
+			Refuse(column_at, option->line, "has a second (domain ..)");
 			ok = false;
 			continue;
 		}
@@ -689,8 +687,7 @@ std::optional<std::vector<std::vector<std::string_view>>> StarValues(table_build
 		std::string_view const name = build.columns[c].name;
 		if (c < build.foreignDomain.size() && build.foreignDomain[c])
 		{
-			Refuse(at, star->line, "key '", name, "' of table '", build.name,
-				"' has '*', and its domain is another table's column; '*' copies its row for each member, so list its members with (domain ",
+			Refuse(at, star->line, "key '", name, "' has '*', and its domain is another table's column; '*' copies its row for each member, so list its members with (domain ",
 				name, " a b ..)");
 			ok = false;
 			continue;
@@ -710,8 +707,7 @@ std::optional<std::vector<std::vector<std::string_view>>> StarValues(table_build
 		}
 		if (values[c].empty())
 		{
-			Refuse(at, star->line, "key '", name, "' of table '", build.name,
-				"' has '*' and no value for it to stand for; list its members with (domain ", name, " a b ..)");
+			Refuse(at, star->line, "key '", name, "' has '*' and no value for it to stand for; list its members with (domain ", name, " a b ..)");
 			ok = false;
 		}
 	}
@@ -791,8 +787,7 @@ bool Fill(table_build const& build, compiled_row& row, site const& at)
 			cells[c] = fill.key < cells.size() ? cells[fill.key] : std::string_view();
 			break;
 		case kind::Unranged:
-			ok = Fail(at.Under(std::string(build.headerNames[c])), row.line, "column '", build.headerNames[c], "' of table '", build.name,
-				"' is blank, and its input '", build.inputs[build.columns[c].input].name,
+			ok = Fail(at.Under(std::string(build.headerNames[c])), row.line, "is blank, and its input '", build.inputs[build.columns[c].input].name,
 				"' has no range for a blank band to stand for; write the band, or give the input a range");
 			break;
 		case kind::Blank:
@@ -953,7 +948,7 @@ bool Resolve(table_build& build, site const& at)
 		uint32_t const found = IndexOfColumn(build, name.name);
 		if (found == UINT32_MAX)
 		{
-			ok = Fail(at, name.line, "the order of table '", build.name, "' names column '", name.name,
+			ok = Fail(at, name.line, "the order names column '", name.name,
 				"', which the table does not have");
 			continue;
 		}
@@ -970,7 +965,7 @@ bool Resolve(table_build& build, site const& at)
 		out = IndexOfColumn(build, ref.name);
 		if (out == UINT32_MAX)
 		{
-			return Fail(at, ref.line, "table '", build.name, "' names ", what, " '", ref.name,
+			return Fail(at, ref.line, "names ", what, " '", ref.name,
 				"', which the table does not have");
 		}
 		return true;
@@ -1009,13 +1004,12 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 		{
 			return false;   // the table's own entry says why
 		}
-		return Fail(at, header.line, "fragment of '", *name,
-			"' names no table declared above it; a [fragment ..] follows the [table ..] it adds rows to");
+		return Fail(at, header.line, "names no table declared above it; a [fragment ..] follows the [table ..] it adds rows to");
 	}
 	table_build& table = *found;
 	if (table.isGrid || table.pivoted)
 	{
-		return Fail(at, header.line, "fragment of '", *name, "' adds rows to a ", table.isGrid ? "grid" : "pivot",
+		return Fail(at, header.line, "adds rows to a ", table.isGrid ? "grid" : "pivot",
 			", which is written whole in its own section");
 	}
 	auto positionOf = [&](std::string_view column) -> size_t
@@ -1037,7 +1031,7 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 		sexpr const& option = header.items[i];
 		if (option.what != sexpr::kind::List || option.items.size() < 2)
 		{
-			ok = Fail(at, option.line, "fragment of '", *name, "' has '", OptionHead(option),
+			ok = Fail(at, option.line, "has '", OptionHead(option),
 				"' where a constant (column value ..) belongs");
 			continue;
 		}
@@ -1052,13 +1046,13 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 		c.line      = option.line;
 		if (c.at == SIZE_MAX)
 		{
-			ok = Fail(at, option.line, "fragment of '", *name, "' sets column '", *column,
-				"', which table '", *name, "' does not declare");
+			ok = Fail(at, option.line, "sets column '", *column,
+				"', which the table does not declare");
 			continue;
 		}
 		if (std::any_of(constants.begin(), constants.end() - 1, [&](constant const& o) { return o.at == c.at; }))
 		{
-			ok = Fail(at, option.line, "fragment of '", *name, "' sets column '", *column, "' twice");
+			ok = Fail(at, option.line, "sets column '", *column, "' twice");
 			continue;
 		}
 		for (size_t v = 1; v < option.items.size(); ++v)
@@ -1074,7 +1068,7 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 		bool const star = std::any_of(c.values.begin(), c.values.end(), IsStar);
 		if (star && (c.values.size() != 1 || c.at >= table.columns.size() || !table.columns[c.at].key))
 		{
-			ok = Fail(at, option.line, "fragment of '", *name, "' sets column '", *column,
+			ok = Fail(at, option.line, "sets column '", *column,
 				"' to '*' among other values or on a column that is not a key; (key *) alone copies per key value");
 		}
 	}
@@ -1099,32 +1093,31 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 		auto        cell = ParseHeaderCell(body.cell(h, 0), why);
 		if (!cell)
 		{
-			Unreadable(at, headerLine, "fragment of '", *name, "': ", why);
+			Unreadable(at, headerLine, why);
 			ok = false;
 			continue;
 		}
 		if (cell->what != header_cell::mark::None || cell->fallthrough || cell->type || !cell->unknown_type.empty() || cell->fallback)
 		{
-			ok = Fail(at, headerLine, "fragment of '", *name, "' has the header cell '", cell->text,
+			ok = Fail(at, headerLine, "has the header cell '", cell->text,
 				"'; a fragment's header names the table's columns, bare, and the table declares them");
 			continue;
 		}
 		size_t const place = positionOf(cell->name);
 		if (place == SIZE_MAX)
 		{
-			ok = Fail(at, headerLine, "fragment of '", *name, "' names column '", cell->name, "', which table '",
-				*name, "' does not declare");
+			ok = Fail(at, headerLine, "names column '", cell->name, "', which the table does not declare");
 			continue;
 		}
 		if (std::find(positions.begin(), positions.end(), place) != positions.end())
 		{
-			ok = Fail(at, headerLine, "fragment of '", *name, "' names column '", cell->name, "' twice");
+			ok = Fail(at, headerLine, "names column '", cell->name, "' twice");
 			continue;
 		}
 		auto const constant = std::find_if(constants.begin(), constants.end(), [place](auto const& c) { return c.at == place; });
 		if (constant != constants.end())
 		{
-			ok = Fail(at, constant->line, "fragment of '", *name, "' sets column '", cell->name,
+			ok = Fail(at, constant->line, "sets column '", cell->name,
 				"' in its bracket and names it in its header too");
 			continue;
 		}
@@ -1144,7 +1137,7 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 		uint32_t const line = body.line_of_row(r);
 		if (body.used_width(r) > width && !suffixLast)
 		{
-			ok = Fail(at, line, "a row of the fragment of '", *name, "' has more cells than its header names");
+			ok = Fail(at, line, "a row has more cells than its header names");
 			continue;
 		}
 		std::vector<std::string_view> cells(table.headerNames.size());
@@ -1232,8 +1225,7 @@ std::optional<column_type> TypeOf(sexpr const& item, site const& at)
 	return Refuse(at, item.line, "unknown type '", item.text, "'; a type is hash, flags, int, double, condition, command, vec2, string or band");
 }
 
-std::optional<add_input> ReadInputOption(sexpr const& option, DocumentStorage& storage, site const& at,
-	std::string const& whose)
+std::optional<add_input> ReadInputOption(sexpr const& option, DocumentStorage& storage, site const& at)
 {
 	if (option.items.size() < 3)
 	{
@@ -1260,7 +1252,7 @@ std::optional<add_input> ReadInputOption(sexpr const& option, DocumentStorage& s
 		{
 			if (input.cyclic)
 			{
-				Refuse(here, part.line, "input '", *name, "'", whose, " repeats 'cyclic'");
+				Refuse(here, part.line, "repeats 'cyclic'");
 				ok = false;
 			}
 			input.cyclic = true;
@@ -1268,14 +1260,14 @@ std::optional<add_input> ReadInputOption(sexpr const& option, DocumentStorage& s
 		}
 		if (part.what == sexpr::kind::List)
 		{
-			Refuse(here, part.line, "input '", *name, "'", whose, " has the unknown option '", OptionHead(part),
+			Refuse(here, part.line, "has the unknown option '", OptionHead(part),
 				"'; an input takes a range and cyclic");
 			ok = false;
 			continue;
 		}
 		if (hasRange)
 		{
-			Refuse(here, part.line, "input '", *name, "'", whose, " has a second range '", part.text, "'");
+			Refuse(here, part.line, "has a second range '", part.text, "'");
 			ok = false;
 			continue;
 		}
@@ -1289,7 +1281,7 @@ std::optional<add_input> ReadInputOption(sexpr const& option, DocumentStorage& s
 		input.ranged = ParseRange(*text, input.lo, input.hi);
 		if (!input.ranged)
 		{
-			Refuse(here, part.line, "input '", *name, "'", whose, " has range '", *text,
+			Refuse(here, part.line, "has range '", *text,
 				"'; a range is written lo..hi");
 			ok = false;
 		}
@@ -1337,7 +1329,7 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 		sexpr const& opt = header.items[i];
 		if (opt.what != sexpr::kind::List || opt.items.empty() || opt.items[0].what != sexpr::kind::Atom)
 		{
-			ok = Fail(at, opt.line, "table '", build.name, "' has '", opt.what == sexpr::kind::List ? "a list" : opt.text,
+			ok = Fail(at, opt.line, "has '", opt.what == sexpr::kind::List ? "a list" : opt.text,
 				"' where an option in parentheses belongs, like (input x double)");
 			continue;
 		}
@@ -1351,7 +1343,7 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 		}
 		if (found == nullptr)
 		{
-			ok = Fail(at, opt.line, "unknown option '", opt.items[0].text, "' on ", head, " '", build.name, "'");
+			ok = Fail(at, opt.line, "unknown option '", opt.items[0].text, "'");
 			continue;
 		}
 		if (found->grid != isGrid)
@@ -1363,7 +1355,7 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 		bool& flag = seen[static_cast<size_t>(found->which)];
 		if (flag && !found->repeats)
 		{
-			ok = Fail(at, opt.line, "option '", found->name, "' is given twice on ", head, " '", build.name, "'");
+			ok = Fail(at, opt.line, "option '", found->name, "' is given twice");
 			continue;
 		}
 		flag = true;
@@ -1375,7 +1367,7 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 		{
 			if (required.grid && !seen[static_cast<size_t>(required.which)])
 			{
-				ok = Fail(at, header.line, "grid '", build.name, "' needs (", required.name, " ..)");
+				ok = Fail(at, header.line, "needs (", required.name, " ..)");
 			}
 		}
 	}
@@ -1392,8 +1384,7 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 		// needs no header row.
 		if (body.rows() == 0 && !build.pivoted)
 		{
-			return Fail(at, header.line, "table '", build.name,
-				"' has no columns; the first row of its body declares them, as `>key, name: type`");
+			return Fail(at, header.line, "has no columns; the first row of its body declares them, as `>key, name: type`");
 		}
 		// The options a bad bracket could not read leave the header nothing sound to resolve against.
 		if (!ok)

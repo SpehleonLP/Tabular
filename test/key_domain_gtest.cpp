@@ -83,7 +83,7 @@ outcome<schema> OneBest(key_domain const& domain, column_type keyType = column_t
 TEST(KeyDomain, ABestTablesKeyThatDeclaresNoDomainIsRefused)
 {
 	auto none = OneBest(key_domain{});
-	EXPECT_TRUE(HasError(none.record, "validation", "key 'label' of best table 'lookup' declares no domain")) << none.text();
+	EXPECT_TRUE(HasError(none.record, "validation", "declares no domain")) << none.text();
 	EXPECT_EQ(RefusalOf(OneBest(key_domain::Rows())), "(accepted)");
 }
 

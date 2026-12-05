@@ -382,7 +382,7 @@ TEST(PickOr, ABandIsWellFormedWhateverTheInputsRange)
 		cell const values[] = {cell::Integer(1), cell::Integer(1), cell::Vector(b.lo, b.hi)};
 		auto loaded = LoadRows(store, load_rows{0, 1, 1, values});
 		ASSERT_FALSE(loaded.has_value()) << b.lo << ".." << b.hi;
-		EXPECT_TRUE(HasError(loaded.record, "validation", "window")) << loaded.text();
+		EXPECT_TRUE(HasError(loaded.record, "validation", "the band is")) << loaded.text();
 		EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(0)));
 		EXPECT_EQ(store.RowCount(0), 0u);
 	}

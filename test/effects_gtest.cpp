@@ -654,7 +654,7 @@ TEST(FallThroughKey, AnyHashSourceMayFeedIt)
 TEST(FallThroughKey, ItDeclaresNoOtherDomain)
 {
 	auto const both = BuildRefusal("(order mode event)]", "(order mode event)\n  (domain event scared calm)]");
-	EXPECT_TRUE(HasError(both.record, "validation", "key 'event' of table 'grazer_brain' falls through, so its domain is open")) << both.text();
+	EXPECT_TRUE(HasError(both.record, "validation", "falls through, so its domain is open")) << both.text();
 }
 
 TEST(FallThroughKey, IsAHashKeyAndATableHasAtMostEight)
@@ -664,7 +664,7 @@ TEST(FallThroughKey, IsAHashKeyAndATableHasAtMostEight)
   (order m)]
 >m?: int, v: int
 )", "t.tabular"));
-	EXPECT_TRUE(HasError(flags.record, "validation", "key 'm' of table 't' is a int; a fall-through key is a hash")) << flags.text();
+	EXPECT_TRUE(HasError(flags.record, "validation", "is a int; a fall-through key is a hash")) << flags.text();
 	// Several give way in key order (Part 4); a miss may try every
 	// combination of blanks, so their number is capped.
 	auto keys = [](int n) -> outcome<schema_document>
@@ -682,11 +682,11 @@ TEST(FallThroughKey, IsAHashKeyAndATableHasAtMostEight)
 	EXPECT_EQ(RefusalOf(keys(2)), "(accepted)");
 	EXPECT_EQ(RefusalOf(keys(8)), "(accepted)");
 	auto const nine = keys(9);
-	EXPECT_TRUE(HasError(nine.record, "validation", "key 'k8' of table 't' is fall-through key 9; a table has at most 8")) << nine.text();
+	EXPECT_TRUE(HasError(nine.record, "validation", "is fall-through key 9; a table has at most 8")) << nine.text();
 	// Each key past the cap is numbered by its place, not all as the ninth.
 	auto const ten = keys(10);
-	EXPECT_TRUE(HasError(ten.record, "validation", "key 'k8' of table 't' is fall-through key 9;")) << ten.text();
-	EXPECT_TRUE(HasError(ten.record, "validation", "key 'k9' of table 't' is fall-through key 10;")) << ten.text();
+	EXPECT_TRUE(HasError(ten.record, "validation", "is fall-through key 9;")) << ten.text();
+	EXPECT_TRUE(HasError(ten.record, "validation", "is fall-through key 10;")) << ten.text();
 }
 
 TEST(FallThroughKey, OnlyABestTablesKeyFallsThrough)
@@ -697,7 +697,7 @@ TEST(FallThroughKey, OnlyABestTablesKeyFallsThrough)
   (order a)]
 >a?, w: double
 )", "t.tabular"));
-	EXPECT_TRUE(HasError(weighted.record, "validation", "key 'a' of table 't' falls through, and only a best table's key falls through"))
+	EXPECT_TRUE(HasError(weighted.record, "validation", "falls through, and only a best table's key falls through"))
 		<< weighted.text();
 	EXPECT_FALSE(HasError(weighted.record, "validation", "declares a domain")) << "the author declared no domain: " << weighted.text();
 }

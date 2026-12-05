@@ -385,7 +385,6 @@ bool ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			all = false;
 			continue;
 		}
-		std::string const whose = cc(std::string("machine '"), *machineName, "'");
 
 		size_t stateCount = 0;
 		size_t inputCount = 0;
@@ -415,7 +414,7 @@ bool ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			sexpr const& opt = header.items[i];
 			if (opt.what != sexpr::kind::List || opt.items.empty() || opt.items[0].what != sexpr::kind::Atom)
 			{
-				ok = Fail(at, opt.line, whose, " has '", opt.what == sexpr::kind::List ? "a list" : opt.text,
+				ok = Fail(at, opt.line, "has '", opt.what == sexpr::kind::List ? "a list" : opt.text,
 					"' where an option in parentheses belongs, like (state mode hash (initial idle))");
 				continue;
 			}
@@ -425,7 +424,7 @@ bool ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			}
 			else if (opt.items[0].text == "input")
 			{
-				auto input = ReadInputOption(opt, storage, at, std::string());
+				auto input = ReadInputOption(opt, storage, at);
 				if (!input)
 				{
 					ok = false;
@@ -435,8 +434,8 @@ bool ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			}
 			else
 			{
-				ok = Fail(at, opt.line, "unknown option '", opt.items[0].text, "' on ", whose,
-					"; a machine takes (state ..) and (input ..)");
+				ok = Fail(at, opt.line, "unknown option '", opt.items[0].text,
+					"'; a machine takes (state ..) and (input ..)");
 			}
 		}
 
@@ -458,7 +457,7 @@ bool ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			}
 			if (!matches)
 			{
-				Fail(at, csv.line_of_row(0), whose, "'s body starts with the header 'list, from, where, given, set, emit, overrides'");
+				Fail(at, csv.line_of_row(0), "the body starts with the header 'list, from, where, given, set, emit, overrides'");
 				all = false;
 				continue;
 			}
@@ -471,7 +470,7 @@ bool ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			uint32_t const line = csv.line_of_row(r);
 			if (csv.used_width(r) > kClauseWidth)
 			{
-				ok = Fail(at, line, whose, " has a clause row of ", csv.used_width(r), " cells; a clause has ", kClauseWidth);
+				ok = Fail(at, line, "has a clause row of ", csv.used_width(r), " cells; a clause has ", kClauseWidth);
 				continue;
 			}
 			size_t list = kTriggerCount;
@@ -484,7 +483,7 @@ bool ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			}
 			if (list == kTriggerCount)
 			{
-				ok = Fail(at, line, whose, " has the clause list '", csv.cell(0, r),
+				ok = Fail(at, line, "has the clause list '", csv.cell(0, r),
 					"'; a list is create, entry, step, exit or bridge");
 				continue;
 			}

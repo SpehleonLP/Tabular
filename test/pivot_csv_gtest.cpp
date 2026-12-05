@@ -383,8 +383,8 @@ TEST(PivotCsv, ThePivotsHeadersAndCellsAreEachChecked)
 	auto bad = ReadSchema("[table lookup (order label) (pivot req clip: command)]\n>label: int\n", "x.tabular");
 	ASSERT_FALSE(bad.has_value());
 	EXPECT_EQ(ErrorCount(bad.record, "validation"), 2u) << bad.text();
-	EXPECT_TRUE(HasText(bad.record, "the pivot headers of table 'lookup'")) << bad.text();
-	EXPECT_TRUE(HasText(bad.record, "the pivot cells of table 'lookup'")) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "the pivot headers are")) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "the pivot cells are")) << bad.text();
 }
 
 // A suffix on a pivot does not hide the rest of the table's faults.
@@ -406,5 +406,5 @@ TEST(PivotCsv, ASuffixOnAPivotDoesNotHideAnOrderFault)
 	ASSERT_FALSE(bad.has_value());
 	EXPECT_EQ(ErrorCount(bad.record, "validation"), 2u) << bad.text();
 	EXPECT_TRUE(HasText(bad.record, "is pivoted and has a suffix")) << bad.text();
-	EXPECT_TRUE(HasText(bad.record, "names column 'label' twice")) << bad.text();
+	EXPECT_TRUE(HasText(bad.record, "the order names it twice")) << bad.text();
 }

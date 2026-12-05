@@ -194,15 +194,32 @@ std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_
 	return ReadCell(def.columns[column], text, names, line, why);
 }
 
-void RecordCell(load_record& record, std::string const& section, std::string_view column, uint32_t line,
-	std::string&& why)
+bool RowHasHeaderCells(site const& at, cell_rows const& file, size_t row, size_t header, size_t declared,
+	bool open)
 {
-	std::vector<std::string> path{section};
-	if (!column.empty())
+	if (file.width(row) >= declared && (open || file.used_width(row) <= header))
 	{
-		path.emplace_back(column);
+		return true;
 	}
-	PushEntry(record.validation, load_severity::Error, path, static_cast<int>(line), 0, std::move(why));
+	Fail(at, file.line_of_row(row), "row has ", file.width(row) < declared ? file.width(row) : file.used_width(row),
+		" cells, but the header has ", header);
+	return false;
+}
+
+std::optional<std::string> ReadCommandCell(column_def const& column, std::string_view text, std::string& why)
+{
+	if (!RequirePresent(column, text, why))
+	{
+		return std::nullopt;
+	}
+	std::string_view const cells[] = {text};
+	std::string            shape;
+	auto                   list = CommandList(cells, shape);
+	if (!list)
+	{
+		why = cc(std::string("column '"), column.name, "': ", shape);
+	}
+	return list;
 }
 
 }
@@ -237,7 +254,7 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 	{
 		return detail::LoadPivotedCells(store, command, file, record);
 	}
-	std::string const section = SectionSegment(def);
+	detail::site const at(record, SectionSegment(def));
 
 	// Each column's position among the columns of its kind, as the store numbers them.
 	slot_layout const layout(def);
@@ -247,12 +264,9 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 	uint32_t const stringCount    = layout.stringCount;
 	uint32_t const conditionCount = layout.conditionCount;
 
-	std::vector<std::string> const path{section};
 	if (file.rows() == 0)
 	{
-		PushEntry(record.validation, load_severity::Error, path, static_cast<int>(command.first_line), 0,
-			cc(std::string("no header row naming the columns of '"), def.name, "'"));
-		return false;
+		return detail::Fail(at, command.first_line, "no header row naming the columns of '", def.name, "'");
 	}
 
 	// Header cell -> column. Every problem of the header is named, and then the
@@ -266,7 +280,7 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 	auto                  badHeader = [&](std::string&& why)
 	{
 		headerOk = false;
-		detail::RecordCell(record, section, {}, headerLine, std::move(why));
+		detail::Fail(at, headerLine, why);
 	};
 	for (size_t h = 0; h < width; ++h)
 	{
@@ -321,12 +335,9 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 		lines[r]            = line;
 		// A spreadsheet pads every row to its widest with empty cells, so
 		// trailing empties past the declared cells say nothing.
-		if (file.width(r + 1) < declared || (!def.suffix && file.used_width(r + 1) > width))
+		if (!detail::RowHasHeaderCells(at, file, r + 1, width, declared, def.suffix))
 		{
 			cellsOk = false;
-			detail::RecordCell(record, section, {}, line,
-				cc(std::string("row has "),
-					file.width(r + 1) < declared ? file.width(r + 1) : file.used_width(r + 1), " cells, but the header has ", width));
 			continue;
 		}
 		for (size_t h = 0; h < width; ++h)
@@ -339,7 +350,7 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 			auto        bad = [&]()
 			{
 				cellsOk = false;
-				detail::RecordCell(record, section, column.name, line, std::move(why));
+				detail::Fail(detail::InColumn(at, column.name), line, why);
 			};
 			if (suffix)
 			{
@@ -383,27 +394,24 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 			}
 			if (column.type == column_type::Command || column.type == column_type::String)
 			{
-				if (!detail::RequirePresent(column, text, why))
-				{
-					bad();
-					continue;
-				}
 				if (column.type == column_type::Command)
 				{
 					// Every command column is a list of commands, a declared one
 					// read as a suffix of one cell.
-					std::string_view const cells[] = {text};
-					std::string shape;
-					auto list = detail::CommandList(cells, shape);
+					auto list = detail::ReadCommandCell(column, text, why);
 					if (!list)
 					{
-						why = cc(std::string("column '"), column.name, "': ", shape);
 						bad();
 						continue;
 					}
 					std::string& kept = lists[r * commandCount + slot[columnOf[h]]];
 					kept = std::move(*list);
 					commands[r * commandCount + slot[columnOf[h]]] = kept;
+				}
+				else if (!detail::RequirePresent(column, text, why))
+				{
+					bad();
+					continue;
 				}
 				else
 				{

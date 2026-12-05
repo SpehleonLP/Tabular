@@ -115,7 +115,7 @@ TEST(Grid, ACommandGridsCellsAreEachOneList)
 	string_in const two[] = {std::string_view("((play walk))"), std::string_view("(a) (b)")};
 	auto const refused = LoadGrid(store, load_grid{0, 1, rows, columns, {}, two});
 	EXPECT_FALSE(refused.has_value());
-	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"is not one list", "grid 'g'"})) << refused.text();
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"is not one list"})) << refused.text();
 	string_in const word[] = {std::string_view("((play walk))"), std::string_view("idle")};
 	auto const bare = LoadGrid(store, load_grid{0, 1, rows, columns, {}, word});
 	EXPECT_TRUE(HasText(bare.record, "is not one list")) << "a bare word is the CSV's to wrap, not the store's: " << bare.text();

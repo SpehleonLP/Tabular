@@ -102,10 +102,8 @@ std::optional<std::string_view> DeclaredName(sexpr const& item, DocumentStorage&
 std::optional<column_type> TypeOf(sexpr const& item, site const& at);
 
 // `(input name type [range] [cyclic])`, of a table or a machine. Presence, not
-// emptiness, decides whether it is ranged. whose names the owner in a refusal
-// (" of table 't'"), or nothing.
-std::optional<add_input> ReadInputOption(sexpr const& option, DocumentStorage& storage, site const& at,
-	std::string const& whose);
+// emptiness, decides whether it is ranged.
+std::optional<add_input> ReadInputOption(sexpr const& option, DocumentStorage& storage, site const& at);
 
 // What the table sections came to: the schema of the tables that read and built, which a
 // machine is checked against, and the names of those that did not. checkable is false when

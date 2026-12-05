@@ -78,7 +78,7 @@ TEST(PickSchema, APickedTableResolvesItsShape)
 TEST(PickSchema, InputsAreNamedOnceAndAreDoublesOrFlags)
 {
 	add_input const twice[] = {{"mode", column_type::Flags}, {"mode", column_type::Double}};
-	EXPECT_TRUE(Refused(Build(Columns(), twice), "input 'mode' twice")) << Refusal(Build(Columns(), twice));
+	EXPECT_TRUE(Refused(Build(Columns(), twice), "is declared twice")) << Refusal(Build(Columns(), twice));
 	add_input const wrong[] = {{"mode", column_type::Flags}, {"t", column_type::Int}};
 	EXPECT_TRUE(Refused(Build(Columns(), wrong), "a double or a flag set")) << Refusal(Build(Columns(), wrong));
 }

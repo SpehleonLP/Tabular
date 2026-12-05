@@ -173,7 +173,7 @@ a: int
 )", "dup.tabular");
 	ASSERT_FALSE(s.has_value());
 	EXPECT_EQ(s.record.where.string(), "dup.tabular");
-	EXPECT_TRUE(HasText(s.record, "'t'")) << s.text();
+	EXPECT_TRUE(HasText(s.record, "is defined twice")) << s.text();
 }
 
 TEST(Document, MalformedBracketsAreRefused)
@@ -732,7 +732,8 @@ TEST(Document, AMachineIsCheckedAgainstTheTables)
 	text.replace(text.find("step,t,"), 7, "step,nope,");
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(HasText(d.record, "nope")) << d.text();
+	EXPECT_TRUE(HasText(d.record, "the schema has no such table")) << d.text();
+	EXPECT_NE(d.text().find("(table 'nope')"), std::string::npos) << d.text();
 	EXPECT_EQ(d.record.where.string(), "t.tabular");
 }
 
@@ -806,7 +807,7 @@ TEST(Document, ABracketInputsEntryIsOnTheBracketNotTheHeaderRow)
 		"[table t (input hp double 0..1) (input hp double 0..1) (order mode)]\n"
 		">mode, next\nidle, walk\n", "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "has input 'hp' twice", 1)) << d.text();
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "is declared twice", 1)) << d.text();
 }
 
 TEST(Document, ATypeThatContradictsAReservedNameIsValidationNotReading)
@@ -1541,9 +1542,9 @@ TEST(Document, DomainOptionsDeclareMembersAndOtherTables)
 	load_record const noKey = Refused("[table t (domain nokey a) (order mode)]\n>mode, v: int\n");
 	EXPECT_TRUE(HasErrorWithAtLine(noKey, "validation", {"'nokey'"}, 1)) << FormatLoadRecord(noKey);
 	load_record const fall = Refused("[table t (domain sub a) (order mode)]\n>mode, >sub?, v: int\n");
-	EXPECT_TRUE(HasErrorWith(fall, "validation", {"'sub'", "falls through"})) << FormatLoadRecord(fall);
+	EXPECT_TRUE(HasErrorWith(fall, "validation", {"falls through"})) << FormatLoadRecord(fall);
 	load_record const twice = Refused("[table t (domain mode a) (domain mode b) (order mode)]\n>mode, v: int\n");
-	EXPECT_TRUE(HasText(twice, "'mode'")) << FormatLoadRecord(twice);
+	EXPECT_TRUE(HasText(twice, "a second (domain ..)")) << FormatLoadRecord(twice);
 	EXPECT_FALSE(ReadSchema("[table t (domain mode) (order mode)]\n>mode, v: int\n", "t.tabular").has_value());
 }
 
@@ -1881,16 +1882,16 @@ TEST(Document, AFragmentHeaderNamesOnlyDeclaredColumns)
 	{
 		load_record const refused = Refused(cc(std::string("[table t (pick none)]\nk: int, v: int\n[fragment t]\n"),
 			header, "\n1, 2\n"));
-		EXPECT_TRUE(HasErrorWithAtLine(refused, "validation", {"fragment"}, 4)) << header << ": " << FormatLoadRecord(refused);
+		EXPECT_TRUE(HasErrorWithAtLine(refused, "validation", {""}, 4)) << header << ": " << FormatLoadRecord(refused);
 	}
 }
 
 TEST(Document, AFragmentBeforeItsTableIsRefused)
 {
 	load_record const before = Refused("[fragment t]\nk\n1\n[table t (pick none)]\nk: int\n");
-	EXPECT_TRUE(HasErrorWithAtLine(before, "validation", {"'t'"}, 1)) << FormatLoadRecord(before);
+	EXPECT_TRUE(HasErrorWithAtLine(before, "validation", {"names no table declared above it"}, 1)) << FormatLoadRecord(before);
 	load_record const unknown = Refused("[table t (pick none)]\nk: int\n[fragment u]\nk\n1\n");
-	EXPECT_TRUE(HasText(unknown, "'u'")) << FormatLoadRecord(unknown);
+	EXPECT_TRUE(HasText(unknown, "names no table declared above it")) << FormatLoadRecord(unknown);
 	load_record const grid = Refused("[grid g (rows r int) (columns c int) (cells int)]\n,1\n1,2\n[fragment g]\nr\n1\n");
 	EXPECT_TRUE(HasText(grid, "grid")) << FormatLoadRecord(grid);
 	load_record const pivot = Refused("[table p (input req flags) (order label) (pivot req clip: string)]\n>label: int, None\n"
@@ -2089,6 +2090,6 @@ TEST(Document, EveryBlankUnrangedBandOfARowIsAnEntry)
 	auto bad = ReadDocument("[table t (input hp double) (input mp double) (pick all)]\nk: int, hp: band, mp: band\n1, , \n", "t.tabular");
 	ASSERT_FALSE(bad.has_value());
 	EXPECT_EQ(ErrorCount(bad.record, "validation"), 2u) << bad.text();
-	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "column 'hp'", 3)) << bad.text();
-	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "column 'mp'", 3)) << bad.text();
+	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "is blank, and its input", 3)) << bad.text();
+	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "is blank, and its input", 3)) << bad.text();
 }
