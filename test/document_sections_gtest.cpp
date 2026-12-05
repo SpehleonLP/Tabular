@@ -12,7 +12,9 @@ struct split
 	load_record          record;
 	std::vector<section> sections;
 
-	bool ok() const { return record.reading.empty() && record.validation.empty(); }
+	bool read = false;
+
+	bool ok() const { return read; }
 	std::string text() const { return FormatLoadRecord(record); }
 	size_t size() const { return sections.size(); }
 	section const& operator[](size_t i) const { return sections[i]; }
@@ -21,7 +23,7 @@ struct split
 split Split(std::string_view text)
 {
 	split out;
-	out.sections = SplitSections(text, out.record);
+	out.read = SplitSections(text, out.record, out.sections);
 	return out;
 }
 

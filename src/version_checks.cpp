@@ -141,7 +141,7 @@ public:
 	// Each run is laid into keep when given, after the runs before it, so a
 	// machine keeps them all; otherwise into a layout of the reader's own that
 	// holds one run at a time.
-	run_reader(table_def const& def, table_rows const& rows, kept_runs* keep) : _def(def), _rows(rows), _keep(keep)
+	run_reader(table_def const& def, table_rows const& rows, kept_runs* keep) : _def(&def), _rows(&rows), _keep(keep)
 	{
 		LayoutAxes(def, _axes);
 		for (uint32_t i : _axes)
@@ -152,11 +152,11 @@ public:
 
 	std::span<interval const> Domain() const { return _domain; }
 	size_t                    Dims() const { return _axes.size(); }
-	bool                      Ranked() const { return _def.ranking != UINT32_MAX; }
+	bool                      Ranked() const { return _def->ranking != UINT32_MAX; }
 
 	uint32_t FlagsOf(size_t r) const
 	{
-		return Ranked() ? static_cast<uint32_t>(Cells(r)[_rows.slot[_def.ranking]].i) : 0u;
+		return Ranked() ? static_cast<uint32_t>(Cells(r)[_rows->slot[_def->ranking]].i) : 0u;
 	}
 
 	// Whether a pick may fall past the row where its bands hold: it has a
@@ -166,7 +166,7 @@ public:
 	// shadows a later row.
 	bool Conditional(size_t r) const
 	{
-		if (_rows.conditionCount != 0 && _rows.conditions[r * _rows.conditionCount]->get().function != nullptr)
+		if (_rows->conditionCount != 0 && _rows->conditions[r * _rows->conditionCount]->get().function != nullptr)
 		{
 			return true;
 		}
@@ -177,13 +177,13 @@ public:
 	// NoEdge.
 	bool HasEdge(size_t r) const
 	{
-		if (!_def.edges)
+		if (!_def->edges)
 		{
 			return false;
 		}
-		for (uint32_t c = 0; c < _def.columns.size(); ++c)
+		for (uint32_t c = 0; c < _def->columns.size(); ++c)
 		{
-			if (EdgeBandAt(_def.columns[c], Cells(r).data(), _rows.slot[c]))
+			if (EdgeBandAt(_def->columns[c], Cells(r).data(), _rows->slot[c]))
 			{
 				return true;
 			}
@@ -232,25 +232,25 @@ public:
 		for (size_t a = 0; a < _axes.size(); ++a)
 		{
 			interval box = _domain[a];
-			for (uint32_t c = 0; c < _def.columns.size(); ++c)
+			for (uint32_t c = 0; c < _def->columns.size(); ++c)
 			{
-				if (_def.columns[c].type != column_type::Band || _def.columns[c].input != _axes[a])
+				if (_def->columns[c].type != column_type::Band || _def->columns[c].input != _axes[a])
 				{
 					continue;
 				}
 				interval holds;
-				if (_def.columns[c].edge)
+				if (_def->columns[c].edge)
 				{
-					std::optional<cell> const edge = EdgeBandAt(_def.columns[c], cells.data(), _rows.slot[c]);
+					std::optional<cell> const edge = EdgeBandAt(_def->columns[c], cells.data(), _rows->slot[c]);
 					if (!edge)
 					{
 						continue;
 					}
-					holds = EdgeBox(_domain[a], *edge, _def.inputs[_axes[a]].cyclic);
+					holds = EdgeBox(_domain[a], *edge, _def->inputs[_axes[a]].cyclic);
 				}
 				else
 				{
-					cell const band = cells[_rows.slot[c]];
+					cell const band = cells[_rows->slot[c]];
 					holds = interval{band.v[0], band.v[1]};
 				}
 				box.lo = std::max(box.lo, holds.lo);
@@ -293,7 +293,7 @@ public:
 		std::string where;
 		for (size_t a = 0; a < _axes.size(); ++a)
 		{
-			where = cc(where, a == 0 ? "" : ", ", _def.inputs[_axes[a]].name, " ", FloatText(point[a]));
+			where = cc(where, a == 0 ? "" : ", ", _def->inputs[_axes[a]].name, " ", FloatText(point[a]));
 		}
 		return where;
 	}
@@ -301,9 +301,9 @@ public:
 	std::string KeyText(size_t r) const
 	{
 		std::string key;
-		for (uint32_t k = 0; k < _def.key_count; ++k)
+		for (uint32_t k = 0; k < _def->key_count; ++k)
 		{
-			key = cc(key, key.empty() ? "" : ", ", Cells(r)[_rows.orderSlots[k]].i);
+			key = cc(key, key.empty() ? "" : ", ", Cells(r)[_rows->orderSlots[k]].i);
 		}
 		return key;
 	}
@@ -313,7 +313,7 @@ public:
 	std::string SurvivorText(size_t r) const
 	{
 		std::vector<std::string> parts;
-		if (_def.key_count > 0)
+		if (_def->key_count > 0)
 		{
 			parts.push_back(cc(std::string("key ("), KeyText(r), ")"));
 		}
@@ -321,20 +321,20 @@ public:
 		{
 			parts.push_back(cc(std::string("flags "), FlagsOf(r)));
 		}
-		for (uint32_t c = 0; c < _def.columns.size(); ++c)
+		for (uint32_t c = 0; c < _def->columns.size(); ++c)
 		{
-			if (_def.columns[c].type == column_type::Band)
+			if (_def->columns[c].type == column_type::Band)
 			{
-				cell const& band = Cells(r)[_rows.slot[c]];
-				if (_def.columns[c].edge && IsNoEdge(band))
+				cell const& band = Cells(r)[_rows->slot[c]];
+				if (_def->columns[c].edge && IsNoEdge(band))
 				{
 					continue;
 				}
-				parts.push_back(cc(_def.columns[c].name, _def.columns[c].edge ? " edge " : " ", FloatText(band.v[0]), "..",
+				parts.push_back(cc(_def->columns[c].name, _def->columns[c].edge ? " edge " : " ", FloatText(band.v[0]), "..",
 					FloatText(band.v[1])));
 			}
 		}
-		std::string text = cc(std::string("owner "), _rows.owners[r], "'s row");
+		std::string text = cc(std::string("owner "), _rows->owners[r], "'s row");
 		for (size_t p = 0; p < parts.size(); ++p)
 		{
 			text = cc(text, p == 0 ? " with " : ", ", parts[p]);
@@ -344,7 +344,7 @@ public:
 
 	char const* NoDefault() const
 	{
-		if (_def.edges)
+		if (_def->edges)
 		{
 			return Ranked() ? "no row with no flags, no script condition and no edge"
 			                : "no row with no script condition and no edge";
@@ -358,13 +358,13 @@ public:
 		std::string const& why, std::string_view source) const
 	{
 		std::string text = _axes.empty()
-			? cc(std::string("table '"), _def.name, "' key (", key, ") has ", NoDefault(), why)
-			: cc(std::string("table '"), _def.name, "' key (", key, "): ", WhereText(*hole), " has ", NoDefault(), why);
+			? cc(std::string("table '"), _def->name, "' key (", key, ") has ", NoDefault(), why)
+			: cc(std::string("table '"), _def->name, "' key (", key, "): ", WhereText(*hole), " has ", NoDefault(), why);
 		if (source.empty())
 		{
 			return text;
 		}
-		return cc(std::string("table '"), _def.name, "' takes a key domain from table '", source, "', and is not total: ", text);
+		return cc(std::string("table '"), _def->name, "' takes a key domain from table '", source, "', and is not total: ", text);
 	}
 
 private:
@@ -372,11 +372,11 @@ private:
 
 	std::span<cell const> Cells(size_t r) const
 	{
-		return std::span<cell const>(_rows.cells).subspan(r * _rows.valueCount, _rows.valueCount);
+		return std::span<cell const>(_rows->cells).subspan(r * _rows->valueCount, _rows->valueCount);
 	}
 
-	table_def const&        _def;
-	table_rows const&       _rows;
+	table_def const*       _def;    // never null: the constructor takes references
+	table_rows const*       _rows;
 	std::vector<uint32_t>   _axes;
 	std::vector<interval>   _domain;
 	std::vector<interval>   _boxes;
@@ -610,8 +610,8 @@ bool ResolveDomain(table_rows const& rows, key_domains& domains, std::string& re
 bool CheckBest(check_subject const& subject, key_domains const& domains, std::vector<load_entry>& errors,
 	std::vector<run_note>* report, kept_runs* keep)
 {
-	table_def const&  def  = subject.def;
-	table_rows const& rows = subject.rows;
+	table_def const&  def  = *subject.def;
+	table_rows const& rows = *subject.rows;
 	run_reader        reader(def, rows, keep);
 	size_t const      dims = reader.Dims();
 	bool              ok   = true;
@@ -786,7 +786,7 @@ bool CheckBest(check_subject const& subject, key_domains const& domains, std::ve
 bool CheckRuns(check_subject const& subject, key_domains const& domains, bool everyTuple,
 	std::vector<load_entry>& errors, std::vector<run_note>* report, std::vector<row_span>& runs)
 {
-	table_def const& def = subject.def;
+	table_def const& def = *subject.def;
 	bool             ok  = true;
 	runs.clear();
 	auto onRun = [&](size_t start, size_t end, std::span<int64_t const> key, bool inDomain)
@@ -808,7 +808,7 @@ bool CheckRuns(check_subject const& subject, key_domains const& domains, bool ev
 		}
 		runs.push_back(row_span{static_cast<uint32_t>(start), static_cast<uint32_t>(end - start)});
 	};
-	WalkDomain(subject.rows, def.key_count, domains, onRun);
+	WalkDomain(*subject.rows, def.key_count, domains, onRun);
 	return ok;
 }
 

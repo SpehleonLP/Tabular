@@ -27,7 +27,8 @@ struct section
 // words as written ("table t") as its path. A bracket that cannot be read adds no
 // section, and the lines beneath it are skipped to the next line starting with '[';
 // every other bracket is still read.
-std::vector<section> SplitSections(std::string_view text, load_record& record);
+// Fills sections with what read; answers false when any bracket or body could not be read.
+bool SplitSections(std::string_view text, load_record& record, std::vector<section>& sections);
 
 }
 

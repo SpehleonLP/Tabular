@@ -83,7 +83,7 @@ struct state_column
 {
 	std::string           name;
 	column_type           type    = column_type::Hash;
-	shared_array<int64_t> members;   // Hash: sorted, distinct
+	immutable_array<int64_t> members;   // Hash: sorted, distinct
 	cell                  initial = cell::Integer(0);
 };
 
@@ -91,9 +91,9 @@ struct machine_def
 {
 	std::string                                              name;
 	uint32_t                                                 line = 0;   // the machine's bracket; 0 when built by hand
-	shared_array<state_column>                               state;
-	shared_array<input_def>                                  inputs;
-	std::array<shared_array<resolved_clause>, kTriggerCount> lists;
+	immutable_array<state_column>                               state;
+	immutable_array<input_def>                                  inputs;
+	std::array<immutable_array<resolved_clause>, kTriggerCount> lists;
 };
 
 // The definition resolved against the schema, or nothing with an entry in record.validation for every
@@ -161,7 +161,7 @@ struct repeat_plan
 struct Machine::Data
 {
 	detail::machine_def                                              def;
-	std::array<shared_array<detail::prepared_clause>, kTriggerCount> lists;
+	std::array<immutable_array<detail::prepared_clause>, kTriggerCount> lists;
 	immutable_array<detail::watched_table>                           watched;   // by table, distinct
 	detail::repeat_plan                                              repeat;
 };

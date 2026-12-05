@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,21 +23,17 @@ namespace tabular::detail
 class site
 {
 public:
-	site(load_record& record, std::string section) : _record(&record), _path{std::move(section)} {}
+	site(load_record& record, std::string_view section) : _record(&record), _path{std::string(section)} {}
 
-	site Under(std::string segment) const
+	site Under(std::string_view segment) const
 	{
 		site inner = *this;
-		inner._path.push_back(std::move(segment));
+		inner._path.emplace_back(segment);
 		return inner;
 	}
 
 	load_record&                 record() const { return *_record; }
 	std::span<std::string const> path() const { return _path; }
-
-	// How many entries the record holds: a reader that read a section compares it before and
-	// after to learn whether the section was refused.
-	size_t Count() const { return _record->reading.size() + _record->validation.size(); }
 
 private:
 	load_record*             _record;

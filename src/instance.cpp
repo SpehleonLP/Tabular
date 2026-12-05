@@ -233,7 +233,7 @@ counted_ptr<Binding const> Bind(counted_ptr<Machine const> const& machine, host_
 	for (size_t list = 0; list < kTriggerCount; ++list)
 	{
 		data->answerStart[list] = answers;
-		shared_array<detail::resolved_clause> const& clauses = def.lists[list];
+		immutable_array<detail::resolved_clause> const& clauses = def.lists[list];
 		sites.clear();
 		starts.clear();
 		rankStarts.clear();
@@ -879,7 +879,7 @@ void Record(instance& subject, list_run const& run, size_t index, clause_answer 
 bool Bridged(instance& subject, uint32_t column)
 {
 	binding_access::Data const&        binding = binding_access::Of(*instance_access::BindingOf(subject));
-	shared_array<resolved_clause> const& bridges = machine_access::Of(*binding.machine).def.lists[size_t(trigger::Bridge)];
+	immutable_array<resolved_clause> const& bridges = machine_access::Of(*binding.machine).def.lists[size_t(trigger::Bridge)];
 	clause_answer const* const answers = instance_access::Answers(subject).data() + binding.answerStart[size_t(trigger::Bridge)];
 	for (size_t i = 0; i < bridges.size(); ++i)
 	{
@@ -1020,7 +1020,7 @@ bool Entered(machine_access::Data const& machine, shared_array<cell> const& curr
 // override's emit stands in for its base's, so the pair's columns are the base's,
 // which include the override's. Called after the swap: current is the state
 // entered, next the state the step began from.
-bool MovedAColumnItSets(instance& subject, shared_array<resolved_clause> const& clauses, size_t i)
+bool MovedAColumnItSets(instance& subject, immutable_array<resolved_clause> const& clauses, size_t i)
 {
 	machine_access::Data const& machine = machine_access::Of(*binding_access::Of(subject.binding()).machine);
 	shared_array<cell> const&   now     = instance_access::Current(subject);
@@ -1047,7 +1047,7 @@ void Emit(instance& subject, trigger list, bool staying = false)
 	size_t&                     count   = instance_access::EmittedCount(subject);
 	machine_access::Data const&       machine = machine_access::Of(*binding.machine);
 	shared_array<clause_answer> const& answers = instance_access::Answers(subject);
-	shared_array<resolved_clause> const& clauses = machine.def.lists[size_t(list)];
+	immutable_array<resolved_clause> const& clauses = machine.def.lists[size_t(list)];
 	for (size_t i = 0; i < clauses.size(); ++i)
 	{
 		clause_answer const& answer = answers[binding.answerStart[size_t(list)] + i];

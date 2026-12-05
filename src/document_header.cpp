@@ -120,8 +120,7 @@ std::optional<header_cell> ParseHeaderCell(std::string_view cell, std::string& w
 		out.type = TypeNamed(type);
 		if (!out.type)
 		{
-			return Malformed(out.text, "has the unknown type '" + std::string(type) +
-				"'; a type is hash, flags, int, double, condition, command, vec2, string or band", why);
+			out.unknown_type = type;
 		}
 		SkipSpace(rest);
 	}
@@ -153,6 +152,12 @@ std::optional<header_cell> ParseHeaderCell(std::string_view cell, std::string& w
 
 std::optional<column_type> TypeOfCell(header_cell const& cell, std::string& why)
 {
+	if (!cell.unknown_type.empty())
+	{
+		Malformed(cell.text, "has the unknown type '" + std::string(cell.unknown_type) +
+			"'; a type is hash, flags, int, double, condition, command, vec2, string or band", why);
+		return std::nullopt;
+	}
 	struct known
 	{
 		std::string_view name;

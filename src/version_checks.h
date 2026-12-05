@@ -88,8 +88,8 @@ void LayoutAxes(table_def const& def, std::vector<uint32_t>& out);
 struct check_subject
 {
 	uint32_t                table = 0;
-	table_def const&        def;
-	table_rows const&       rows;
+	table_def const*        def;    // never null: a subject is made for a table and its rows
+	table_rows const*       rows;
 	// Per row: its index among the rows the change brought, or SIZE_MAX for a
 	// row kept from the version before. A refusal names fresh rows by index.
 	// Unread in a survey.

@@ -1488,7 +1488,7 @@ bool relation_store::Storage::CheckDependents(uint32_t changed, table_rows const
 		}
 		std::vector<size_t> kept(rows.RowCount(), SIZE_MAX);
 		size_t const        first = errors.size();
-		if (!detail::CheckBest(detail::check_subject{dependent, defs[dependent], rows, kept, {"row"}, change, defs[changed].name},
+		if (!detail::CheckBest(detail::check_subject{dependent, &defs[dependent], &rows, kept, {"row"}, change, defs[changed].name},
 				domains, errors, report))
 		{
 			whole = false;
@@ -1532,7 +1532,7 @@ void relation_store::Storage::Survey(std::vector<uint8_t> const& touched, std::v
 		std::string why;
 		[[maybe_unused]] bool const resolved = DomainOf(t, RowsOf(t), UINT32_MAX, nullptr, domains, why);
 		assert(resolved);
-		detail::check_subject survey{t, defs[t], RowsOf(t), {}, {}, "", "", true};
+		detail::check_subject survey{t, &defs[t], &RowsOf(t), {}, {}, "", "", true};
 		std::vector<load_entry> none;
 		[[maybe_unused]] bool const whole = detail::CheckBest(survey, domains, none, &report);
 		assert(whole);   // a survey refuses nothing
@@ -1754,7 +1754,7 @@ publish_result relation_store::Storage::Publish(uint32_t table, incoming_rows co
 			std::string why;
 			if (DomainOf(table, next, table, &next, domains, why))
 			{
-				total = detail::CheckBest(detail::check_subject{table, def, next, fresh, names, change}, domains, errors, report);
+				total = detail::CheckBest(detail::check_subject{table, &def, &next, fresh, names, change}, domains, errors, report);
 			}
 			else
 			{

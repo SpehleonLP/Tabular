@@ -116,6 +116,26 @@ TEST(Document, AnUnknownTypeIsRefused)
 	auto s = ReadSchema("[table t (pick none)]\na: vec3\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
 	EXPECT_TRUE(HasText(s.record, "vec3")) << s.text();
+	// The cell read; the name it gives names no type, which is meaning, as in an (input name type).
+	EXPECT_TRUE(HasError(s.record, "validation", "vec3")) << s.text();
+	EXPECT_TRUE(s.record.reading.empty()) << s.text();
+
+	auto input = ReadSchema("[table t (pick none) (input w vec3)]\n>a: int\n", "t.tabular");
+	ASSERT_FALSE(input.has_value());
+	EXPECT_TRUE(HasError(input.record, "validation", "vec3")) << input.text();
+	EXPECT_TRUE(input.record.reading.empty()) << input.text();
+}
+
+TEST(Document, AWarningInTheRecordDoesNotFailTheDocument)
+{
+	// No reader of a document pushes a Warning, so the entry is the caller's: a record is the caller's
+	// to fill, and success is the reader's own answer, not what the record holds.
+	load_record record;
+	PushEntry(record.reading, load_severity::Warning, {}, 0, 0, "from an earlier read");
+	auto document = ReadDocument("[table t (pick none)]\na: int\n", record);
+	EXPECT_TRUE(document.has_value());
+	EXPECT_EQ(record.reading.size(), 1u);
+	EXPECT_TRUE(record.validation.empty());
 }
 
 TEST(Document, AMisspelledOptionIsRefusedNotIgnored)
@@ -2041,8 +2061,8 @@ TEST(Document, AMachineNamingARefusedTableAddsNoSecondEntry)
 		"list,from,where,given,set,emit,overrides\n"
 		"step,brain,mode=state.mode,,mode=next,,\n", "t.tabular");
 	ASSERT_FALSE(d.has_value());
-	EXPECT_TRUE(HasErrorAtLine(d.record, "reading", "vec9", 2)) << d.text();
-	EXPECT_TRUE(HasErrorAtSegment(d.record, "reading", "vec9", "table brain")) << d.text();
+	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "vec9", 2)) << d.text();
+	EXPECT_TRUE(HasErrorAtSegment(d.record, "validation", "vec9", "table brain")) << d.text();
 	EXPECT_FALSE(Mentions(d.text(), "machine m")) << "the table's entry says why: " << d.text();
 }
 

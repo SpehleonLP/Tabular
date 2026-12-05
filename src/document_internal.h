@@ -122,12 +122,14 @@ struct table_set
 // head that is not table, grid, fragment or machine too) and is left out; the
 // others are still read. A table that fails to build is an entry on the table's
 // line in record.validation.
-void ReadTables(std::span<section const> sections, DocumentStorage& storage, load_record& record, table_set& out);
+// Answers false when any table, fragment or body was refused.
+bool ReadTables(std::span<section const> sections, DocumentStorage& storage, load_record& record, table_set& out);
 
 // Machines into storage.commands, each checked against tables.tables when it is
 // checkable. A machine whose clause names a refused table is left out
 // without an entry of its own: the table's entry says why.
-void ReadMachines(std::span<section const> sections, table_set const& tables, DocumentStorage& storage,
+// Answers false when any machine was left out or refused.
+bool ReadMachines(std::span<section const> sections, table_set const& tables, DocumentStorage& storage,
 	load_record& record);
 
 }

@@ -170,9 +170,9 @@ bool ScanCsvLine(std::string_view line, bool inQuote, bool& opened)
 
 }
 
-std::vector<section> SplitSections(std::string_view text, load_record& record)
+bool SplitSections(std::string_view text, load_record& record, std::vector<section>& sections)
 {
-	std::vector<section> sections;
+	bool ok = true;
 	size_t   pos      = 0;
 	uint32_t line     = 1;
 	size_t   bodyFrom = 0;
@@ -214,6 +214,7 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 			auto closed = FindClose(text, pos, line, record, path);
 			if (!closed)
 			{
+				ok = false;
 				// Past the bracket's own line: the next '[' line is where reading resumes.
 				pos = next;
 				++line;
@@ -223,7 +224,7 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 			{
 				PushEntry(record.reading, load_severity::Error, path, int(line), 0,
 					"the '[' is never closed; a bracket runs to its ']', and no ']' follows");
-				return sections;
+				return false;
 			}
 			size_t const lineEnd = text.find('\n', closed->close);
 			size_t const after   = lineEnd == std::string_view::npos ? text.size() : lineEnd;
@@ -241,16 +242,19 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 			{
 				PushEntry(record.reading, load_severity::Error, path, int(closed->line), 0,
 					"text after the bracket's ']'; only a # comment may follow it");
+				ok = false;
 				continue;
 			}
 			auto header = ParseItems(text.substr(bracketAt + 1, closed->close - bracketAt - 1), bracketLine, record.reading, path);
 			if (!header)
 			{
+				ok = false;
 				continue;
 			}
 			if (header->items.empty())
 			{
 				PushEntry(record.reading, load_severity::Error, path, int(bracketLine), 0, "the bracket is empty");
+				ok = false;
 				continue;
 			}
 			section made;
@@ -281,6 +285,7 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 			{
 				PushEntry(record.reading, load_severity::Error, {}, int(line), 0,
 					"rows before any bracket line; a file starts with a [table], [grid] or [machine]");
+				ok       = false;
 				skipping = true;
 				pos      = next;
 				++line;
@@ -308,10 +313,10 @@ std::vector<section> SplitSections(std::string_view text, load_record& record)
 		PushEntry(record.reading, load_severity::Error, openPath, int(quoteLine), 0,
 			"a quoted cell is never closed; the file ends inside it");
 		sections.pop_back();
-		return sections;
+		return false;
 	}
 	closeBody(text.size());
-	return sections;
+	return ok;
 }
 
 }

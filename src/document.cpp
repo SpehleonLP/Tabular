@@ -55,7 +55,7 @@ bool Claimed(detail::section const& section, std::span<std::string_view const> h
 // Takes the claimed sections out of sections into storage, unread, and leaves
 // the rest for the table and machine readers. A claimed section whose words are not atoms is an
 // entry and is left out; the others are kept.
-void TakeHostSections(std::vector<detail::section>& sections, std::span<std::string_view const> host_heads,
+bool TakeHostSections(std::vector<detail::section>& sections, std::span<std::string_view const> host_heads,
 	DocumentStorage& storage, load_record& record)
 {
 	size_t hostCount = 0;
@@ -70,11 +70,12 @@ void TakeHostSections(std::vector<detail::section>& sections, std::span<std::str
 	}
 	if (hostCount == 0)
 	{
-		return;
+		return true;
 	}
 	storage.hosts      = shared_array<host_section>(hostCount);
 	storage.host_words = shared_array<std::string_view>(wordCount);
 
+	bool                         ok = true;
 	std::vector<detail::section> unclaimed;
 	unclaimed.reserve(sections.size() - hostCount);
 	uint32_t host = 0;
@@ -104,6 +105,7 @@ void TakeHostSections(std::vector<detail::section>& sections, std::span<std::str
 		}
 		if (!atoms)
 		{
+			ok = false;
 			continue;
 		}
 		host_section& out = storage.hosts[host++];
@@ -114,6 +116,7 @@ void TakeHostSections(std::vector<detail::section>& sections, std::span<std::str
 		out.body_line = section.body_line;
 	}
 	sections = std::move(unclaimed);
+	return ok;
 }
 
 }
@@ -121,18 +124,18 @@ void TakeHostSections(std::vector<detail::section>& sections, std::span<std::str
 std::optional<schema_document> ReadDocument(std::string_view text, load_record& record,
 	std::span<std::string_view const> host_heads)
 {
-	size_t const before = record.reading.size() + record.validation.size();
 	auto held = std::make_unique<DocumentStorage>();
 	// Every view the document hands out points into this copy, so the caller's
 	// buffer need not outlive the read.
 	held->text = std::string(text);
 
-	auto sections = detail::SplitSections(held->text, record);
-	TakeHostSections(sections, host_heads, *held, record);
+	std::vector<detail::section> sections;
+	bool ok = detail::SplitSections(held->text, record, sections);
+	ok = TakeHostSections(sections, host_heads, *held, record) && ok;
 	detail::table_set tables;
-	detail::ReadTables(sections, *held, record, tables);
-	detail::ReadMachines(sections, tables, *held, record);
-	if (record.reading.size() + record.validation.size() != before)
+	ok = detail::ReadTables(sections, *held, record, tables) && ok;
+	ok = detail::ReadMachines(sections, tables, *held, record) && ok;
+	if (!ok)
 	{
 		return std::nullopt;
 	}

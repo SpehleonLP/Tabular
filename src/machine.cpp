@@ -168,8 +168,8 @@ std::optional<shared_array<state_column>> ResolveState(create_machine const& m, 
 			ok = here.Fail("hash state column '", in.name, "' lists no members; its value is always one of them");
 			continue;
 		}
-		column.members = shared_array<int64_t>(in.members.size());
-		bool wide      = false;
+		shared_array<int64_t> members(in.members.size());
+		bool wide = false;
 		for (size_t member = 0; member < in.members.size(); ++member)
 		{
 			if (!Fits32(in.members[member].i))
@@ -179,24 +179,25 @@ std::optional<shared_array<state_column>> ResolveState(create_machine const& m, 
 					in.members[member].i);
 				continue;
 			}
-			column.members[member] = in.members[member].i;
+			members[member] = in.members[member].i;
 		}
 		if (wide)
 		{
 			continue;
 		}
-		std::sort(column.members.begin(), column.members.end());
-		auto repeated = std::adjacent_find(column.members.begin(), column.members.end());
-		if (repeated != column.members.end())
+		std::sort(members.begin(), members.end());
+		auto repeated = std::adjacent_find(members.begin(), members.end());
+		if (repeated != members.end())
 		{
 			ok = here.Fail("state column '", in.name, "' lists member ", *repeated, " twice");
 			continue;
 		}
-		if (!std::binary_search(column.members.begin(), column.members.end(), in.initial.i))
+		if (!std::binary_search(members.begin(), members.end(), in.initial.i))
 		{
 			ok = here.Fail("state column '", in.name, "' starts at ", in.initial.i,
 				", which is not one of its members");
 		}
+		column.members = std::move(members);
 	}
 	if (!ok)
 	{
@@ -986,16 +987,18 @@ std::optional<machine_def> ResolveMachine(create_machine const& definition, sche
 	def.inputs = std::move(*inputs);
 	def.state  = std::move(*state);
 	bool ok    = true;
+	// Built here and frozen into def at the end: clauses are written by position while they resolve.
+	std::array<shared_array<resolved_clause>, kTriggerCount> lists;
 	for (size_t list = 0; list < kTriggerCount; ++list)
 	{
 		std::span<add_clause const> clauses = ListOf(definition, list);
-		def.lists[list] = shared_array<resolved_clause>(clauses.size());
+		lists[list] = shared_array<resolved_clause>(clauses.size());
 		for (uint32_t i = 0; i < clauses.size(); ++i)
 		{
 			place const here{machine.at.Under(ClauseSegment(list, i, clauses[i].table)), clauses[i].line};
 			// Only the clauses before this one are resolved; a clause reads no later one. A clause
 			// that is refused stays unresolved, and the clauses that read it are skipped.
-			auto clause = ResolveClause(clauses[i], i, def, std::span<resolved_clause const>(def.lists[list].begin(), i),
+			auto clause = ResolveClause(clauses[i], i, def, std::span<resolved_clause const>(lists[list].begin(), i),
 				tables, here);
 			if (!clause)
 			{
@@ -1059,17 +1062,21 @@ std::optional<machine_def> ResolveMachine(create_machine const& definition, sche
 			}
 			if (clause->overrides != UINT32_MAX)
 			{
-				def.lists[list][clause->overrides].overriddenBy = i;
+				lists[list][clause->overrides].overriddenBy = i;
 			}
-			def.lists[list][i] = std::move(*clause);
+			lists[list][i] = std::move(*clause);
 		}
 	}
 	if (!ok)
 	{
 		return std::nullopt;
 	}
-	EnteredOn(def, def.lists[size_t(trigger::Entry)]);
-	EnteredOn(def, def.lists[size_t(trigger::Exit)]);
+	EnteredOn(def, lists[size_t(trigger::Entry)]);
+	EnteredOn(def, lists[size_t(trigger::Exit)]);
+	for (size_t list = 0; list < kTriggerCount; ++list)
+	{
+		def.lists[list] = std::move(lists[list]);
+	}
 	return def;
 }
 
@@ -1311,7 +1318,7 @@ std::optional<detail::prepared_clause> ProveClause(machine_def const& def, resol
 	// The load's own check, over the clause's domain: no row is fresh, and
 	// nothing is changing, so a gap names the run's first row.
 	std::vector<size_t> standing(rows.RowCount(), SIZE_MAX);
-	detail::check_subject const subject{clause.table, t, rows, standing, {"row"}, "", "", false, "the clause's domain"};
+	detail::check_subject const subject{clause.table, &t, &rows, standing, {"row"}, "", "", false, "the clause's domain"};
 	if (t.pick == pick_policy::Best)
 	{
 		detail::kept_runs kept;
@@ -1691,14 +1698,16 @@ counted_ptr<Machine const> Prepare(create_machine const& definition, relation_st
 	place const machine{detail::site(record, "machine " + data->def.name), definition.line};
 	watch_list  watch;
 	bool        ok = true;
+	// Built here and frozen into data once every clause is proved.
+	std::array<shared_array<detail::prepared_clause>, kTriggerCount> prepared;
 	for (size_t list = 0; list < kTriggerCount; ++list)
 	{
-		shared_array<resolved_clause> const& clauses = data->def.lists[list];
+		immutable_array<resolved_clause> const& clauses = data->def.lists[list];
 		std::span<add_clause const> const    written = ListOf(definition, list);
-		data->lists[list] = shared_array<detail::prepared_clause>(clauses.size());
+		prepared[list] = shared_array<detail::prepared_clause>(clauses.size());
 		for (uint32_t i = 0; i < clauses.size(); ++i)
 		{
-			std::span<detail::prepared_clause const> const earlier(data->lists[list].begin(), i);
+			std::span<detail::prepared_clause const> const earlier(prepared[list].begin(), i);
 			// A clause that reads or overrides a clause refused here has nothing to read: its entry is
 			// the reader's.
 			if (ReadsRefused(clauses[i], earlier))
@@ -1726,7 +1735,7 @@ counted_ptr<Machine const> Prepare(create_machine const& definition, relation_st
 				ok = false;
 				continue;
 			}
-			data->lists[list][i] = std::move(*proved);
+			prepared[list][i] = std::move(*proved);
 		}
 	}
 	if (!ok)
@@ -1736,6 +1745,10 @@ counted_ptr<Machine const> Prepare(create_machine const& definition, relation_st
 			report->clear();
 		}
 		return nullptr;
+	}
+	for (size_t list = 0; list < kTriggerCount; ++list)
+	{
+		data->lists[list] = std::move(prepared[list]);
 	}
 	data->watched = immutable_array<detail::watched_table>::FromArray(watch.tables.data(), watch.tables.size());
 	data->repeat  = PlanRepeat(*data, tables);

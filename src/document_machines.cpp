@@ -343,9 +343,10 @@ bool ReadState(sexpr const& option, size_t index, hash_names& names, site const&
 
 }
 
-void ReadMachines(std::span<section const> sections, table_set const& tables, DocumentStorage& storage,
+bool ReadMachines(std::span<section const> sections, table_set const& tables, DocumentStorage& storage,
 	load_record& record)
 {
+	bool all = true;
 	size_t machineCount = 0;
 	for (section const& s : sections)
 	{
@@ -375,11 +376,13 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 		if (header.items.size() < 2)
 		{
 			Refuse(at, header.line, "[machine] needs a name");
+			all = false;
 			continue;
 		}
 		auto machineName = DeclaredName(header.items[1], storage, at, "a machine's name");
 		if (!machineName)
 		{
+			all = false;
 			continue;
 		}
 		std::string const whose = cc(std::string("machine '"), *machineName, "'");
@@ -440,6 +443,7 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 		auto body = ReadBody(section.body, section.body_line, at);
 		if (!body)
 		{
+			all = false;
 			continue;
 		}
 		csv = std::move(*body);
@@ -455,6 +459,7 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 			if (!matches)
 			{
 				Fail(at, csv.line_of_row(0), whose, "'s body starts with the header 'list, from, where, given, set, emit, overrides'");
+				all = false;
 				continue;
 			}
 		}
@@ -536,14 +541,15 @@ void ReadMachines(std::span<section const> sections, table_set const& tables, Do
 		}
 		if (!ok || namesRefused || !tables.checkable)
 		{
+			all = false;
 			continue;
 		}
 
 		out = create_machine{*machineName, store.state, store.inputs, store.clauses[0], store.clauses[1],
 			store.clauses[2], store.clauses[3], store.clauses[4], header.line};
-		// A refusal is its entries, which ReadDocument counts.
-		CheckMachine(out, tables.tables, record);
+		all = CheckMachine(out, tables.tables, record) && all;
 	}
+	return all;
 }
 
 }

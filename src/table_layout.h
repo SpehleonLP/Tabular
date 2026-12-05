@@ -159,7 +159,12 @@ struct slot_layout
 			case column_type::Condition: slot[c] = conditionCount++; break;
 			case column_type::Command:   slot[c] = commandCount++;   break;
 			case column_type::String:    slot[c] = stringCount++;    break;
-			default:                     slot[c] = valueCount++;     break;
+			case column_type::Hash:
+			case column_type::Flags:
+			case column_type::Int:
+			case column_type::Double:
+			case column_type::Vec2:
+			case column_type::Band:      slot[c] = valueCount++;     break;
 			}
 		}
 	}

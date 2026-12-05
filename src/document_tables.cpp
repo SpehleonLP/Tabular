@@ -1100,7 +1100,7 @@ bool ReadFragment(section const& section, std::deque<table_build>& builds, std::
 			ok = false;
 			continue;
 		}
-		if (cell->what != header_cell::mark::None || cell->fallthrough || cell->type || cell->fallback)
+		if (cell->what != header_cell::mark::None || cell->fallthrough || cell->type || !cell->unknown_type.empty() || cell->fallback)
 		{
 			ok = Fail(at, headerLine, "fragment of '", *name, "' has the header cell '", cell->text,
 				"'; a fragment's header names the table's columns, bare, and the table declares them");
@@ -1425,8 +1425,9 @@ bool ReadTable(section const& section, bool isGrid, std::deque<table_build>& bui
 
 }
 
-void ReadTables(std::span<section const> sections, DocumentStorage& storage, load_record& record, table_set& out)
+bool ReadTables(std::span<section const> sections, DocumentStorage& storage, load_record& record, table_set& out)
 {
+	bool ok = true;
 	std::deque<table_build>  builds;
 	// Each table's body as records. Header-form names view into them, so they
 	// live until the schema is built.
@@ -1452,7 +1453,7 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		site const     at(record, SectionName(header));
 		if (header.items[0].what != sexpr::kind::Atom)
 		{
-			Refuse(at, header.line, "a bracket starts with table, grid, fragment or machine");
+			ok = Fail(at, header.line, "a bracket starts with table, grid, fragment or machine");
 			continue;
 		}
 		std::string_view const head = header.items[0].text;
@@ -1462,18 +1463,19 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		}
 		if (head == "fragment")
 		{
-			ReadFragment(section, builds, bodies, storage, at, out.refused);
+			ok = ReadFragment(section, builds, bodies, storage, at, out.refused) && ok;
 			continue;
 		}
 		if (head != "table" && head != "grid")
 		{
-			Refuse(at, header.line, "unknown bracket '", head,
+			ok = Fail(at, header.line, "unknown bracket '", head,
 				"'; a file declares [table ..], [grid ..], [fragment ..] and [machine ..]");
 			continue;
 		}
 		size_t const kept = builds.size();
 		if (!ReadTable(section, head == "grid", builds, bodies, commands, headerLines, storage, at))
 		{
+			ok = false;
 			// What the section read before it failed is not a table a fragment may add rows to; the
 			// section's own entries say why it is not there.
 			while (builds.size() > kept)
@@ -1508,7 +1510,7 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		storage.rows[rowsAt++] = section_rows{build.table, {}, build.bodyLine, &compiled};
 		// A body that does not compile leaves its schema sound, so machines are still checked
 		// against the table; its own entries say why its rows are not there.
-		CompileBody(build, *build.body, site(record, build.section), compiled);
+		ok = CompileBody(build, *build.body, site(record, build.section), compiled) && ok;
 	}
 
 	// BuildSchema's entries carry no lines, since it reads no file: each is placed on the line of
@@ -1549,7 +1551,7 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 	{
 		out.tables    = std::move(*schema);
 		out.checkable = true;
-		return;
+		return ok;
 	}
 	// Machines are still checked, against the tables that built.
 	// An entry belongs to the last table of its name: a second [table t] is the one a name clash
@@ -1585,6 +1587,7 @@ void ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		out.tables    = std::move(*partial);
 		out.checkable = true;
 	}
+	return false;
 }
 
 }

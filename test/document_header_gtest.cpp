@@ -66,7 +66,6 @@ TEST(DocumentHeader, RefusesMalformedCells)
 	// Each is a typo that would otherwise read as some hash column.
 	std::string_view const parse[][2] = {
 		{">mode:",       ">mode:"},
-		{"level: itn",   "itn"},
 		{"next =",       "next ="},
 		{"?mode",        "?mode"},
 		{"^x?",          "^x?"},
@@ -84,8 +83,9 @@ TEST(DocumentHeader, RefusesMalformedCells)
 		ASSERT_FALSE(cell.has_value()) << "'" << c[0] << "' was read";
 		EXPECT_TRUE(Mentions(why, c[1])) << why;
 	}
-	// These parse, but their type contradicts their name or mark.
+	// These parse, but their type names nothing or contradicts their name or mark.
 	std::string_view const typed[][2] = {
+		{"level: itn",    "itn"},
 		{"^x: int",       "^x: int"},
 		{"when: int",     "when: int"},
 		{"weight: int",   "weight: int"},
