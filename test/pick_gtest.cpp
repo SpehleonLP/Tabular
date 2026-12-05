@@ -667,9 +667,8 @@ TEST(PickBest, AGapInTheQuiescentRowsIsRefusedNamingAValue)
 	std::vector<closure> conditions = {closure{}, Never()};
 	auto loaded = LoadRows(store, load_rows{0, 1, 2, values, {}, conditions});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.text();
-	EXPECT_TRUE(Mentions(error, "key (1): window 0.2 has no row with no script condition")) << error;
-	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(0))) << "the run's first loaded row";
+	EXPECT_TRUE(HasErrorWith(loaded.record, "validation", {"key (1): window 0.2 has no row with no script condition"},
+		IndexSegment(0))) << "the run's first loaded row: " << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
 }
 
@@ -708,9 +707,8 @@ TEST(PickBest, AReloadThatStrandsARunIsRefused)
 	relation_store store = StoreFrom(kRankedBand);
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, 2)), "(accepted)");
-	std::string const refused = RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 1));
-	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
-	EXPECT_TRUE(Mentions(refused, "no row with no flags")) << refused;
+	auto const refused = LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 1);
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"key (1)", "no row with no flags"})) << refused.text();
 	EXPECT_EQ(store.RowCount(0), 2u) << "the old version stays";
 	EXPECT_EQ(BandClip(store, 1, 0, 0.5), 10);
 	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 12}}, 1)), "(accepted)")
@@ -729,10 +727,8 @@ TEST(PickBest, ALoadChecksARunItNeitherAddsToNorLeaves)
 	EXPECT_EQ(BandClip(store, 1, 0, 0.5), -1) << "run 1 has no default now, and picks nothing";
 	size_t const rows = store.RowCount(0);
 	auto refusedLoad = LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 2);
-	std::string const refused = RefusalOf(refusedLoad);
-	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
-	EXPECT_TRUE(Mentions(refused, "no row with no flags and no script condition")) << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 3's row with key (1), flags 1, window 0..1")) << refused;
+	EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"key (1)", "no row with no flags and no script condition",
+		"owner 3's row with key (1), flags 1, window 0..1"})) << refusedLoad.text();
 	ASSERT_EQ(refusedLoad.record.validation.size(), 1u);
 	EXPECT_EQ(refusedLoad.record.validation[0].path.size(), 1u) << "no loaded row is in run 1, so no CSV line is named";
 	EXPECT_EQ(store.RowCount(0), rows);
@@ -747,9 +743,8 @@ TEST(PickBest, RetractThenLoadAgreesWithAReload)
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 11}}, 2)), "(accepted)");
 	store.Retract(retract_owner{1});
-	std::string const refused = RefusalOf(LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 1));
-	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
-	EXPECT_TRUE(Mentions(refused, "no row with no flags")) << refused;
+	auto const refused = LoadBand(store, {{2, 0, 0.0f, 1.0f, closure{}, 20}}, 1);
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"key (1)", "no row with no flags"})) << refused.text();
 	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 12}}, 1)), "(accepted)");
 }
 
@@ -761,12 +756,9 @@ TEST(PickBest, EqualFlagsOverlapBetweenOwnersIsRefused)
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10}}, 1)), "(accepted)");
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.0f, 0.5f, closure{}, 11}}, 2)), "(accepted)");
 	auto refusedLoad = LoadBand(store, {{1, 1, 0.0f, 1.0f, closure{}, 12}}, 3);
-	std::string const refused = RefusalOf(refusedLoad);
-	EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 2's row with key (1), flags 1, window 0..0.5")) << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 3's loaded row 0")) << refused;
-	EXPECT_TRUE(Mentions(refused, "overlap")) << refused;
-	EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0))) << "the loaded row, so a CSV front end names its line";
+	EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"key (1)", "owner 2's row with key (1), flags 1, window 0..0.5",
+		"owner 3's loaded row 0", "overlap"}, IndexSegment(0)))
+		<< "the loaded row, so a CSV front end names its line: " << refusedLoad.text();
 	EXPECT_EQ(store.RowCount(0), 2u);
 
 	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.5f, 1.0f, closure{}, 12}}, 3)), "(accepted)")
@@ -810,11 +802,11 @@ TEST(PickBest, AnUnrankedTableRefusesOverlapBetweenOwners)
 		return LoadRows(store, load_rows{0, owner, 1, values, {}, plain});
 	};
 	ASSERT_EQ(RefusalOf(load(0.0f, 1.0f, 1)), "(accepted)");
-	std::string const refused = RefusalOf(load(0.0f, 0.5f, 2));
-	EXPECT_TRUE(Mentions(refused, "overlap")) << refused;
-	EXPECT_FALSE(Mentions(refused, "equal flags")) << "an unranked table has no flags to be equal: " << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 1's row with key (1), window 0..1")) << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 2's loaded row 0")) << refused;
+	auto const refused = load(0.0f, 0.5f, 2);
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"overlap", "owner 1's row with key (1), window 0..1",
+		"owner 2's loaded row 0"})) << refused.text();
+	EXPECT_FALSE(HasError(refused.record, "validation", "equal flags"))
+		<< "an unranked table has no flags to be equal: " << refused.text();
 }
 
 // Scripted rows count too: a script condition does not make two owners' claims
@@ -825,10 +817,8 @@ TEST(PickBest, ScriptedRowsOfDifferentOwnersWithEqualFlagsAreRefused)
 	ASSERT_EQ(RefusalOf(LoadBand(store, {{1, 0, 0.0f, 1.0f, closure{}, 10},
 	                                     {1, 1, 0.0f, 0.5f, Never(), 11}}, 1)), "(accepted)");
 	auto refusedLoad = LoadBand(store, {{1, 1, 0.25f, 1.0f, Never(), 12}}, 2);
-	std::string const refused = RefusalOf(refusedLoad);
-	EXPECT_TRUE(Mentions(refused, "have equal flags and overlap")) << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 1's row with key (1), flags 1, window 0..0.5")) << refused;
-	EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0)));
+	EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"have equal flags and overlap",
+		"owner 1's row with key (1), flags 1, window 0..0.5"}, IndexSegment(0))) << refusedLoad.text();
 	EXPECT_EQ(store.RowCount(0), 2u);
 	EXPECT_EQ(RefusalOf(LoadBand(store, {{1, 1, 0.5f, 1.0f, Never(), 12}}, 2)), "(accepted)")
 		<< "scripted bands that only touch do not overlap";
@@ -840,10 +830,8 @@ TEST(PickBest, WithNoBandInputsAnyTwoOwnersRowsOfEqualFlagsClash)
 	relation_store store = StoreFrom(kRanked);
 	ASSERT_EQ(RefusalOf(LoadRanked(store, {{1, 0, 10}, {1, 1, 11}}, 1)), "(accepted)");
 	auto refusedLoad = LoadRanked(store, {{1, 1, 12}}, 2);
-	std::string const refused = RefusalOf(refusedLoad);
-	EXPECT_TRUE(Mentions(refused, "have equal flags and overlap")) << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 1's row with key (1), flags 1")) << refused;
-	EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0)));
+	EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"have equal flags and overlap",
+		"owner 1's row with key (1), flags 1"}, IndexSegment(0))) << refusedLoad.text();
 	EXPECT_EQ(RefusalOf(LoadRanked(store, {{1, 2, 12}}, 2)), "(accepted)") << "other flags, no clash";
 	EXPECT_EQ(RefusalOf(LoadRanked(store, {{2, 0, 20}}, 2)), "(accepted)") << "another key is another run";
 }
@@ -872,10 +860,8 @@ TEST(PickBest, ARowEarlierRowsCoverIsRefusedNamingThem)
 	                                      {1, 0.4f, 1.0f, closure{}, 11},
 	                                      {1, 0.2f, 0.8f, closure{}, 12}});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.text();
-	EXPECT_TRUE(Mentions(error, "loaded row 2 is never picked")) << error;
-	EXPECT_TRUE(Mentions(error, "loaded rows 0, 1 cover it")) << error;
-	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
+	EXPECT_TRUE(HasErrorWith(loaded.record, "validation", {"loaded row 2 is never picked", "loaded rows 0, 1 cover it"},
+		IndexSegment(2))) << loaded.text();
 }
 
 TEST(PickBest, AScriptedEarlierRowShadowsNothing)
@@ -939,10 +925,12 @@ TEST(PickBest, TwoBandsOnOneInputIntersect)
 	};
 	EXPECT_EQ(RefusalOf(load({{0.0f, 1.0f, 0.0f, 0.6f}, {0.4f, 1.0f, 0.0f, 1.0f}})), "(accepted)")
 		<< "row 0 holds on 0..0.6 only, so row 1 still owns 0.6..1";
-	EXPECT_TRUE(Mentions(RefusalOf(load({{0.0f, 0.5f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.6f, 1.0f}})), "0.5"))
-		<< "row 0 covers 0..0.5 and row 1 0.6..1: 0.5 has no row";
-	EXPECT_TRUE(Mentions(RefusalOf(load({{0.0f, 1.0f, 0.0f, 1.0f}, {0.0f, 0.4f, 0.6f, 1.0f}})), "hold for no input"))
-		<< "row 1's bands do not overlap";
+	auto const gap = load({{0.0f, 0.5f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.6f, 1.0f}});
+	EXPECT_TRUE(HasError(gap.record, "validation", "0.5"))
+		<< "row 0 covers 0..0.5 and row 1 0.6..1: 0.5 has no row: " << gap.text();
+	auto const disjoint = load({{0.0f, 1.0f, 0.0f, 1.0f}, {0.0f, 0.4f, 0.6f, 1.0f}});
+	EXPECT_TRUE(HasError(disjoint.record, "validation", "hold for no input"))
+		<< "row 1's bands do not overlap: " << disjoint.text();
 }
 
 // Review: the covering rows named are those whose boxes meet the dead row's,
@@ -954,9 +942,8 @@ TEST(PickBest, ADeadRowNamesOnlyTheRowsThatMeetIt)
 	                                      {1, 0.0f, 0.5f, closure{}, 11},
 	                                      {1, 0.5f, 1.0f, closure{}, 12}});
 	ASSERT_FALSE(loaded.has_value());
-	std::string const error = loaded.text();
-	EXPECT_TRUE(Mentions(error, "loaded row 2 is never picked; loaded row 0 covers it")) << error;
-	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "", IndexSegment(2)));
+	EXPECT_TRUE(HasErrorWith(loaded.record, "validation", {"loaded row 2 is never picked; loaded row 0 covers it"},
+		IndexSegment(2))) << loaded.text();
 }
 
 TEST(PickBest, AnOverlapWithAnOrderColumnPastTheKeysIsRefusedAsAnOverlap)
@@ -1001,8 +988,8 @@ TEST(PickBest, TwoBandInputsAreCheckedTogether)
 		}
 		return LoadRows(store, load_rows{0, 1, rows.size(), values});
 	};
-	std::string const hole = RefusalOf(load({{0.0f, 0.5f, 0.0f, 1.0f}, {0.5f, 1.0f, 0.0f, 0.5f}}));
-	EXPECT_TRUE(Mentions(hole, "bx 0.5, by 0.5 has no row with no script condition")) << hole;
+	auto const hole = load({{0.0f, 0.5f, 0.0f, 1.0f}, {0.5f, 1.0f, 0.0f, 0.5f}});
+	EXPECT_TRUE(HasError(hole.record, "validation", "bx 0.5, by 0.5 has no row with no script condition")) << hole.text();
 	EXPECT_EQ(RefusalOf(load({{0.0f, 0.5f, 0.0f, 1.0f}, {0.5f, 1.0f, 0.0f, 0.5f}, {0.5f, 1.0f, 0.5f, 1.0f}})),
 		"(accepted)");
 	cell const keys[]   = {cell::Integer(1)};

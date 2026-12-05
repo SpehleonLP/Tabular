@@ -8,9 +8,11 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace tabular;
@@ -255,10 +257,13 @@ display
 >k
 )", "bad.tabular");
 	};
-	EXPECT_TRUE(Mentions(RefusalOf(with("(domain k display.)")), "table.column")) << RefusalOf(with("(domain k display.)"));
-	EXPECT_TRUE(Mentions(RefusalOf(with("(domain k .display)")), "table.column")) << RefusalOf(with("(domain k .display)"));
-	EXPECT_TRUE(Mentions(RefusalOf(with("(domain k a a)")), "twice")) << RefusalOf(with("(domain k a a)"));
-	EXPECT_TRUE(Mentions(RefusalOf(with("(domain k)")), "(domain key ..)")) << RefusalOf(with("(domain k)"));
+	for (auto const& [domain, word] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
+		{"(domain k display.)", "table.column"}, {"(domain k .display)", "table.column"},
+		{"(domain k a a)", "twice"}, {"(domain k)", "(domain key ..)"}})
+	{
+		auto const refused = with(domain);
+		EXPECT_TRUE(HasErrorWith(refused.record, "validation", {word})) << domain << ": " << refused.text();
+	}
 }
 
 // ---- Totality over the domain -----------------------------------------------

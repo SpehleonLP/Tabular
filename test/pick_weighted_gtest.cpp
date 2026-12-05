@@ -20,11 +20,6 @@ using namespace tabular_test;
 namespace
 {
 
-bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 template<typename T>
 std::string RefusalOf(tl::expected<T, ErrorContext> const& e)
 {
@@ -239,9 +234,8 @@ TEST(PickWeightedLoad, AZeroNegativeOrNonFiniteWeightIsRefusedNamingItsRow)
 	{
 		relation_store store = StoreFrom(kLoot);
 		auto refusedLoad = LoadLoot(store, {{1, 1, 10}, {1, weight, 20}}, 1);
-		std::string const refused = RefusalOf(refusedLoad);
-		EXPECT_TRUE(Mentions(refused, "weight 'w'")) << weight << ": " << refused;
-		EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(1))) << weight;
+		EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"weight 'w'"}, IndexSegment(1)))
+			<< weight << ": " << refusedLoad.text();
 		EXPECT_EQ(store.RowCount(0), 0u) << "all or none";
 	}
 }
@@ -266,10 +260,8 @@ TEST(PickWeightedLoad, ARunWhoseTotalOverflowsIsRefused)
 	{
 		relation_store store = StoreFrom(kLoot);
 		auto refusedLoad = LoadLoot(store, {{1, huge, 10}, {2, 1, 20}, {1, huge, 11}}, 1);
-		std::string const refused = RefusalOf(refusedLoad);
-		EXPECT_TRUE(Mentions(refused, "total")) << refused;
-		EXPECT_TRUE(Mentions(refused, "key (1)")) << refused;
-		EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(2)));
+		EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"total", "key (1)"}, IndexSegment(2)))
+			<< refusedLoad.text();
 		EXPECT_EQ(store.RowCount(0), 0u);
 	}
 	{
@@ -277,9 +269,7 @@ TEST(PickWeightedLoad, ARunWhoseTotalOverflowsIsRefused)
 		relation_store store = StoreFrom(kLoot);
 		ASSERT_EQ(RefusalOf(LoadLoot(store, {{1, huge, 10}}, 1)), "(accepted)");
 		auto refusedLoad = LoadLoot(store, {{1, huge, 11}}, 2);
-		std::string const refused = RefusalOf(refusedLoad);
-		EXPECT_TRUE(Mentions(refused, "total")) << refused;
-		EXPECT_TRUE(HasErrorAtSegment(refusedLoad.record, "validation", "", IndexSegment(0)));
+		EXPECT_TRUE(HasErrorWith(refusedLoad.record, "validation", {"total"}, IndexSegment(0))) << refusedLoad.text();
 		EXPECT_EQ(store.RowCount(0), 1u);
 	}
 }
@@ -315,19 +305,17 @@ TEST(PickWeightedLoad, ARetractIsNeverRefusedAndTheOtherOwnersRunStillDraws)
 namespace
 {
 
-std::string SchemaRefusal(std::string_view source)
+outcome<schema> SchemaRefusal(std::string_view source)
 {
-	auto s = ReadSchema(source, "bad.tabular");
-	return s ? std::string("(accepted)") : s.text();
+	return ReadSchema(source, "bad.tabular");
 }
 
 // A table the file format cannot spell, because the format makes it
 // unwritable (a weight on a table that is not weighted, a writable weighted
 // table), refused by the builder.
-std::string BuildRefusal(create_table const& table)
+outcome<schema> BuildRefusal(create_table const& table)
 {
-	auto s = BuildSchema(std::span<create_table const>(&table, 1));
-	return s ? std::string("(accepted)") : s.text();
+	return BuildSchema(std::span<create_table const>(&table, 1));
 }
 
 }
@@ -343,89 +331,85 @@ TEST(PickWeightedSchema, AWeightedTableResolvesItsShape)
 
 TEST(PickWeightedSchema, ABandIsRefused)
 {
-	std::string const refused = SchemaRefusal(R"(
+	auto const refused = SchemaRefusal(R"(
 [table loot
   (input window double 0..1)
   (pick weighted w)
   (order kind)]
 >kind: int, w: double, window: band
 )");
-	EXPECT_TRUE(Mentions(refused, "weighted")) << refused;
-	EXPECT_TRUE(Mentions(refused, "inputs")) << refused;
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"weighted", "inputs"})) << refused.text();
 
 	// A band with no input to test is refused before the pick is considered.
-	std::string const bare = SchemaRefusal(R"(
+	auto const bare = SchemaRefusal(R"(
 [table loot
   (pick weighted w)
   (order kind)]
 >kind: int, w: double, window: band
 )");
-	EXPECT_TRUE(Mentions(bare, "window")) << bare;
+	EXPECT_TRUE(HasErrorWith(bare.record, "validation", {"window"})) << bare.text();
 }
 
 TEST(PickWeightedSchema, ARankingFlagsColumnIsRefused)
 {
-	std::string const refused = SchemaRefusal(R"(
+	auto const refused = SchemaRefusal(R"(
 [table loot
   (input req flags)
   (pick weighted w)
   (order kind)]
 >kind: int, w: double, req: flags
 )");
-	EXPECT_TRUE(Mentions(refused, "weighted")) << refused;
-	EXPECT_TRUE(Mentions(refused, "ranking")) << refused;
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"weighted", "ranking"})) << refused.text();
 }
 
 TEST(PickWeightedSchema, AConditionColumnIsRefused)
 {
-	std::string const refused = SchemaRefusal(R"(
+	auto const refused = SchemaRefusal(R"(
 [table loot
   (pick weighted w)
   (order kind)]
 >kind: int, w: double, when
 )");
-	EXPECT_TRUE(Mentions(refused, "when")) << refused;
-	EXPECT_TRUE(Mentions(refused, "weighted")) << refused;
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"when", "weighted"})) << refused.text();
 }
 
 TEST(PickWeightedSchema, ADeclaredInputIsRefused)
 {
-	std::string const refused = SchemaRefusal(R"(
+	auto const refused = SchemaRefusal(R"(
 [table loot
   (input t double)
   (pick weighted w)
   (order kind)]
 >kind: int, w: double
 )");
-	EXPECT_TRUE(Mentions(refused, "input")) << refused;
-	EXPECT_TRUE(Mentions(refused, "weighted")) << refused;
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"input", "weighted"})) << refused.text();
 }
 
 TEST(PickWeightedSchema, TheWeightColumnIsRequiredAndMustBeADouble)
 {
-	std::string const none = SchemaRefusal(R"(
+	auto const none = SchemaRefusal(R"(
 [table loot
   (pick weighted)
   (order kind)]
 >kind: int, w: double
 )");
-	EXPECT_TRUE(Mentions(none, "(pick weighted ..) names the column it reads")) << none;
+	EXPECT_TRUE(HasErrorWith(none.record, "validation", {"(pick weighted ..) names the column it reads"})) << none.text();
 
-	std::string const notDouble = SchemaRefusal(R"(
+	auto const notDouble = SchemaRefusal(R"(
 [table loot
   (pick weighted w)
   (order kind)]
 >kind: int, w: int
 )");
-	EXPECT_TRUE(Mentions(notDouble, "double")) << notDouble;
+	EXPECT_TRUE(HasErrorWith(notDouble.record, "validation", {"double"})) << notDouble.text();
 
-	std::string const missing = SchemaRefusal(R"(
+	auto const missing = SchemaRefusal(R"(
 [table loot
   (pick weighted nope)
   (order kind)]
 >kind: int, w: double
 )");
-	EXPECT_TRUE(Mentions(missing, "nope")) << missing;
+	EXPECT_TRUE(HasErrorWith(missing.record, "validation", {"nope"})) << missing.text();
 }
 
 TEST(PickWeightedSchema, OnlyAWeightedTableNamesAWeight)
@@ -436,18 +420,16 @@ TEST(PickWeightedSchema, OnlyAWeightedTableNamesAWeight)
 	static order_by const   order{byKind, false};
 	create_table            table{"lookup", columns, &order, true, {}, pick_policy::Best};
 	table.weight = 1;
-	std::string const refused = BuildRefusal(table);
-	EXPECT_TRUE(Mentions(refused, "weight")) << refused;
-	EXPECT_TRUE(Mentions(refused, "weighted")) << refused;
+	auto const refused = BuildRefusal(table);
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"weight", "weighted"})) << refused.text();
 
 	// A table with no pick would otherwise return before the check and leave the
 	// weight written and never read.
 	static add_column const unpickedColumns[] = {{"kind", column_type::Int, true}, {"w", column_type::Double}};
 	create_table            unpickedTable{"lookup", unpickedColumns, &order, false};
 	unpickedTable.weight = 1;
-	std::string const unpicked = BuildRefusal(unpickedTable);
-	EXPECT_TRUE(Mentions(unpicked, "weight")) << unpicked;
-	EXPECT_TRUE(Mentions(unpicked, "weighted")) << unpicked;
+	auto const unpicked = BuildRefusal(unpickedTable);
+	EXPECT_TRUE(HasErrorWith(unpicked.record, "validation", {"weight", "weighted"})) << unpicked.text();
 }
 
 TEST(PickWeightedSchema, AWeightedTableIsReadOnlyAndKeyedLikeAnyPick)
@@ -457,27 +439,27 @@ TEST(PickWeightedSchema, AWeightedTableIsReadOnlyAndKeyedLikeAnyPick)
 	static order_by const   order{byKind, false};
 	create_table            table{"loot", columns, &order, false, {}, pick_policy::Weighted};
 	table.weight = 1;
-	std::string const writable = BuildRefusal(table);
-	EXPECT_TRUE(Mentions(writable, "read-only")) << writable;
+	auto const writable = BuildRefusal(table);
+	EXPECT_TRUE(HasErrorWith(writable.record, "validation", {"read-only"})) << writable.text();
 
-	std::string const unordered = SchemaRefusal(R"(
+	auto const unordered = SchemaRefusal(R"(
 [table loot
   (pick weighted w)]
 >kind: int, w: double
 )");
-	EXPECT_TRUE(Mentions(unordered, "order")) << unordered;
+	EXPECT_TRUE(HasErrorWith(unordered.record, "validation", {"order"})) << unordered.text();
 }
 
 TEST(PickWeightedSchema, AWeightedTableCannotBePivoted)
 {
-	std::string const refused = SchemaRefusal(R"(
+	auto const refused = SchemaRefusal(R"(
 [table loot
   (pick weighted w)
   (order kind)
   (pivot item w: double)]
 >kind: int
 )");
-	EXPECT_TRUE(Mentions(refused, "pivot")) << refused;
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"pivot"})) << refused.text();
 }
 
 TEST(PickWeightedSchema, AGridCannotNameAWeight)
