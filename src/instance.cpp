@@ -545,32 +545,26 @@ laid_pick PickLaid(prepared_clause const& clause, size_t tuple, std::span<cell c
 	std::optional<detail::flag_rank> below;
 	while (true)
 	{
-		size_t            best = SIZE_MAX;
-		detail::flag_rank bestRank{};
-		for (uint32_t g = run.first; g < run.first + run.count; ++g)
-		{
-			uint32_t const R = layout.groupFlags[g];
-			if (!detail::Ranked(R, F))
+		auto const best = detail::BestBelow(run.first, size_t(run.first) + run.count, below,
+			[&](size_t g) -> std::optional<detail::flag_rank>
 			{
-				continue;   // the default group, or one matching nothing in the input
-			}
-			detail::flag_rank const k = detail::RankOf(R, F);
-			if ((!below || k < *below) && (best == SIZE_MAX || bestRank < k))
-			{
-				best     = g;
-				bestRank = k;
-			}
-		}
-		if (best == SIZE_MAX)
+				uint32_t const R = layout.groupFlags[g];
+				if (!detail::Ranked(R, F))
+				{
+					return std::nullopt;   // the default group, or one matching nothing in the input
+				}
+				return detail::RankOf(R, F);
+			});
+		if (best.index == SIZE_MAX)
 		{
 			break;
 		}
-		laid_pick const picked = TryGroup(version, layout, best, point, given, before, self, error);
+		laid_pick const picked = TryGroup(version, layout, best.index, point, given, before, self, error);
 		if (picked.outcome != clause_outcome::NoRun)
 		{
 			return picked;
 		}
-		below = bestRank;
+		below = best.rank;
 	}
 	size_t const fallback = detail::FindGroup(layout, run, 0);
 	if (fallback == SIZE_MAX)

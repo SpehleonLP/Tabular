@@ -110,6 +110,35 @@ inline flag_rank RankOf(uint32_t R, uint32_t F)
 	return flag_rank{hit == R ? 1u : 0u, hit, R};
 }
 
+// The best of the candidates [first, last) ranking below `below` (none: no
+// limit), larger Rank better, the first of equals kept; rankAt(i) is the
+// candidate's Rank, or nullopt for one that is not ranked (the default, or one
+// matching nothing in the input). PickBest tries its rows, and a best clause's
+// Step its flag groups, best first by asking again with the rank of the last
+// one tried as `below`: one scan, so the two cannot order candidates apart.
+template<typename Rank>
+struct ranked_pick
+{
+	size_t index = SIZE_MAX;
+	Rank   rank{};
+};
+
+template<typename Rank, typename RankAt>
+ranked_pick<Rank> BestBelow(size_t first, size_t last, std::optional<Rank> const& below, RankAt const& rankAt)
+{
+	ranked_pick<Rank> best;
+	for (size_t i = first; i < last; ++i)
+	{
+		std::optional<Rank> const k = rankAt(i);
+		if (k && (!below || *k < *below) && (best.index == SIZE_MAX || best.rank < *k))
+		{
+			best.index = i;
+			best.rank  = *k;
+		}
+	}
+	return best;
+}
+
 // What a row's conditions said.
 enum class row_test : uint8_t
 {

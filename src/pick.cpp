@@ -444,31 +444,21 @@ tl::expected<std::optional<size_t>, ErrorContext> PickBest(TableVersion const& v
 	std::optional<rank> below;
 	while (true)
 	{
-		std::optional<size_t> best;
-		std::optional<rank>   bestRank;
-		for (size_t r = run->first; r < run->last; ++r)
-		{
-			auto k = rankOf(r);
-			if (k && (!below || *k < *below) && (!bestRank || *bestRank < *k))
-			{
-				best     = r;
-				bestRank = k;
-			}
-		}
-		if (!best)
+		auto const best = detail::BestBelow(run->first, run->last, below, rankOf);
+		if (best.index == SIZE_MAX)
 		{
 			break;
 		}
-		auto holds = tryRow(*best);
+		auto holds = tryRow(best.index);
 		if (!holds)
 		{
 			return tl::make_unexpected(std::move(holds.error()));
 		}
 		if (*holds)
 		{
-			return best;
+			return std::optional<size_t>(best.index);
 		}
-		below = bestRank;
+		below = best.rank;
 	}
 	// The R == 0 rows, in row order.
 	for (size_t r = run->first; r < run->last; ++r)
