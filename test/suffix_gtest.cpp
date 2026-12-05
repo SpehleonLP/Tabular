@@ -16,11 +16,6 @@ using namespace tabular_test;
 namespace
 {
 
-bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 int64_t Hash(std::string_view name)
 {
 	return static_cast<int64_t>(CityHash32(name.data(), name.size()));
@@ -247,12 +242,9 @@ TEST(SuffixStore, TheBuilderSurfaceIsShapeCheckedToo)
 	relation_store store = Store();
 	cell const                   values[]   = {cell::Integer(Hash("idle"))};
 	std::string_view const       bad[]      = {"((anim stand)"};
-	std::string const refused = [&]()
-	{
-		auto loaded = LoadRows(store, load_rows{0, 1, 1, values, bad});
-		return loaded ? std::string() : loaded.text();
-	}();
-	EXPECT_TRUE(Mentions(refused, "never closed")) << refused;
+	auto const refused = LoadRows(store, load_rows{0, 1, 1, values, bad});
+	EXPECT_FALSE(refused.has_value());
+	EXPECT_TRUE(HasError(refused.record, "validation", "never closed")) << refused.text();
 	for (std::string_view const notOne : {"(a) (b)", "nop", "\"say\""})
 	{
 		std::string_view const texts[] = {notOne};

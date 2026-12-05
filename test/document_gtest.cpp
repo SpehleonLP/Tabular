@@ -108,7 +108,7 @@ TEST(Document, AnOrderNamingAMissingColumnIsRefused)
 	auto s = ReadSchema("[table t (pick none) (order b)]\na: int\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
 	EXPECT_TRUE(HasText(s.record, "'b'")) << s.text();
-	EXPECT_TRUE(Mentions(s.text(), "t.tabular")) << s.text();
+	EXPECT_EQ(s.record.where.string(), "t.tabular");
 }
 
 TEST(Document, AnUnknownTypeIsRefused)
@@ -172,7 +172,7 @@ a: int
 a: int
 )", "dup.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.text(), "dup.tabular")) << s.text();
+	EXPECT_EQ(s.record.where.string(), "dup.tabular");
 	EXPECT_TRUE(HasText(s.record, "'t'")) << s.text();
 }
 
@@ -180,7 +180,7 @@ TEST(Document, MalformedBracketsAreRefused)
 {
 	auto s = ReadSchema("[table t (input a double\n", "bad.tabular");
 	ASSERT_FALSE(s.has_value());
-	EXPECT_TRUE(Mentions(s.text(), "bad.tabular")) << s.text();
+	EXPECT_EQ(s.record.where.string(), "bad.tabular");
 }
 
 TEST(Document, ReadsTheVec2Type)
@@ -305,7 +305,7 @@ TEST(Document, ABandIsNamedInRefusals)
 	auto s = ReadSchema("[table t (pick none) (input window double)]\n>window: band\n", "t.tabular");
 	ASSERT_FALSE(s.has_value());
 	EXPECT_TRUE(HasText(s.record, "band")) << s.text();
-	EXPECT_FALSE(Mentions(s.text(), "unknown type")) << s.text();
+	EXPECT_FALSE(HasText(s.record, "unknown type")) << s.text();
 }
 
 TEST(Document, AnInputReadsItsRange)
@@ -710,7 +710,7 @@ TEST(Document, ClauseRefusalNamesFileLine)
 	ASSERT_FALSE(d.has_value());
 	EXPECT_TRUE(HasEntryAtLine(d.record, 6)) << d.text();
 	EXPECT_TRUE(HasText(d.record, "bogus.x")) << d.text();
-	EXPECT_TRUE(Mentions(d.text(), "machine m")) << d.text();
+	EXPECT_TRUE(HasErrorAtSegment(d.record, "validation", "bogus.x", "machine m")) << d.text();
 	EXPECT_FALSE(Mentions(FirstText(d.record), "t.tabular")) << FirstText(d.record);
 
 	std::string literal(kSmall);
@@ -733,7 +733,7 @@ TEST(Document, AMachineIsCheckedAgainstTheTables)
 	auto d = ReadDocument(text, "t.tabular");
 	ASSERT_FALSE(d.has_value());
 	EXPECT_TRUE(HasText(d.record, "nope")) << d.text();
-	EXPECT_TRUE(Mentions(d.text(), "t.tabular")) << d.text();
+	EXPECT_EQ(d.record.where.string(), "t.tabular");
 }
 
 TEST(Document, ALiteralForAnUnknownTargetNamesTheTarget)
@@ -975,7 +975,7 @@ TEST(Document, ARefusedBodyNamesItsTable)
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
 	EXPECT_TRUE(HasErrorAtSegment(loaded.record, "validation", "oops", "table second")) << loaded.text();
-	EXPECT_FALSE(Mentions(loaded.text(), "table first")) << loaded.text();
+	EXPECT_FALSE(HasErrorAtSegment(loaded.record, "validation", "", "table first")) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 1u) << "bodies before the refused one are loaded; a caller retracts the owner";
 }
 
@@ -983,16 +983,6 @@ TEST(Document, ARefusedBodyNamesItsTable)
 
 namespace
 {
-
-size_t Count(std::string const& text, std::string_view piece)
-{
-	size_t n = 0;
-	for (size_t at = text.find(piece); at != std::string::npos; at = text.find(piece, at + piece.size()))
-	{
-		++n;
-	}
-	return n;
-}
 
 }
 
@@ -1085,9 +1075,9 @@ TEST(Document, AMalformedLiteralNamesItsClauseOnce)
 		text.replace(text.find("mode=state.mode"), 15, bad);
 		auto d = ReadDocument(text, "t.tabular");
 		ASSERT_FALSE(d.has_value()) << bad;
-		std::string const all = d.text();
-		EXPECT_EQ(Count(all, "step clause 0"), 1u) << bad << "\n" << all;
-		EXPECT_EQ(Count(all, "(line 5,"), 1u) << bad << "\n" << all;
+		EXPECT_EQ(ErrorCount(d.record, "reading") + ErrorCount(d.record, "validation"), 1u) << bad << "\n" << d.text();
+		EXPECT_TRUE(HasErrorWithAtLine(d.record, "reading", {}, 5, "step clause 0 (table 't')")
+			|| HasErrorWithAtLine(d.record, "validation", {}, 5, "step clause 0 (table 't')")) << bad << "\n" << d.text();
 	}
 }
 
@@ -1351,10 +1341,12 @@ std::string DescribeBuilt(std::span<create_table const> tables)
 	return built ? Describe(*built) : "refused: " + built.text();
 }
 
-std::string RefusalOf(std::string_view text)
+// The refusal of a file that must not read: the record its read filled.
+load_record Refused(std::string_view text)
 {
 	auto d = ReadDocument(text, "t.tabular");
-	return d ? std::string("read") : d.text();
+	EXPECT_FALSE(d.has_value()) << "the file was accepted";
+	return std::move(d.record);
 }
 
 }
@@ -1508,12 +1500,10 @@ TEST(Document, ABandMustBeNamedForAnInput)
 			create_table const t[] = {{"t", cols, nullptr, true, hp, pick_policy::All}};
 			return DescribeBuilt(t);
 		}()));
-	std::string const refused = RefusalOf("[table t (input t double 0..10) (pick all)]\nhp: band, v: int\n");
-	EXPECT_TRUE(Mentions(refused, "'hp'")) << refused;
-	EXPECT_TRUE(Mentions(refused, "input")) << refused;
-	EXPECT_TRUE(Mentions(refused, "(line 2,")) << refused;
-	std::string const edge = RefusalOf("[table t (input t double 0..10) (pick all)]\n^x, v: int\n");
-	EXPECT_TRUE(Mentions(edge, "'x'")) << edge;
+	load_record const refused = Refused("[table t (input t double 0..10) (pick all)]\nhp: band, v: int\n");
+	EXPECT_TRUE(HasErrorWithAtLine(refused, "validation", {"'hp'", "input"}, 2)) << FormatLoadRecord(refused);
+	load_record const edge = Refused("[table t (input t double 0..10) (pick all)]\n^x, v: int\n");
+	EXPECT_TRUE(HasText(edge, "'x'")) << FormatLoadRecord(edge);
 }
 
 TEST(Document, AFlagsColumnNamedForAnInputRanks)
@@ -1548,14 +1538,12 @@ TEST(Document, DomainOptionsDeclareMembersAndOtherTables)
 	EXPECT_EQ(def.domains[2].kind, domain_kind::Column);
 	EXPECT_EQ(def.domains[2].table, 0u);
 
-	std::string const noKey = RefusalOf("[table t (domain nokey a) (order mode)]\n>mode, v: int\n");
-	EXPECT_TRUE(Mentions(noKey, "'nokey'")) << noKey;
-	EXPECT_TRUE(Mentions(noKey, "(line 1,")) << noKey;
-	std::string const fall = RefusalOf("[table t (domain sub a) (order mode)]\n>mode, >sub?, v: int\n");
-	EXPECT_TRUE(Mentions(fall, "'sub'")) << fall;
-	EXPECT_TRUE(Mentions(fall, "falls through")) << fall;
-	std::string const twice = RefusalOf("[table t (domain mode a) (domain mode b) (order mode)]\n>mode, v: int\n");
-	EXPECT_TRUE(Mentions(twice, "'mode'")) << twice;
+	load_record const noKey = Refused("[table t (domain nokey a) (order mode)]\n>mode, v: int\n");
+	EXPECT_TRUE(HasErrorWithAtLine(noKey, "validation", {"'nokey'"}, 1)) << FormatLoadRecord(noKey);
+	load_record const fall = Refused("[table t (domain sub a) (order mode)]\n>mode, >sub?, v: int\n");
+	EXPECT_TRUE(HasErrorWith(fall, "validation", {"'sub'", "falls through"})) << FormatLoadRecord(fall);
+	load_record const twice = Refused("[table t (domain mode a) (domain mode b) (order mode)]\n>mode, v: int\n");
+	EXPECT_TRUE(HasText(twice, "'mode'")) << FormatLoadRecord(twice);
 	EXPECT_FALSE(ReadSchema("[table t (domain mode) (order mode)]\n>mode, v: int\n", "t.tabular").has_value());
 }
 
@@ -1603,8 +1591,8 @@ TEST(Document, APivotDeclaresItsTwoColumnsInTheBracket)
 
 TEST(Document, ATableWithoutAHeaderRowIsRefused)
 {
-	std::string const neither = RefusalOf("[table t (pick none)]\n");
-	EXPECT_TRUE(Mentions(neither, "no columns")) << neither;
+	load_record const neither = Refused("[table t (pick none)]\n");
+	EXPECT_TRUE(HasText(neither, "no columns")) << FormatLoadRecord(neither);
 }
 
 TEST(Document, ACompiledRowRefusalNamesItsSourceLine)
@@ -1645,8 +1633,8 @@ TEST(Document, ACompiledCellErrorNamesTheAuthorsLineAndColumn)
 	relation_store store(std::move(d->tables));
 	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader());
 	ASSERT_FALSE(loaded.has_value());
-	EXPECT_TRUE(HasErrorAtLine(loaded.record, "table t", "'n'", 4)) << loaded.text();
-	EXPECT_TRUE(HasErrorAtLine(loaded.record, "table t", "'n'", 7)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'n'", 4)) << loaded.text();
+	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'n'", 7)) << loaded.text();
 }
 
 TEST(Document, TheRemovedOptionsAreUnknown)
@@ -1654,9 +1642,8 @@ TEST(Document, TheRemovedOptionsAreUnknown)
 	for (std::string_view option : {"(key k hash (domain rows))", "(column v int)", "(suffix command)"})
 	{
 		std::string const text = cc(std::string("[table t "), option, "]\n>k, v: int\n");
-		std::string const refused = RefusalOf(text);
-		EXPECT_TRUE(Mentions(refused, "unknown option")) << option << ": " << refused;
-		EXPECT_TRUE(Mentions(refused, "(line 1,")) << refused;
+		load_record const refused = Refused(text);
+		EXPECT_TRUE(HasErrorWithAtLine(refused, "validation", {"unknown option"}, 1)) << option << ": " << FormatLoadRecord(refused);
 	}
 }
 
@@ -1722,10 +1709,8 @@ TEST(Document, ABlankBandIsTheInputsWholeRange)
 
 TEST(Document, ABlankBandOnAnUnrangedInputIsRefused)
 {
-	std::string const refused = RefusalOf("[table t (input hp double) (pick all)]\nk: int, hp: band\n1, 0..1\n2, \n");
-	EXPECT_TRUE(Mentions(refused, "(line 4,")) << refused;
-	EXPECT_TRUE(Mentions(refused, "'hp'")) << refused;
-	EXPECT_TRUE(Mentions(refused, "range")) << refused;
+	load_record const refused = Refused("[table t (input hp double) (pick all)]\nk: int, hp: band\n1, 0..1\n2, \n");
+	EXPECT_TRUE(HasErrorWithAtLine(refused, "validation", {"'hp'", "range"}, 4)) << FormatLoadRecord(refused);
 }
 
 TEST(Document, ABlankEdgeIsStillNoEdge)
@@ -1831,11 +1816,9 @@ TEST(Document, TwoStarsGiveTheProductTheFirstKeySlowest)
 
 TEST(Document, AStarOnAnotherTablesDomainIsRefused)
 {
-	std::string const refused = RefusalOf(
+	load_record const refused = Refused(
 		"[table kinds (pick none)]\n>kind\n[table t (domain kind kinds.kind) (order kind)]\n>kind, v: int\n*, 1\n");
-	EXPECT_TRUE(Mentions(refused, "'kind'")) << refused;
-	EXPECT_TRUE(Mentions(refused, "members")) << refused;
-	EXPECT_TRUE(Mentions(refused, "(line 5,")) << refused;
+	EXPECT_TRUE(HasErrorWithAtLine(refused, "validation", {"'kind'", "members"}, 5)) << FormatLoadRecord(refused);
 }
 
 TEST(Document, AStarDefaultTakesTheExpandedKey)
@@ -1872,12 +1855,11 @@ TEST(Document, AFragmentConstantCopiesPerListedValue)
 		"k,mode,v\n1,idle,10\n1,walk,10\n2,idle,20\n2,walk,20\n");
 	EXPECT_EQ(CompiledOf("[table b (domain mode idle walk) (order mode)]\n>mode, next\n[fragment b (mode *)]\nnext\nrest\n"),
 		"mode,next\nidle,rest\nwalk,rest\n") << "(mode *) copies per value as a * cell does";
-	std::string const both = RefusalOf("[table t (pick none) (order k mode)]\n>k: int, >mode, v: int\n"
+	load_record const both = Refused("[table t (pick none) (order k mode)]\n>k: int, >mode, v: int\n"
 		"[fragment t (mode idle)]\nmode, k, v\nwalk, 1, 10\n");
-	EXPECT_TRUE(Mentions(both, "'mode'")) << both;
-	EXPECT_TRUE(Mentions(both, "(line 3,")) << both;
-	std::string const unknown = RefusalOf("[table t (pick none)]\nk: int\n[fragment t (nope 1)]\nk\n1\n");
-	EXPECT_TRUE(Mentions(unknown, "'nope'")) << unknown;
+	EXPECT_TRUE(HasErrorWithAtLine(both, "validation", {"'mode'"}, 3)) << FormatLoadRecord(both);
+	load_record const unknown = Refused("[table t (pick none)]\nk: int\n[fragment t (nope 1)]\nk\n1\n");
+	EXPECT_TRUE(HasText(unknown, "'nope'")) << FormatLoadRecord(unknown);
 }
 
 TEST(Document, AFragmentLeavesOutColumnsBlankThenDefaulted)
@@ -1897,25 +1879,23 @@ TEST(Document, AFragmentHeaderNamesOnlyDeclaredColumns)
 {
 	for (std::string_view header : {"k, nope", "k, v: int", ">k, v", "k, v = 1", "k, k"})
 	{
-		std::string const refused = RefusalOf(cc(std::string("[table t (pick none)]\nk: int, v: int\n[fragment t]\n"),
+		load_record const refused = Refused(cc(std::string("[table t (pick none)]\nk: int, v: int\n[fragment t]\n"),
 			header, "\n1, 2\n"));
-		EXPECT_TRUE(Mentions(refused, "fragment")) << header << ": " << refused;
-		EXPECT_TRUE(Mentions(refused, "(line 4,")) << header << ": " << refused;
+		EXPECT_TRUE(HasErrorWithAtLine(refused, "validation", {"fragment"}, 4)) << header << ": " << FormatLoadRecord(refused);
 	}
 }
 
 TEST(Document, AFragmentBeforeItsTableIsRefused)
 {
-	std::string const before = RefusalOf("[fragment t]\nk\n1\n[table t (pick none)]\nk: int\n");
-	EXPECT_TRUE(Mentions(before, "'t'")) << before;
-	EXPECT_TRUE(Mentions(before, "(line 1,")) << before;
-	std::string const unknown = RefusalOf("[table t (pick none)]\nk: int\n[fragment u]\nk\n1\n");
-	EXPECT_TRUE(Mentions(unknown, "'u'")) << unknown;
-	std::string const grid = RefusalOf("[grid g (rows r int) (columns c int) (cells int)]\n,1\n1,2\n[fragment g]\nr\n1\n");
-	EXPECT_TRUE(Mentions(grid, "grid")) << grid;
-	std::string const pivot = RefusalOf("[table p (input req flags) (order label) (pivot req clip: string)]\n>label: int, None\n"
+	load_record const before = Refused("[fragment t]\nk\n1\n[table t (pick none)]\nk: int\n");
+	EXPECT_TRUE(HasErrorWithAtLine(before, "validation", {"'t'"}, 1)) << FormatLoadRecord(before);
+	load_record const unknown = Refused("[table t (pick none)]\nk: int\n[fragment u]\nk\n1\n");
+	EXPECT_TRUE(HasText(unknown, "'u'")) << FormatLoadRecord(unknown);
+	load_record const grid = Refused("[grid g (rows r int) (columns c int) (cells int)]\n,1\n1,2\n[fragment g]\nr\n1\n");
+	EXPECT_TRUE(HasText(grid, "grid")) << FormatLoadRecord(grid);
+	load_record const pivot = Refused("[table p (input req flags) (order label) (pivot req clip: string)]\n>label: int, None\n"
 		"[fragment p]\nlabel\n1\n");
-	EXPECT_TRUE(Mentions(pivot, "pivot")) << pivot;
+	EXPECT_TRUE(HasText(pivot, "pivot")) << FormatLoadRecord(pivot);
 }
 
 TEST(Document, AFragmentRowRefusalNamesItsOwnLine)
@@ -2063,7 +2043,7 @@ TEST(Document, AMachineNamingARefusedTableAddsNoSecondEntry)
 	ASSERT_FALSE(d.has_value());
 	EXPECT_TRUE(HasErrorAtLine(d.record, "validation", "vec9", 2)) << d.text();
 	EXPECT_TRUE(HasErrorAtSegment(d.record, "validation", "vec9", "table brain")) << d.text();
-	EXPECT_FALSE(Mentions(d.text(), "machine m")) << "the table's entry says why: " << d.text();
+	EXPECT_FALSE(HasErrorAtSegment(d.record, "validation", "", "machine m")) << "the table's entry says why: " << d.text();
 }
 
 TEST(Document, EveryRefusedTableBodyIsAnEntryNotJustTheFirst)

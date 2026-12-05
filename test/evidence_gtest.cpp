@@ -35,12 +35,6 @@ using namespace tabular_test;
 namespace
 {
 
-template<typename T>
-std::string RefusalOf(tl::expected<T, ErrorContext> const& e)
-{
-	return e ? std::string("(accepted)") : e.error().format();
-}
-
 int64_t Hash(std::string_view text)
 {
 	return static_cast<int64_t>(CityHash32(text.data(), text.size()));
@@ -139,7 +133,7 @@ struct World
 	static schema_document Parse(std::string_view source)
 	{
 		auto doc = ReadDocument(source, "evidence.tabular");
-		EXPECT_TRUE(doc.has_value()) << RefusalOf(doc);
+		EXPECT_TRUE(doc.has_value()) << doc.text();
 		return doc ? std::move(*doc) : schema_document{};
 	}
 
@@ -150,7 +144,8 @@ struct World
 		load.owner     = 1;
 		load.text      = rows;
 		load.condition = &Conditions;
-		EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << table;
+		auto const loaded = LoadCsv(store, load);
+		EXPECT_TRUE(loaded.has_value()) << "table " << table << ": " << loaded.text();
 	}
 
 	// The document's first machine prepared against the store as it is now,
@@ -163,7 +158,7 @@ struct World
 			return {};
 		}
 		auto prepared = Prepare(document.machines()[0], store);
-		EXPECT_TRUE(prepared.has_value()) << RefusalOf(prepared);
+		EXPECT_TRUE(prepared.has_value()) << prepared.text();
 		if (!prepared)
 		{
 			return {};
@@ -182,7 +177,7 @@ struct World
 			return input_getter{found->second, nullptr, nullptr};
 		};
 		auto bound = Bind(*prepared, std::move(host));
-		EXPECT_TRUE(bound.has_value()) << RefusalOf(bound);
+		EXPECT_TRUE(bound.has_value()) << bound.text();
 		if (!bound)
 		{
 			return {};

@@ -141,6 +141,40 @@ inline bool HasErrorWith(load_record const& record, std::string_view section,
 	return false;
 }
 
+// The same, and the entry is at `line` (1-based): position, section and words of one entry.
+inline bool HasErrorWithAtLine(load_record const& record, std::string_view section,
+	std::initializer_list<std::string_view> words, uint32_t line, std::string_view segment = {})
+{
+	for (load_entry const& entry : Section(record, section))
+	{
+		if (entry.severity != load_severity::Error || entry.line != line)
+		{
+			continue;
+		}
+		bool all = true;
+		for (std::string_view word : words)
+		{
+			all = all && entry.text.find(word) != std::string::npos;
+		}
+		if (!all)
+		{
+			continue;
+		}
+		if (segment.empty())
+		{
+			return true;
+		}
+		for (std::string const& part : entry.path)
+		{
+			if (part == segment)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // What a build or a load answered, kept with the record it filled: a test asks
 // has_value() whether it was accepted and HasError() what the entries say.
 template<typename T>

@@ -11,11 +11,6 @@
 using namespace tabular;
 using namespace tabular_test;
 
-static bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 namespace
 {
 

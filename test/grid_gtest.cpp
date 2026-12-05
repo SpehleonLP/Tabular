@@ -13,11 +13,6 @@
 using namespace tabular;
 using namespace tabular_test;
 
-static bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 namespace
 {
 
@@ -30,14 +25,6 @@ relation_store GridStore(column_type cells, column_type axes = column_type::Int)
 	auto s = BuildSchema(std::span<create_table const>(&t, 1));
 	EXPECT_TRUE(s.has_value()) << (s ? std::string() : s.text());
 	return relation_store(std::move(*s));
-}
-
-// A wrong answer must fail one test, not abort the run: tl::expected asserts
-// on a bad access, and asserts are live.
-template<typename T>
-std::string RefusalOf(tl::expected<T, ErrorContext> const& e)
-{
-	return e ? std::string("(accepted)") : e.error().format();
 }
 
 // The value cell at two keys, or INT64_MIN after recording the failure.
@@ -126,14 +113,15 @@ TEST(Grid, ACommandGridsCellsAreEachOneList)
 	auto rows    = Ints({1});
 	auto columns = Ints({1, 2});
 	string_in const two[] = {std::string_view("((play walk))"), std::string_view("(a) (b)")};
-	std::string const refused = RefusalOf(LoadGrid(store, load_grid{0, 1, rows, columns, {}, two}));
-	EXPECT_TRUE(Mentions(refused, "is not one list")) << refused;
-	EXPECT_TRUE(Mentions(refused, "grid 'g'")) << refused;
+	auto const refused = LoadGrid(store, load_grid{0, 1, rows, columns, {}, two});
+	EXPECT_FALSE(refused.has_value());
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"is not one list", "grid 'g'"})) << refused.text();
 	string_in const word[] = {std::string_view("((play walk))"), std::string_view("idle")};
-	EXPECT_TRUE(Mentions(RefusalOf(LoadGrid(store, load_grid{0, 1, rows, columns, {}, word})), "is not one list"))
-		<< "a bare word is the CSV's to wrap, not the store's";
+	auto const bare = LoadGrid(store, load_grid{0, 1, rows, columns, {}, word});
+	EXPECT_TRUE(HasText(bare.record, "is not one list")) << "a bare word is the CSV's to wrap, not the store's: " << bare.text();
 
-	ASSERT_EQ(RefusalOf(LoadGridCsv(store, csv_grid{0, 1, "creature,1,2\n1,play walk,()\n"})), "(accepted)");
+	auto const accepted = LoadGridCsv(store, csv_grid{0, 1, "creature,1,2\n1,play walk,()\n"});
+	ASSERT_TRUE(accepted.has_value()) << accepted.text();
 	auto grid = store.Grid(0);
 	EXPECT_EQ(TextAt(*grid, 1, 1), "((play walk))") << "a cell of several items is one command";
 	EXPECT_EQ(TextAt(*grid, 1, 2), "()");
@@ -201,16 +189,18 @@ TEST(Grid, ASecondOwnersLoadIsRefusedNamingBothOwners)
 	auto cols  = Ints({1});
 	auto first = Ints({100});
 	auto other = Ints({200});
-	ASSERT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 7, rows, cols, first})), "(accepted)");
-	std::string const refused = RefusalOf(LoadGrid(store, load_grid{0, 8, rows, cols, other}));
-	EXPECT_TRUE(Mentions(refused, "owner 7")) << refused;
-	EXPECT_TRUE(Mentions(refused, "owner 8")) << refused;
+	auto const firstLoad = LoadGrid(store, load_grid{0, 7, rows, cols, first});
+	ASSERT_TRUE(firstLoad.has_value()) << firstLoad.text();
+	auto const refused = LoadGrid(store, load_grid{0, 8, rows, cols, other});
+	EXPECT_FALSE(refused.has_value());
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"owner 7", "owner 8"})) << refused.text();
 	auto grid = store.Grid(0);
 	EXPECT_EQ(IntAt(*grid, 1, 1), 100) << "a refused load changes nothing";
-	EXPECT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 7, rows, cols, other})), "(accepted)") << "the owner reloads its own";
+	auto const reloaded = LoadGrid(store, load_grid{0, 7, rows, cols, other});
+	EXPECT_TRUE(reloaded.has_value()) << "the owner reloads its own: " << reloaded.text();
 	store.Retract(retract_owner{7});
-	EXPECT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 8, rows, cols, other})), "(accepted)")
-		<< "an emptied grid has no contributor to protect";
+	auto const emptied = LoadGrid(store, load_grid{0, 8, rows, cols, other});
+	EXPECT_TRUE(emptied.has_value()) << "an emptied grid has no contributor to protect: " << emptied.text();
 }
 
 // OwnerOf indexed the row layout, which a grid leaves empty: out-of-bounds.
@@ -220,7 +210,8 @@ TEST(Grid, OwnerOfAGridIsTheGridsOwner)
 	auto rows  = Ints({1, 2});
 	auto cols  = Ints({1});
 	auto cells = Ints({100, 200});
-	ASSERT_EQ(RefusalOf(LoadGrid(store, load_grid{0, 7, rows, cols, cells})), "(accepted)");
+	auto const loaded = LoadGrid(store, load_grid{0, 7, rows, cols, cells});
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
 	EXPECT_EQ(store.OwnerOf(0, 0), 7u);
 	EXPECT_EQ(store.OwnerOf(0, 1), 7u);
 }
@@ -350,7 +341,8 @@ TEST(GridCsv, RaggedLinesDuplicatesAndBadCellsAreRefused)
 	EXPECT_TRUE(HasErrorAtLine(dupRow.record, "validation", "twice; same key as line 2", 4)) << dupRow.text();
 	auto const dupColumn = GridTry(store, "creature,1,1\ngrendel,a,b\n");
 	EXPECT_TRUE(HasErrorAtLine(dupColumn.record, "validation", "twice; same key as column 0", 1)) << dupColumn.text();
-	EXPECT_TRUE(Mentions(GridError(store, "creature,x\ngrendel,a\n"), "'kind'")) << "an int axis key that is not an int";
+	auto const notInt = GridTry(store, "creature,x\ngrendel,a\n");
+	EXPECT_TRUE(HasText(notInt.record, "'kind'")) << "an int axis key that is not an int: " << notInt.text();
 
 	relation_store ints = GridStoreFrom(R"(
 [grid g (rows r int) (columns c int) (cells double)]

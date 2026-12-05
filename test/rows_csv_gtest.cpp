@@ -12,11 +12,6 @@
 using namespace tabular;
 using namespace tabular_test;
 
-static bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 namespace
 {
 
@@ -46,6 +41,13 @@ std::string Load(relation_store& store, std::string_view text, uint64_t owner = 
 {
 	auto loaded = LoadCsv(store, csv_rows{0, owner, text, firstLine});
 	return loaded ? std::string() : loaded.text();
+}
+
+// A refused load with a validation entry whose text holds `word`.
+bool Refuses(relation_store& store, std::string_view text, std::string_view word)
+{
+	auto loaded = LoadCsv(store, csv_rows{0, 1, text});
+	return !loaded.has_value() && HasError(loaded.record, "validation", word);
 }
 
 }
@@ -113,7 +115,7 @@ TEST(RowsCsv, ABlankCommandCellIsRefused)
 	auto loaded = LoadCsv(store, csv_rows{0, 1, "package,section,mask,x,on_spawn\na,1,0,0,\n"});
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'on_spawn' is empty", 2)) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
-	EXPECT_TRUE(Mentions(Load(store, "package,section,mask,x,on_spawn\na,1,0,0,   \n"), "'on_spawn'"))
+	EXPECT_TRUE(Refuses(store, "package,section,mask,x,on_spawn\na,1,0,0,   \n", "'on_spawn'"))
 		<< "a cell of spaces trims to empty";
 }
 
@@ -128,10 +130,10 @@ TEST(RowsCsv, RaggedRowsNameTheirLine)
 TEST(RowsCsv, HeaderMustNameEveryColumnOnce)
 {
 	relation_store store = Store();
-	EXPECT_TRUE(Mentions(Load(store, "package,section,mask,x\n"), "'on_spawn'"));
-	EXPECT_TRUE(Mentions(Load(store, "package,section,mask,x,on_spawn,extra\n"), "'extra'"));
-	EXPECT_TRUE(Mentions(Load(store, "package,package,section,mask,x,on_spawn\n"), "'package'"));
-	EXPECT_TRUE(Mentions(Load(store, ""), "header"));
+	EXPECT_TRUE(Refuses(store, "package,section,mask,x\n", "'on_spawn'"));
+	EXPECT_TRUE(Refuses(store, "package,section,mask,x,on_spawn,extra\n", "'extra'"));
+	EXPECT_TRUE(Refuses(store, "package,package,section,mask,x,on_spawn\n", "'package'"));
+	EXPECT_TRUE(Refuses(store, "", "header"));
 }
 
 TEST(RowsCsv, AHeaderWithNoRowsEmptiesTheOwner)
@@ -243,7 +245,7 @@ TEST(RowsCsv, Vec2AcceptsSignsAndExponentsAndRefusesInnerSpaces)
 	EXPECT_EQ(store.Value(0, 0, 1).v[1], -0.5f);
 	EXPECT_EQ(store.Value(0, 1, 1).v[0], 1000.0f);
 	relation_store spaced = VecStore();
-	EXPECT_TRUE(Mentions(LoadMarks(spaced, "id,at\n1,1 .. 2\n"), "'at'"));
+	EXPECT_TRUE(Refuses(spaced, "id,at\n1,1 .. 2\n", "'at'"));
 }
 
 TEST(RowsCsv, AStringCellIsItsTrimmedText)

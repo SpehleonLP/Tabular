@@ -42,11 +42,6 @@ std::string RefusalOf(tl::expected<T, ErrorContext> const& e)
 	return e ? std::string("(accepted)") : e.error().format();
 }
 
-bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 int64_t Hash(std::string_view text)
 {
 	return static_cast<int64_t>(CityHash32(text.data(), text.size()));
@@ -194,17 +189,18 @@ struct machine_fixture
 			load.owner     = 1;
 			load.text      = rows[t];
 			load.condition = &Conditions;
-			EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << t;
+			auto const loaded = LoadCsv(store, load);
+			EXPECT_TRUE(loaded.has_value()) << "table " << t << ": " << loaded.text();
 		}
 		auto prepared = Prepare(document.machines()[0], store);
-		EXPECT_TRUE(prepared.has_value()) << RefusalOf(prepared);
+		EXPECT_TRUE(prepared.has_value()) << prepared.text();
 		if (!prepared)
 		{
 			return;
 		}
 		machine = *prepared;
 		auto bound = Bind(machine, std::move(host));
-		EXPECT_TRUE(bound.has_value()) << RefusalOf(bound);
+		EXPECT_TRUE(bound.has_value()) << bound.text();
 		if (bound)
 		{
 			binding = *bound;
@@ -214,7 +210,7 @@ struct machine_fixture
 	static schema_document Parse(std::string_view source)
 	{
 		auto doc = ReadDocument(source, "machine.tabular");
-		EXPECT_TRUE(doc.has_value()) << RefusalOf(doc);
+		EXPECT_TRUE(doc.has_value()) << doc.text();
 		return doc ? std::move(*doc) : schema_document{};
 	}
 
@@ -466,7 +462,8 @@ TEST(GrazerStep, TheInstanceKeepsItsBindingAndMachineForStaleness)
 	std::string const changed = Replace(kGrazerBrainRows, "fight,  0..1,   0.3..1, ,         fight",
 		"fight,  0..1,   0.3..1, ,         flee");
 	reload.text = changed;
-	ASSERT_EQ(RefusalOf(LoadCsv(f.store, reload)), "(accepted)");
+	auto const reloaded = LoadCsv(f.store, reload);
+	ASSERT_TRUE(reloaded.has_value()) << reloaded.text();
 	EXPECT_TRUE(grazer.binding().machine().Stale(f.store));
 	// The running binding still steps the versions it was proved against.
 	host.threat   = 0.9;
@@ -593,7 +590,7 @@ TEST(MachineBind, ResolvesEveryInputOnceInDeclarationOrder)
 	getter_log log;
 	{
 		auto bound = Bind(f.machine, LoggedGetters(log));
-		ASSERT_TRUE(bound.has_value()) << RefusalOf(bound);
+		ASSERT_TRUE(bound.has_value()) << bound.text();
 		EXPECT_EQ(&(*bound)->machine(), f.machine.get());
 		EXPECT_EQ(log.resolved, (std::vector<std::string>{"energy", "threat"}));
 		host_object host;
@@ -739,7 +736,7 @@ TEST(MachineBind, AMachineWithNoInputsNeedsNoResolver)
 	machine_fixture f(kFlip, {kFlipRows, kShowRows});
 	ASSERT_TRUE(f.machine);
 	auto bound = Bind(f.machine, host_binding{});
-	ASSERT_TRUE(bound.has_value()) << RefusalOf(bound);
+	ASSERT_TRUE(bound.has_value()) << bound.text();
 	host_object host;
 	instance flipper = CreateInstance(**bound, 1, 1, &host);
 	Step(flipper, &host, 1);
@@ -977,10 +974,10 @@ TEST(MachineStep, AnEntryClauseMayNotSetAHashState)
 	// Entry runs once per step, after the step list: a state an entry write
 	// moved to would get no entry of its own, so the write is refused.
 	std::string const transition = Replace(kEnter, "entry,enter,mode=state.mode,,entered=count,,", "entry,enter,mode=state.mode,,mode=next entered=count,,");
-	std::string const error = RefusalOf(ReadDocument(transition, "machine.tabular"));
-	EXPECT_TRUE(Mentions(error, "entry clause 0 (table 'enter')")) << error;
-	EXPECT_TRUE(Mentions(error, "sets hash state column 'mode'")) << error;
-	EXPECT_TRUE(Mentions(error, "belongs in the step list")) << error;
+	auto const refused = ReadDocument(transition, "machine.tabular");
+	ASSERT_FALSE(refused.has_value());
+	EXPECT_TRUE(HasErrorWith(refused.record, "validation", {"sets hash state column 'mode'", "belongs in the step list"},
+		"entry clause 0 (table 'enter')")) << refused.text();
 }
 
 namespace
@@ -1889,7 +1886,7 @@ TEST(WouldRepeat, MutableTableNeverRepeats)
 	static order_by const order{byMode, false};
 	create_table const    tables[] = {{"moves", columns, &order, false, {}, pick_policy::Best}};
 	auto schemaOf = BuildSchema(tables);
-	ASSERT_TRUE(schemaOf.has_value()) << RefusalOf(schemaOf);
+	ASSERT_TRUE(schemaOf.has_value()) << schemaOf.text();
 	cell const       members[] = {cell::Integer(Hash("idle"))};
 	add_state const  state[]   = {{"mode", column_type::Hash, members, members[0]}};
 	source           mode;
@@ -1903,9 +1900,9 @@ TEST(WouldRepeat, MutableTableNeverRepeats)
 	cell const       row[] = {members[0], members[0]};
 	ASSERT_EQ(RefusalOf(store.Insert(insert_row{0, 1, row})), "(accepted)");
 	auto machine = Prepare(definition, store);
-	ASSERT_TRUE(machine.has_value()) << RefusalOf(machine);
+	ASSERT_TRUE(machine.has_value()) << machine.text();
 	auto binding = Bind(*machine, host_binding{});
-	ASSERT_TRUE(binding.has_value()) << RefusalOf(binding);
+	ASSERT_TRUE(binding.has_value()) << binding.text();
 	host_object host;
 	instance    subject = CreateInstance(**binding, 7, 1, &host);
 	Settle(subject, host);

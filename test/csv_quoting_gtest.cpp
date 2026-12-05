@@ -46,11 +46,6 @@ int64_t Hash(std::string_view name)
 	return static_cast<int64_t>(CityHash32(name.data(), name.size()));
 }
 
-bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 load_outcome Attempt(relation_store& store, std::string_view text, uint32_t table = 0)
 {
 	csv_rows load{table, 1, text};
@@ -197,8 +192,9 @@ TEST(CsvQuoting, LibreOfficeAndExcelExportsReadTheSame)
 TEST(CsvQuoting, PaddingPastTheHeaderMustBeEmpty)
 {
 	relation_store store = Store();
-	std::string const refused = Load(store, "package,section,note\nmeadow,1,x,extra\n");
-	EXPECT_TRUE(Mentions(refused, "row has 4 cells, but the header has 3")) << refused;
+	auto const refused = Attempt(store, "package,section,note\nmeadow,1,x,extra\n");
+	EXPECT_FALSE(refused.has_value());
+	EXPECT_TRUE(HasErrorAtLine(refused.record, "validation", "row has 4 cells, but the header has 3", 2)) << refused.text();
 }
 
 TEST(CsvQuoting, ThePivotedAndGridFrontEndsReadQuotes)

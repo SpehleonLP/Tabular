@@ -103,7 +103,7 @@ int64_t OwnerOf(relation_store const& store, std::string_view display, int64_t l
 relation_store Booted()
 {
 	auto s = BuildTables();
-	EXPECT_TRUE(s.has_value()) << RefusalOf(s);
+	EXPECT_TRUE(s.has_value()) << s.text();
 	relation_store store(std::move(*s));
 	EXPECT_EQ(RefusalOf(AddOwner(store, Engine, "window", 0, "hand")), "(accepted)");
 	EXPECT_EQ(RefusalOf(AddDisplay(store, WindowHost, "window")), "(accepted)");

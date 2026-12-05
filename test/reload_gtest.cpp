@@ -30,17 +30,6 @@ using namespace tabular_test;
 namespace
 {
 
-template<typename T>
-std::string RefusalOf(tl::expected<T, ErrorContext> const& e)
-{
-	return e ? std::string("(accepted)") : e.error().format();
-}
-
-bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 int64_t Hash(std::string_view text)
 {
 	return static_cast<int64_t>(CityHash32(text.data(), text.size()));
@@ -259,7 +248,7 @@ void Rebound(instance& subject, Binding const& binding, void const* self, uint64
 schema_document Parse(std::string_view source)
 {
 	auto doc = ReadDocument(source, "reload.tabular");
-	EXPECT_TRUE(doc.has_value()) << RefusalOf(doc);
+	EXPECT_TRUE(doc.has_value()) << doc.text();
 	return doc ? std::move(*doc) : schema_document{};
 }
 
@@ -292,7 +281,8 @@ struct reload_world
 		load.owner = 1;
 		load.text  = rows;
 		load.condition = &Conditions;
-		EXPECT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)") << "table " << table;
+		auto const loaded = LoadCsv(store, load);
+		EXPECT_TRUE(loaded.has_value()) << "table " << table << ": " << loaded.text();
 	}
 
 	// The first document's machine prepared against the store as it is now.
@@ -316,13 +306,13 @@ struct reload_world
 	counted_ptr<Binding const> Bound(std::string_view tag, std::string_view source = {})
 	{
 		auto prepared = Prepared(source);
-		EXPECT_TRUE(prepared.has_value()) << RefusalOf(prepared);
+		EXPECT_TRUE(prepared.has_value()) << prepared.text();
 		if (!prepared)
 		{
 			return {};
 		}
 		auto bound = Bind(*prepared, TaggedHost(log, std::string(tag), integerThreat));
-		EXPECT_TRUE(bound.has_value()) << RefusalOf(bound);
+		EXPECT_TRUE(bound.has_value()) << bound.text();
 		if (!bound)
 		{
 			return {};
@@ -1024,7 +1014,8 @@ TEST(GrazerReload, AFailedPrepareLeavesTheOldBindingRunning)
 	// it: the new machine is refused, and the host keeps stepping the old one.
 	std::string const v2source = Replace(kGrazer, "(members idle walk eat panic)", "(members idle walk eat)");
 	auto refused = w->Prepared(v2source);
-	EXPECT_TRUE(Mentions(RefusalOf(refused), "member")) << RefusalOf(refused);
+	EXPECT_FALSE(refused.has_value());
+	EXPECT_TRUE(HasText(refused.record, "member")) << refused.text();
 	Stepped(grazer, &host, 1, Message("scared"));
 	EXPECT_EQ(grazer.State(0).i, Hash("panic"));
 	EXPECT_EQ(&grazer.binding(), v1.get());
@@ -1164,9 +1155,8 @@ TEST(MachineBridge, ABridgeStateWithNoRowsIsRefusedByTheMachinesProof)
 	w.Load(0, rows);
 	w.Load(1, kWalkerEnterRows);
 	auto prepared = w.Prepared();
-	std::string const refusal = RefusalOf(prepared);
-	EXPECT_TRUE(Mentions(refusal, "step clause 0")) << refusal;
-	EXPECT_TRUE(Mentions(refusal, "the key is in the clause's domain")) << refusal;
+	EXPECT_FALSE(prepared.has_value());
+	EXPECT_TRUE(HasErrorWith(prepared.record, "validation", {"the key is in the clause's domain"}, "step clause 0 (table 'walker_brain')")) << prepared.text();
 }
 
 // ---- State functions (R6) ----------------------------------------------------------

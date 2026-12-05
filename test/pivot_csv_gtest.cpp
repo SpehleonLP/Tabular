@@ -12,11 +12,6 @@
 using namespace tabular;
 using namespace tabular_test;
 
-static bool Mentions(std::string const& message, std::string_view text)
-{
-	return message.find(text) != std::string::npos;
-}
-
 namespace
 {
 
@@ -73,6 +68,12 @@ std::string Error(load_outcome const& r)
 	return r ? std::string() : r.text();
 }
 
+// A refused load with one validation entry holding every word.
+bool RefusedWith(load_outcome const& r, std::initializer_list<std::string_view> words)
+{
+	return !r.has_value() && HasErrorWith(r.record, "validation", words);
+}
+
 }
 
 TEST(PivotCsv, AnimationsLookupFixturePicksAnimationsCells)
@@ -119,11 +120,11 @@ TEST(PivotCsv, HeadersAreTrimmedAndNoneIgnoresCase)
 TEST(PivotCsv, BadHeadersAreRefusedByName)
 {
 	relation_store store = StoreFrom(kLookup);
-	EXPECT_TRUE(Mentions(Error(LoadPivot(store, "label,Injured\n1,i\n")), "first flag header is None"));
-	EXPECT_TRUE(Mentions(Error(LoadPivot(store, "label,None,Injured,Injured\n1,n,i,j\n")), "'Injured' twice"));
-	EXPECT_TRUE(Mentions(Error(LoadPivot(store, "label,None,Injured|Crouch,Crouch\n1,n,ic,c\n")),
-		"names 'Injured', which is not a simple header to its left"));
-	EXPECT_TRUE(Mentions(Error(LoadPivot(store, "x,None\n1,n\n")), "'label'"));
+	EXPECT_TRUE(RefusedWith(LoadPivot(store, "label,Injured\n1,i\n"), {"first flag header is None"}));
+	EXPECT_TRUE(RefusedWith(LoadPivot(store, "label,None,Injured,Injured\n1,n,i,j\n"), {"'Injured' twice"}));
+	EXPECT_TRUE(RefusedWith(LoadPivot(store, "label,None,Injured|Crouch,Crouch\n1,n,ic,c\n"),
+		{"names 'Injured', which is not a simple header to its left"}));
+	EXPECT_TRUE(RefusedWith(LoadPivot(store, "x,None\n1,n\n"), {"'label'"}));
 	std::string wide = "label,None";
 	std::string row  = "1,n";
 	for (int b = 0; b < 33; ++b)
@@ -131,7 +132,7 @@ TEST(PivotCsv, BadHeadersAreRefusedByName)
 		wide += cc(std::string(), ",f", b);
 		row  += ",x";
 	}
-	EXPECT_TRUE(Mentions(Error(LoadPivot(store, wide + "\n" + row + "\n")), "32 bits"));
+	EXPECT_TRUE(RefusedWith(LoadPivot(store, wide + "\n" + row + "\n"), {"32 bits"}));
 }
 
 // An empty header is named; a combo with an empty part is a problem of its own, and the
@@ -203,7 +204,7 @@ TEST(PivotCsv, EqualFlagSetsAreRefusedNamingBothHeaders)
 	auto loaded = LoadPivot(store, "label,None,Injured,Crouch,Crouch|Injured,Injured|Crouch\n1,n,,,left,right\n");
 	EXPECT_TRUE(HasErrorAtLine(loaded.record, "validation", "'Crouch|Injured' and 'Injured|Crouch' are the same flag set", 1)) << loaded.text();
 	EXPECT_EQ(store.RowCount(0), 0u);
-	EXPECT_TRUE(Mentions(Error(LoadPivot(store, "label,None,Injured,Injured|Injured\n1,n,i,j\n")), "same flag set"))
+	EXPECT_TRUE(RefusedWith(LoadPivot(store, "label,None,Injured,Injured|Injured\n1,n,i,j\n"), {"same flag set"}))
 		<< "a combo of one header is that header";
 }
 
@@ -213,9 +214,8 @@ TEST(PivotCsv, ALaterNoneHeaderIsRefusedNotMadeAFlagBit)
 	for (char const* none : {"none", "None", "NONE", "nOnE"})
 	{
 		std::vector<std::string> names = {"kept"};
-		std::string error = Error(LoadPivot(store, std::string("label,None,Injured,") + none + "\n1,n,i,x\n", &names));
-		EXPECT_TRUE(Mentions(error, "None")) << none << ": " << error;
-		EXPECT_TRUE(Mentions(error, "0 value")) << none << ": " << error;
+		auto const refused = LoadPivot(store, std::string("label,None,Injured,") + none + "\n1,n,i,x\n", &names);
+		EXPECT_TRUE(RefusedWith(refused, {"None", "0 value"})) << none << ": " << refused.text();
 		EXPECT_EQ(names, (std::vector<std::string>{"kept"})) << none;
 	}
 	EXPECT_EQ(store.RowCount(0), 0u);
@@ -225,8 +225,8 @@ TEST(PivotCsv, AHeaderWithNoFlagHeadersIsRefused)
 {
 	relation_store store = StoreFrom(kLookup);
 	ASSERT_EQ(Error(LoadPivot(store, "label,None\n1,n\n")), "");
-	std::string error = Error(LoadPivot(store, "label\n1\n"));
-	EXPECT_TRUE(Mentions(error, "no flag headers")) << error;
+	auto const refused = LoadPivot(store, "label\n1\n");
+	EXPECT_TRUE(RefusedWith(refused, {"no flag headers"})) << refused.text();
 	EXPECT_EQ(Clip(store, 1, 0), "n") << "the refused load did not retract the owner's rows";
 }
 
@@ -234,7 +234,7 @@ TEST(PivotCsv, ARefusedLoadLeavesTheFlagNames)
 {
 	relation_store store = StoreFrom(kLookup);
 	std::vector<std::string> names = {"kept"};
-	EXPECT_TRUE(Mentions(Error(LoadPivot(store, "label,None,Injured\n7,,c7_injured\n", &names)), "no row with no flags"));
+	EXPECT_TRUE(RefusedWith(LoadPivot(store, "label,None,Injured\n7,,c7_injured\n", &names), {"no row with no flags"}));
 	EXPECT_EQ(names, (std::vector<std::string>{"kept"}));
 }
 
@@ -281,17 +281,10 @@ TEST(PivotCsv, RowsAndPivotedCsvGiveOneOutcome)
 	{
 		relation_store store = StoreFrom(kBands);
 		ASSERT_EQ(Error(LoadPivot(store, "label,None,A\n1,0..1,0..1\n")), "") << "owner 1, pivoted";
-		std::string error;
-		if (pivoted)
-		{
-			error = Error(LoadPivot(store, "label,None,A\n1,,0..0.5\n", nullptr, 2));
-		}
-		else
-		{
-			error = Error(LoadCsv(store, csv_rows{0, 2, "label,req,window\n1,1,0..0.5\n"}));
-		}
-		EXPECT_TRUE(Mentions(error, "owner 1's row with key (1), flags 1, window 0..1 and owner 2's line 2 have equal flags and overlap"))
-			<< (pivoted ? "pivoted: " : "rows: ") << error;
+		auto const refused = pivoted ? LoadPivot(store, "label,None,A\n1,,0..0.5\n", nullptr, 2)
+			: LoadCsv(store, csv_rows{0, 2, "label,req,window\n1,1,0..0.5\n"});
+		EXPECT_TRUE(RefusedWith(refused, {"owner 1's row with key (1), flags 1, window 0..1 and owner 2's line 2 have equal flags and overlap"}))
+			<< (pivoted ? "pivoted: " : "rows: ") << refused.text();
 		EXPECT_EQ(store.RowCount(0), 2u) << "the refused load changes nothing";
 	}
 }
