@@ -1,9 +1,16 @@
 #include <gtest/gtest.h>
+#include "Support/allocationtestingsupport.h"
+#include "cityhash/src/city.h"
 #include "record_matchers.h"
 #include "tabular/pick.h"
 #include "tabular/relation.h"
+#include "tabular/rows_csv.h"
 
+#include <array>
+#include <cmath>
+#include <cstdint>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -105,4 +112,276 @@ TEST(PlainTable, BestOrWeightedAndBridgeTablesQualify)
 		EXPECT_TRUE(record.validation.empty() && record.reading.empty()) << t.name;
 		EXPECT_EQ(plain->version().definition().name, t.name);
 	}
+}
+
+namespace
+{
+
+int64_t Hash(std::string_view text)
+{
+	return static_cast<int64_t>(CityHash32(text.data(), text.size()));
+}
+
+// Rows of three value cells each, by one owner.
+load_outcome LoadTriples(relation_store& store, std::vector<std::array<cell, 3>> const& rows, uint64_t owner = 1)
+{
+	std::vector<cell> values;
+	for (auto const& r : rows)
+	{
+		values.insert(values.end(), r.begin(), r.end());
+	}
+	load_rows command;
+	command.owner  = owner;
+	command.count  = rows.size();
+	command.values = values;
+	return LoadRows(store, command);
+}
+
+std::array<cell, 3> Ranked(int64_t label, int64_t req, int64_t clip)
+{
+	return {cell::Integer(label), cell::Integer(req), cell::Integer(clip)};
+}
+
+std::array<cell, 3> Phase(int64_t clip, int64_t bits, float lo, float hi)
+{
+	return {cell::Integer(clip), cell::Integer(bits), cell::Vector(lo, hi)};
+}
+
+std::array<cell, 3> Loot(int64_t kind, double weight, int64_t item)
+{
+	return {cell::Integer(kind), cell::Real(weight), cell::Integer(item)};
+}
+
+// pick_gtest.cpp's PhaseStore rows, ranged, plus a third clip whose bands overlap.
+relation_store RangedPhaseStore()
+{
+	relation_store store = StoreFrom(kRangedPhase);
+	EXPECT_EQ(RefusalOf(LoadTriples(store, {
+		Phase(1, 1, 0.0f, 0.4f),
+		Phase(2, 1, 0.0f, 0.3f), Phase(2, 2, 0.4f, 0.5f), Phase(2, 1, 0.6f, 0.9f),
+		Phase(3, 1, 0.0f, 0.6f), Phase(3, 2, 0.3f, 0.9f), Phase(3, 4, 0.5f, 1.0f),
+	})), "(accepted)");
+	return store;
+}
+
+plain_table Plain(relation_store const& store)
+{
+	load_record record;
+	std::optional<plain_table> plain = PlainTable(store.Version(0), record);
+	EXPECT_TRUE(plain.has_value()) << FormatLoadRecord(record);
+	assert(plain.has_value());
+	return std::move(*plain);
+}
+
+// The checked pick's value, asserted present.
+template<typename T>
+T Checked(tl::expected<T, ErrorContext> const& answer)
+{
+	EXPECT_TRUE(answer.has_value()) << (answer ? std::string() : answer.error().format());
+	return answer ? *answer : T{};
+}
+
+uint32_t PhaseOr(plain_table const& plain, int64_t clip, double t)
+{
+	cell const keys[]   = {cell::Integer(clip)};
+	cell const inputs[] = {cell::Real(t)};
+	return PickOr(plain, pick_query{keys, inputs});
+}
+
+uint32_t CheckedPhaseOr(relation_store const& store, int64_t clip, double t)
+{
+	cell const keys[]   = {cell::Integer(clip)};
+	cell const inputs[] = {cell::Real(t)};
+	return Checked(PickOr(store, 0, pick_query{keys, inputs}));
+}
+
+// The fall-through shape of effects_gtest.cpp's grazer brain, with no condition column.
+constexpr std::string_view kFallThrough = R"(
+[table fall
+  (input window double 0..1)
+  (order mode event)]
+>mode, >event?, window: band, clip: int
+)";
+
+constexpr std::string_view kFallThroughRows = "mode,event,window,clip\n"
+	"idle,,0..1,1\n"
+	"idle,scared,0..1,2\n"
+	"walk,,0..1,3\n";
+
+}
+
+TEST(PlainPick, AnswersAsTheCheckedPicks)
+{
+	std::mt19937 rng(20261206);
+
+	relation_store ranked = StoreFrom(kRanked);
+	std::vector<std::array<cell, 3>> rankedRows;
+	for (int64_t label = 1; label <= 4; ++label)
+	{
+		for (int64_t req : {0, 1, 2, 3, 4})
+		{
+			rankedRows.push_back(Ranked(label, req, label * 10 + req));
+		}
+	}
+	ASSERT_EQ(RefusalOf(LoadTriples(ranked, rankedRows)), "(accepted)");
+	plain_table const rankedPlain = Plain(ranked);
+	std::uniform_int_distribution<int64_t> label(0, 5);
+	std::uniform_int_distribution<int64_t> flags(0, 15);
+	for (int i = 0; i < 2000; ++i)
+	{
+		cell const keys[]   = {cell::Integer(label(rng))};
+		cell const inputs[] = {cell::Integer(flags(rng))};
+		pick_query const query{keys, inputs};
+		ASSERT_EQ(PickBest(rankedPlain, query), Checked(PickBest(ranked, 0, query)))
+			<< "label " << keys[0].i << " flags " << inputs[0].i;
+	}
+
+	relation_store phase = RangedPhaseStore();
+	plain_table const phasePlain = Plain(phase);
+	std::uniform_int_distribution<int64_t> clip(0, 4);
+	std::uniform_real_distribution<double> t(0.0, 1.0);
+	for (int i = 0; i < 2000; ++i)
+	{
+		int64_t const c = clip(rng);
+		double const  x = t(rng);
+		ASSERT_EQ(PhaseOr(phasePlain, c, x), CheckedPhaseOr(phase, c, x)) << "clip " << c << " t " << x;
+	}
+
+	relation_store loot = StoreFrom(kLoot);
+	ASSERT_EQ(RefusalOf(LoadTriples(loot, {Loot(1, 1, 10), Loot(1, 2, 11), Loot(1, 5, 12),
+	                                       Loot(2, 3, 20), Loot(2, 0.5, 21), Loot(2, 1, 22)})), "(accepted)");
+	plain_table const lootPlain = Plain(loot);
+	std::uniform_int_distribution<int64_t>  kind(0, 3);
+	std::uniform_int_distribution<uint64_t> draw;
+	for (int i = 0; i < 2000; ++i)
+	{
+		cell const     keys[] = {cell::Integer(kind(rng))};
+		uint64_t const seed   = draw(rng);
+		uint64_t const site   = draw(rng);
+		pick_query const query{keys, {}};
+		ASSERT_EQ(PickWeighted(lootPlain, query, seed, site), Checked(PickWeighted(loot, 0, query, seed, site)))
+			<< "kind " << keys[0].i << " seed " << seed << " site " << site;
+	}
+}
+
+TEST(PlainPick, AllocatesNothing)
+{
+	if (!kCountsAllocations)
+	{
+		GTEST_SKIP() << "a sanitizer owns operator new in this build, so nothing counts allocations";
+	}
+	relation_store ranked = StoreFrom(kRanked);
+	ASSERT_EQ(RefusalOf(LoadTriples(ranked, {Ranked(1, 0, 10), Ranked(1, 1, 11), Ranked(1, 2, 12)})), "(accepted)");
+	relation_store phase = RangedPhaseStore();
+	relation_store loot  = StoreFrom(kLoot);
+	ASSERT_EQ(RefusalOf(LoadTriples(loot, {Loot(1, 1, 10), Loot(1, 2, 11)})), "(accepted)");
+	plain_table const rankedPlain = Plain(ranked);
+	plain_table const phasePlain  = Plain(phase);
+	plain_table const lootPlain   = Plain(loot);
+
+	cell const label[] = {cell::Integer(1)};
+	cell const mode[]  = {cell::Integer(3)};
+	cell const clip[]  = {cell::Integer(3)};
+	cell const t[]     = {cell::Real(0.55)};
+	AllocationCount count;
+	std::optional<size_t> const best     = PickBest(rankedPlain, pick_query{label, mode});
+	uint32_t const              bits     = PickOr(phasePlain, pick_query{clip, t});
+	std::optional<size_t> const weighted = PickWeighted(lootPlain, pick_query{label, {}}, 7, 9);
+	size_t const allocations = count.Count();
+	EXPECT_EQ(allocations, 0u);
+	EXPECT_TRUE(best.has_value());
+	EXPECT_EQ(bits, 7u);
+	EXPECT_TRUE(weighted.has_value());
+}
+
+TEST(PlainPick, ACursorPastTheRangeIsClampedAsTheCheckedPickClampsIt)
+{
+	relation_store store = StoreFrom(kRangedPhase);
+	ASSERT_EQ(RefusalOf(LoadTriples(store, {Phase(1, 2, 0.0f, 0.5f), Phase(1, 1, 0.9f, 1.0f)})), "(accepted)");
+	plain_table const plain = Plain(store);
+	for (double t : {1.0, std::nextafter(1.0, 0.0)})
+	{
+		EXPECT_EQ(PhaseOr(plain, 1, t), 1u) << "t " << t;
+		EXPECT_EQ(PhaseOr(plain, 1, t), CheckedPhaseOr(store, 1, t)) << "t " << t;
+	}
+	EXPECT_EQ(PhaseOr(plain, 1, -0.1), PhaseOr(plain, 1, 0.0));
+	EXPECT_EQ(PhaseOr(plain, 1, -0.1), 2u);
+	EXPECT_EQ(PhaseOr(plain, 1, -0.1), CheckedPhaseOr(store, 1, -0.1));
+}
+
+TEST(PlainPick, AModeFlagWithTheHighBitAnswersAsTheCheckedPick)
+{
+	relation_store store = StoreFrom(kRanked);
+	ASSERT_EQ(RefusalOf(LoadTriples(store, {Ranked(1, 0, 10), Ranked(1, int64_t(uint32_t(0x80000000u)), 11)})),
+		"(accepted)");
+	plain_table const plain = Plain(store);
+	cell const keys[]   = {cell::Integer(1)};
+	cell const inputs[] = {cell::Integer(int64_t(uint32_t(0x80000000u)))};
+	pick_query const query{keys, inputs};
+	std::optional<size_t> const checked = Checked(PickBest(store, 0, query));
+	ASSERT_TRUE(checked.has_value());
+	EXPECT_EQ(store.Value(0, *checked, 2).i, 11);
+	EXPECT_EQ(PickBest(plain, query), checked);
+}
+
+TEST(PlainPick, AKeyWithNoRunAnswersNothing)
+{
+	relation_store phase = RangedPhaseStore();
+	EXPECT_EQ(PhaseOr(Plain(phase), Hash("absent"), 0.25), 0u);
+
+	relation_store ranked = StoreFrom(kRanked);
+	ASSERT_EQ(RefusalOf(LoadTriples(ranked, {Ranked(1, 0, 10)})), "(accepted)");
+	cell const absent[] = {cell::Integer(9)};
+	cell const mode[]   = {cell::Integer(1)};
+	EXPECT_EQ(PickBest(Plain(ranked), pick_query{absent, mode}), std::nullopt);
+
+	relation_store loot = StoreFrom(kLoot);
+	ASSERT_EQ(RefusalOf(LoadTriples(loot, {Loot(1, 1, 10)})), "(accepted)");
+	EXPECT_EQ(PickWeighted(Plain(loot), pick_query{absent, {}}, 1, 2), std::nullopt);
+}
+
+TEST(PlainPick, AHeldPlainTableKeepsItsVersionAcrossAReload)
+{
+	relation_store store = StoreFrom(kRangedPhase);
+	ASSERT_EQ(RefusalOf(LoadTriples(store, {Phase(1, 1, 0.0f, 0.5f)})), "(accepted)");
+	plain_table const held = Plain(store);
+	ASSERT_EQ(RefusalOf(LoadTriples(store, {Phase(2, 4, 0.0f, 0.5f)})), "(accepted)") << "the same owner's rows, replaced";
+
+	EXPECT_EQ(PhaseOr(held, 1, 0.25), 1u) << "the held version keeps the old clip";
+	EXPECT_EQ(PhaseOr(held, 2, 0.25), 0u);
+	plain_table const fresh = Plain(store);
+	EXPECT_EQ(PhaseOr(fresh, 1, 0.25), 0u);
+	EXPECT_EQ(PhaseOr(fresh, 2, 0.25), 4u) << "a fresh mint answers the new rows";
+}
+
+TEST(PlainPick, AFallThroughKeyFallsThroughAsTheCheckedPick)
+{
+	relation_store store = StoreFrom(kFallThrough);
+	csv_rows load;
+	load.owner = 1;
+	load.text  = kFallThroughRows;
+	ASSERT_EQ(RefusalOf(LoadCsv(store, load)), "(accepted)");
+	plain_table const plain = Plain(store);
+
+	cell const keys[]   = {cell::Integer(Hash("idle")), cell::Integer(Hash("sneeze"))};
+	cell const inputs[] = {cell::Real(0.5)};
+	pick_query const query{keys, inputs};
+	std::optional<size_t> const checked = Checked(PickBest(store, 0, query));
+	ASSERT_TRUE(checked.has_value());
+	EXPECT_EQ(store.Value(0, *checked, 3).i, 1) << "sneeze has no run: idle's blank run answers";
+
+	std::optional<size_t> picked;
+	size_t                allocations = 0;
+	if (kCountsAllocations)
+	{
+		AllocationCount count;
+		picked      = PickBest(plain, query);
+		allocations = count.Count();
+	}
+	else
+	{
+		picked = PickBest(plain, query);
+	}
+	EXPECT_EQ(picked, checked);
+	EXPECT_EQ(allocations, 0u);
 }

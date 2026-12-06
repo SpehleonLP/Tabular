@@ -170,6 +170,84 @@ tl::expected<bool, ErrorContext> CheckRow(TableVersion const& version, size_t ro
 	return test == detail::row_test::Holds;
 }
 
+struct best_of_run { size_t row = SIZE_MAX; bool failed = false; };   // failed: row is the row whose condition failed
+
+// The best row of the run that holds (row SIZE_MAX for none), shared by the
+// checked and plain PickBest so the two cannot answer differently. error as
+// ScriptHolds, for the failed row. Each candidate tried is a script call at
+// most; nothing here allocates, since picks run per frame on a tight budget.
+best_of_run BestOfRun(TableVersion const& version, row_range run, pick_query const& query, ErrorContext& error)
+{
+	table_def const&  def  = version_access::Def(version);
+	table_rows const& rows = version_access::Rows(version);
+
+	// The answer for row r, or nothing to keep looking.
+	auto tryRow = [&](size_t r) -> std::optional<best_of_run>
+	{
+		detail::row_test const test = RowHolds(version, r, query, error);
+		if (test == detail::row_test::Misses)
+		{
+			return std::nullopt;
+		}
+		return best_of_run{r, test == detail::row_test::Failed};
+	};
+
+	if (def.ranking == UINT32_MAX)
+	{
+		for (size_t r = run.first; r < run.last; ++r)
+		{
+			if (auto answer = tryRow(r))
+			{
+				return *answer;
+			}
+		}
+		return {};
+	}
+
+	uint32_t const F        = static_cast<uint32_t>(query.inputs[def.columns[def.ranking].input].i);
+	uint32_t const rankSlot = rows.slot[def.ranking];
+	// Larger is better: the shared flag rank, then the earlier row. The last
+	// makes it a total order, so rows are tried best first by scanning for the
+	// best below the last one tried; the first try usually holds.
+	using rank = std::pair<detail::flag_rank, size_t>;
+	auto rankOf = [&](size_t r) -> std::optional<rank>
+	{
+		uint32_t const R = static_cast<uint32_t>(rows.cells[r * rows.valueCount + rankSlot].i);
+		if (!detail::Ranked(R, F))
+		{
+			return std::nullopt;   // the default, or a row matching nothing in the input
+		}
+		return rank{detail::RankOf(R, F), SIZE_MAX - r};
+	};
+	std::optional<rank> below;
+	while (true)
+	{
+		auto const best = detail::BestBelow(run.first, run.last, below, rankOf);
+		if (best.index == SIZE_MAX)
+		{
+			break;
+		}
+		if (auto answer = tryRow(best.index))
+		{
+			return *answer;
+		}
+		below = best.rank;
+	}
+	// The R == 0 rows, in row order.
+	for (size_t r = run.first; r < run.last; ++r)
+	{
+		if (rows.cells[r * rows.valueCount + rankSlot].i != 0)
+		{
+			continue;
+		}
+		if (auto answer = tryRow(r))
+		{
+			return *answer;
+		}
+	}
+	return {};
+}
+
 }
 
 namespace detail
@@ -402,82 +480,13 @@ tl::expected<std::optional<size_t>, ErrorContext> PickBest(TableVersion const& v
 	{
 		return tl::make_unexpected(std::move(run.error()));
 	}
-	table_def const&  def  = version_access::Def(version);
-	table_rows const& rows = version_access::Rows(version);
-
-	// Each candidate tried is a script call at most; nothing here allocates,
-	// since picks run per frame on a tight budget.
-	auto tryRow = [&](size_t r) { return CheckRow(version, r, query); };
-
-	if (def.ranking == UINT32_MAX)
+	ErrorContext      error;
+	best_of_run const best = BestOfRun(version, *run, query, error);
+	if (best.failed)
 	{
-		for (size_t r = run->first; r < run->last; ++r)
-		{
-			auto holds = tryRow(r);
-			if (!holds)
-			{
-				return tl::make_unexpected(std::move(holds.error()));
-			}
-			if (*holds)
-			{
-				return std::optional<size_t>(r);
-			}
-		}
-		return std::optional<size_t>();
+		return tl::make_unexpected(RowError(version, best.row, std::move(error)));
 	}
-
-	uint32_t const F        = static_cast<uint32_t>(query.inputs[def.columns[def.ranking].input].i);
-	uint32_t const rankSlot = rows.slot[def.ranking];
-	// Larger is better: the shared flag rank, then the earlier row. The last
-	// makes it a total order, so rows are tried best first by scanning for the
-	// best below the last one tried; the first try usually holds.
-	using rank = std::pair<detail::flag_rank, size_t>;
-	auto rankOf = [&](size_t r) -> std::optional<rank>
-	{
-		uint32_t const R = static_cast<uint32_t>(rows.cells[r * rows.valueCount + rankSlot].i);
-		if (!detail::Ranked(R, F))
-		{
-			return std::nullopt;   // the default, or a row matching nothing in the input
-		}
-		return rank{detail::RankOf(R, F), SIZE_MAX - r};
-	};
-	std::optional<rank> below;
-	while (true)
-	{
-		auto const best = detail::BestBelow(run->first, run->last, below, rankOf);
-		if (best.index == SIZE_MAX)
-		{
-			break;
-		}
-		auto holds = tryRow(best.index);
-		if (!holds)
-		{
-			return tl::make_unexpected(std::move(holds.error()));
-		}
-		if (*holds)
-		{
-			return std::optional<size_t>(best.index);
-		}
-		below = best.rank;
-	}
-	// The R == 0 rows, in row order.
-	for (size_t r = run->first; r < run->last; ++r)
-	{
-		if (rows.cells[r * rows.valueCount + rankSlot].i != 0)
-		{
-			continue;
-		}
-		auto holds = tryRow(r);
-		if (!holds)
-		{
-			return tl::make_unexpected(std::move(holds.error()));
-		}
-		if (*holds)
-		{
-			return std::optional<size_t>(r);
-		}
-	}
-	return std::optional<size_t>();
+	return best.row == SIZE_MAX ? std::optional<size_t>() : std::optional<size_t>(best.row);
 }
 
 tl::expected<std::vector<size_t>, ErrorContext> PickAll(TableVersion const& version, pick_query const& query)
@@ -537,6 +546,50 @@ tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(TableVersion cons
 		return std::optional<size_t>();
 	}
 	return std::optional<size_t>(detail::DrawRow(version, run.first, run.last, seed, site));
+}
+
+// The plain picks assert what the checked ones refuse, as PickBridge does: a
+// host reads the query off a table whose shape it holds and its values off its
+// own state. A plain table has no condition column (PlainTable), so ScriptHolds
+// never answers Failed and no row fails.
+std::optional<size_t> PickBest(plain_table const& table, pick_query const& query)
+{
+	TableVersion const& version = table.version();
+	table_def const&    def     = version_access::Def(version);
+	CheckShape(def, query, pick_policy::Best);
+	assert(CheckInputs(def, query).has_value());
+	ErrorContext      error;
+	best_of_run const best = BestOfRun(version, KeyRun(version, query), query, error);
+	assert(!best.failed);
+	return best.row == SIZE_MAX ? std::optional<size_t>() : std::optional<size_t>(best.row);
+}
+
+uint32_t PickOr(plain_table const& table, pick_query const& query)
+{
+	TableVersion const& version = table.version();
+	table_def const&    def     = version_access::Def(version);
+	CheckShape(def, query, pick_policy::Or);
+	assert(CheckInputs(def, query).has_value());
+	row_range const run = KeyRun(version, query);
+	ErrorContext    error;
+	size_t          failed = SIZE_MAX;
+	auto const      bits   = detail::OrOfRows(version, run.first, run.last, query, error, failed);
+	assert(bits.has_value());
+	return *bits;
+}
+
+std::optional<size_t> PickWeighted(plain_table const& table, pick_query const& query, uint64_t seed, uint64_t site)
+{
+	TableVersion const& version = table.version();
+	table_def const&    def     = version_access::Def(version);
+	CheckShape(def, query, pick_policy::Weighted);
+	assert(CheckKeys(def, query).has_value());
+	row_range const run = KeyRun(version, query);
+	if (run.first == run.last)
+	{
+		return std::nullopt;
+	}
+	return detail::DrawRow(version, run.first, run.last, seed, site);
 }
 
 bridge_answer PickBridge(TableVersion const& version, pick_query const& query)

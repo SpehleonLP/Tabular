@@ -845,6 +845,18 @@ compiled the other way fails to link rather than reading another layout.
   key run has a positive finite total. `PickWeighted(version | store, table, query, seed,
   site)` lays the run's rows end to end in row order and takes the row holding the point
   `DrawUnit(Draw(seed, site)) * total`; it answers nothing only for a key with no run.
+- **Plain picks** (owner, 2026-12-06). A table qualifies as plain when evaluating it never
+  runs script, so no pick of it needs a script context. `PlainTable(version, record)` decides
+  this once, when the table is loaded, and mints a move-only `plain_table`. Today a script
+  condition column is the only thing in a table that runs script, so `PlainTable` refuses a
+  table that has one, even when every cell in it is blank, because the next load may fill one.
+  The refusal is one validation error at `{table, column}`: "is a script condition;
+  evaluating a plain table never runs script". The plain `PickBest`, `PickOr` and
+  `PickWeighted` take that `plain_table` and return plain values (`std::optional<size_t>`,
+  `uint32_t`) with no `ErrorContext`. They assert what the checked picks refuse (the
+  query's shape, NaN or an infinity in an input, a flag set or a hash or flags key that does not
+  fit 32 bits). Each shares its scan with the checked pick, so the two cannot answer
+  differently, and they allocate nothing.
 - **A pivoted flag output ORs together**, as animation's phase tables do today
   (`PipelineClosure::eval_phase_bits`). The phase table writes every flag whose band holds,
   combined with OR: each row whose keys match contributes the flag of every cell whose band

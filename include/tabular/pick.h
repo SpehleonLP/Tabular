@@ -101,6 +101,16 @@ private:
 // at {table name, column name} for the column whose evaluation would run script.
 std::optional<plain_table> PlainTable(counted_ptr<TableVersion const>&& version, load_record& record);
 
+// The checked picks' answers, for a table whose evaluation never runs script. The query must
+// match the table's shape, and its keys and inputs must be values the checked
+// pick would accept: no NaN for a ranged input, no infinity for a cyclic one,
+// flag sets and hash or flag keys that fit 32 bits widened without sign. All of
+// it is asserted, as PickBridge asserts it, because a host reads them off its
+// own state. They allocate nothing.
+std::optional<size_t> PickBest(plain_table const& table, pick_query const& query);
+uint32_t              PickOr(plain_table const& table, pick_query const& query);
+std::optional<size_t> PickWeighted(plain_table const& table, pick_query const& query, uint64_t seed, uint64_t site);
+
 }
 
 #endif // TABULAR_PICK_H
