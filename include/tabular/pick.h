@@ -97,8 +97,10 @@ private:
 	counted_ptr<TableVersion const> _version;
 };
 
-// The version as a plain table, or empty with one validation Error in record
-// at {table name, column name} for the column whose evaluation would run script.
+// The version as a plain table, or empty with validation Errors in record: one
+// at {table name, column name} for the column whose evaluation would run script,
+// and one at {table name} for a table with a fall-through key and more keys than
+// a plain pick retries on the stack (16), since a plain pick allocates nothing.
 std::optional<plain_table> PlainTable(counted_ptr<TableVersion const>&& version, load_record& record);
 
 // The checked picks' answers, for a table whose evaluation never runs script. The query must

@@ -58,6 +58,11 @@ inline bool IsFallThroughKey(table_def const& def, uint32_t column)
 // the commands-and-messages spec).
 inline constexpr size_t kMaxFallThroughKeys = 8;
 
+// The most keys a pick retries a fall-through with on the stack. A checked pick
+// of a wider table grows a buffer for the retry; PlainTable refuses one, so a
+// plain pick never allocates.
+inline constexpr size_t kMaxInlineKeys = 16;
+
 // A table's fall-through keys, as indices among its keys, in the order they
 // give way in (the first is the lowest bit of the retry count): key order,
 // except an override's in a step, which is its own keys and then its base's,

@@ -856,7 +856,10 @@ compiled the other way fails to link rather than reading another layout.
   `uint32_t`) with no `ErrorContext`. They assert what the checked picks refuse (the
   query's shape, NaN or an infinity in an input, a flag set or a hash or flags key that does not
   fit 32 bits). Each shares its scan with the checked pick, so the two cannot answer
-  differently, and they allocate nothing.
+  differently, and they allocate nothing. A pick retries a fall-through key on the stack for
+  up to 16 keys, and a checked pick of a wider table allocates for the retry, so
+  `PlainTable` also refuses a table with a fall-through key and more than 16 keys, at
+  `{table}`.
 - **A pivoted flag output ORs together**, as animation's phase tables do today
   (`PipelineClosure::eval_phase_bits`). The phase table writes every flag whose band holds,
   combined with OR: each row whose keys match contributes the flag of every cell whose band

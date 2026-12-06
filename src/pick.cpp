@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -96,13 +97,12 @@ row_range KeyRun(TableVersion const& version, pick_query const& query)
 		return row_range{0, version.RowCount()};
 	}
 	fall_through_keys const fall = FallThroughKeysOf(def);
-	// The retry's keys, on the stack for any table of up to kInlineKeys keys:
+	// The retry's keys, on the stack for any table of up to kMaxInlineKeys keys:
 	// a pick allocates nothing for the fall-through, as a step does not.
-	constexpr size_t           kInlineKeys = 16;
-	std::array<cell, kInlineKeys> inlineKeys;
-	std::vector<cell>          wideKeys;
-	std::span<cell>            scratch(inlineKeys.data(), std::min(query.keys.size(), kInlineKeys));
-	if (fall.count != 0 && query.keys.size() > kInlineKeys)
+	std::array<cell, kMaxInlineKeys> inlineKeys;
+	std::vector<cell>                wideKeys;
+	std::span<cell>                  scratch(inlineKeys.data(), std::min(query.keys.size(), kMaxInlineKeys));
+	if (fall.count != 0 && query.keys.size() > kMaxInlineKeys)
 	{
 		wideKeys.resize(query.keys.size());
 		scratch = wideKeys;
@@ -669,15 +669,27 @@ std::optional<plain_table> PlainTable(counted_ptr<TableVersion const>&& version,
 	// By column, not by cell: a condition column whose cells are all blank today
 	// is refused too, since the next load may fill it and a holder keeps the schema.
 	// relation.cpp refuses a second condition column, so this records at most one.
-	table_def const& def = version->definition();
+	table_def const& def     = version->definition();
+	bool             refused = false;
 	for (column_def const& column : def.columns)
 	{
 		if (column.type == column_type::Condition)
 		{
-			Refuse(record.validation, {def.name, column.name},
+			refused = !Refuse(record.validation, {def.name, column.name},
 				"is a script condition; evaluating a plain table never runs script");
-			return std::nullopt;
 		}
+	}
+	// A plain pick allocates nothing, and KeyRun retries a fall-through on the
+	// stack only up to kMaxInlineKeys keys.
+	if (FallThroughKeysOf(def).count != 0 && def.key_count > kMaxInlineKeys)
+	{
+		refused = !Refuse(record.validation, {def.name}, "has " + std::to_string(def.key_count)
+			+ " keys and a fall-through key; a plain pick retries a fall-through on the stack, which holds "
+			+ std::to_string(kMaxInlineKeys) + " keys");
+	}
+	if (refused)
+	{
+		return std::nullopt;
 	}
 	return plain_table(std::move(version));
 }
