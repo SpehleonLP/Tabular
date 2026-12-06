@@ -601,6 +601,34 @@ bridge_answer PickBridge(TableVersion const& version, pick_query const& query)
 	return answer;
 }
 
+plain_table::plain_table(counted_ptr<TableVersion const>&& version) :
+	_version(std::move(version))
+{
+}
+
+TableVersion const& plain_table::version() const
+{
+	return *_version;
+}
+
+std::optional<plain_table> PlainTable(counted_ptr<TableVersion const>&& version, load_record& record)
+{
+	// By column, not by cell: a condition column whose cells are all blank today
+	// is refused too, since the next load may fill it and a holder keeps the schema.
+	// relation.cpp refuses a second condition column, so this records at most one.
+	table_def const& def = version->definition();
+	for (column_def const& column : def.columns)
+	{
+		if (column.type == column_type::Condition)
+		{
+			Refuse(record.validation, {def.name, column.name},
+				"is a script condition; evaluating a plain table never runs script");
+			return std::nullopt;
+		}
+	}
+	return plain_table(std::move(version));
+}
+
 tl::expected<std::optional<size_t>, ErrorContext> PickWeighted(relation_store const& store, uint32_t table,
 	pick_query const& query, uint64_t seed, uint64_t site)
 {

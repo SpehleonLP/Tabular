@@ -80,6 +80,27 @@ struct bridge_answer
 // nothing.
 bridge_answer PickBridge(TableVersion const& version, pick_query const& query);
 
+// A table version whose evaluation never runs script, so a pick needs no script
+// context: it has no condition column, the only part of a table that calls one.
+// Only PlainTable mints one. Move-only: a copy would be a hidden AddRef.
+class plain_table
+{
+public:
+	plain_table(plain_table&&) = default;
+	plain_table& operator=(plain_table&&) = default;
+	plain_table(plain_table const&) = delete;
+	plain_table& operator=(plain_table const&) = delete;
+	TableVersion const& version() const;
+private:
+	friend std::optional<plain_table> PlainTable(counted_ptr<TableVersion const>&& version, load_record& record);
+	explicit plain_table(counted_ptr<TableVersion const>&& version);
+	counted_ptr<TableVersion const> _version;
+};
+
+// The version as a plain table, or empty with one validation Error in record
+// at {table name, column name} for the column whose evaluation would run script.
+std::optional<plain_table> PlainTable(counted_ptr<TableVersion const>&& version, load_record& record);
+
 }
 
 #endif // TABULAR_PICK_H
