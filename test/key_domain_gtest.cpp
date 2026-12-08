@@ -319,8 +319,10 @@ TEST(DomainTotality, AMemberWithNoRunIsRefusedNamingItsKey)
 
 TEST(DomainTotality, ARunOutsideTheDomainIsAnOrphanReportedAndNotChecked)
 {
-	relation_store        store = StoreFrom(kMembers);
+	// Declared before the store: the store's destructor releases the probe, and the
+	// probe writes through this pointer, so the counter must outlive the store.
 	int                   released = 0;
+	relation_store        store = StoreFrom(kMembers);
 	std::vector<run_note> report;
 	// Key 3 is no member; its only row is scripted, so it would not be total.
 	auto loaded = LoadLookup(store, {{1, 0, closure{}, 10}, {2, 0, closure{}, 20}, {3, 0, MakeProbe(5, &released), 30}},
@@ -695,8 +697,8 @@ TEST(MutableBest, AMutableBestTableIsPickedThroughAVersion)
 
 TEST(MutableBest, AnInsertThatLeavesARunNotTotalIsRefusedAndReleased)
 {
-	relation_store store    = RulesStore();
 	int            released = 0;
+	relation_store store    = RulesStore();
 	EXPECT_FALSE(InsertRule(store, 1, 5, 1, 0.0f, 1.0f, MakeProbe(0, &released), 51));
 	EXPECT_EQ(released, 1);
 	EXPECT_FALSE(InsertRule(store, 1, 5, 0, 0.0f, 0.5f, closure{}, 50));
@@ -778,8 +780,8 @@ TEST(MutableBest, AnOwnersInsertsAreTriedInTheOrderTheyWereInserted)
 
 TEST(MutableBest, ManyInsertsWithOneKeyKeepTheirInsertionOrder)
 {
-	relation_store store    = RulesStore();
 	int            released = 0;
+	relation_store store    = RulesStore();
 	ASSERT_TRUE(InsertRule(store, 1, 5, 0, 0.0f, 1.0f, closure{}, 0));
 	// Scripted, so none closes a list and none is dead.
 	for (int64_t i = 1; i <= 20; ++i)
