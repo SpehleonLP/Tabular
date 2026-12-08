@@ -469,10 +469,11 @@ and answers null, after asking every input. A `resolve` the machine needs and a 
 refusal releases those already returned. Every input is a getter's: Tabular has no message concept (see Messages). Emitted commands are not handed to the host but returned (P12; built 2026-10-19,
 commands-and-messages spec Part 2): `Step` and `Rebind` return a `std::span<emitted const>`,
 and `instance::Emitted()` is the same span for the last run, which is how creation's commands
-are read. An `emitted` is `{list, table, column, row, command}`: the list the clause is in (so a host tells
+are read. An `emitted` is `{list, table, column, row, command, clause}`: the list the clause is in (so a host tells
 an exit's abort from an entry's start), its table, the clause's emit column and the picked row
 (as `LoadIndexOf` takes it, so a host that resolved every cell at its load finds it by index),
-and the row's command, a view into the version the binding that ran the clause holds. The span is valid until the instance next runs,
+the row's command, a view into the version the binding that ran the clause holds, and the
+clause's place in its list (see Reload). The span is valid until the instance next runs,
 is moved or destroyed; a rebind's exit commands view the old binding's versions, so the
 instance keeps the old binding until its next run. The buffer behind it holds one entry per
 clause that can emit, across every list, sized when the instance is created (and again by a
@@ -704,7 +705,11 @@ path of its own:
    converting it would be arithmetic the machine never wrote. A column no longer declared is
    dropped. Every buffer is sized for the new binding (a step after a rebind allocates nothing,
    tested), the report-once memory is cleared, since a new binding is a new set of clauses and
-   rows, and every clause answers `NotRun`.
+   rows, and every clause answers `NotRun`. **The migration reports what it did**, when the host
+   passes a `migration`: per new column, `kept` (1 when it kept an old column's value, 0 when it
+   took its initial value), and per old column, `carried` (1 when a new column kept its value, 0
+   when it was dropped or reset). It is the rule's own answer, not a comparison of values: an
+   exit's write to an int column changes the value and the column is still kept (tested).
 3. **Entering again, under the new binding.** Every input is read with the new getters, the new
    `entry` list runs against the migrated state, next becomes current, and what entry emitted
    follows exit's in the results. The `create` list does not run: the instance is not new. Afterwards only the new
@@ -716,6 +721,16 @@ Afterwards an input the old machine also had, with the same name and type, keeps
 value, so the next step crosses from the last value a step read. An input new to the machine,
 retyped, or one with no previous value yet, takes the value read at the rebind, as at creation.
 Previous values are raw, so a changed range is applied by the clamp where they are used.
+
+**Which of a reload's commands leave or enter a state** is the host's to decide, from two exact
+facts, since exit and entry run whole on a reload. Each `emitted` names its clause's place in its
+list, and `Machine::EnteredOn(list, clause)` names the hash columns whose change runs that entry or
+exit clause on a step (the ones its group keys on as `state.<col>`, or every hash column for a
+group keyed on none; Step item 5). An exit command whose old clause is entered on a column that was
+not `carried` leaves a state, and an entry command whose new clause is entered on a column that was
+not `kept` enters one, as a new object would; any other is a state that goes on running. An int or
+a double column is data, not a state: its reset enters nothing, as its change on a step enters
+nothing.
 
 `Rebind` cannot be refused, and returns the span of what exit emitted, then entry. Everything a binding reads, it holds (its
 `Machine` and the versions that machine was proved against). Migration always lands on a valid

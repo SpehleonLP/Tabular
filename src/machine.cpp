@@ -1734,6 +1734,17 @@ bool Machine::Stale(relation_store const& store) const
 	return false;
 }
 
+std::span<uint32_t const> Machine::EnteredOn(trigger list, uint32_t clause) const
+{
+	auto const& clauses = _data->def.lists[size_t(list)];
+	if ((list != trigger::Entry && list != trigger::Exit) || clause >= clauses.size())
+	{
+		return {};
+	}
+	immutable_array<uint32_t> const& columns = clauses[clause].enteredOn;
+	return std::span<uint32_t const>(columns.begin(), columns.size());
+}
+
 counted_ptr<Machine const> Prepare(create_machine const& definition, relation_store const& store,
 	std::vector<run_note>* report, load_record& record)
 {

@@ -1064,7 +1064,7 @@ void Emit(instance& subject, trigger list, bool staying = false)
 		table_rows const& rows = version_access::Rows(*machine.lists[size_t(list)][i].version);
 		std::string const& command = rows.commands[size_t(answer.row) * rows.commandCount + rows.slot[clauses[i].emit]];
 		assert(count < results.size() && "more clauses emitted than Bind counted");
-		results[count++] = emitted{list, clauses[i].table, clauses[i].emit, size_t(answer.row), command};
+		results[count++] = emitted{list, clauses[i].table, clauses[i].emit, size_t(answer.row), command, uint32_t(i)};
 	}
 }
 
@@ -1113,12 +1113,12 @@ void ReadStill(instance& subject, void const* self)
 	AdvancePrevious(subject);
 }
 
-// The value a new state column takes from the old columns: the old column of
-// its name, while that has the same type and, for a hash, its value is still
-// a member; otherwise its initial value. Converting an int to a double, or the
-// reverse, would be arithmetic the machine never wrote, so a type change
-// resets.
-cell Migrated(detail::state_column const& to, std::span<detail::state_column const> from, std::span<cell const> values)
+// The old column whose value a new state column keeps: the old column of its
+// name, while that has the same type and, for a hash, its value is still a
+// member; SIZE_MAX when it takes its initial value instead. Converting an int to
+// a double, or the reverse, would be arithmetic the machine never wrote, so a
+// type change resets.
+size_t MigratedFrom(detail::state_column const& to, std::span<detail::state_column const> from, std::span<cell const> values)
 {
 	for (size_t s = 0; s < from.size(); ++s)
 	{
@@ -1128,15 +1128,15 @@ cell Migrated(detail::state_column const& to, std::span<detail::state_column con
 		}
 		if (from[s].type != to.type)
 		{
-			return to.initial;
+			return SIZE_MAX;
 		}
 		if (to.type == column_type::Hash && !std::binary_search(to.members.begin(), to.members.end(), values[s].i))
 		{
-			return to.initial;
+			return SIZE_MAX;
 		}
-		return values[s];
+		return s;
 	}
-	return to.initial;
+	return SIZE_MAX;
 }
 
 // Leaves the current state for good, as a rebind's first half and Close do:
@@ -1398,7 +1398,8 @@ bool Changed(instance const& subject)
 	return false;
 }
 
-std::span<emitted const> Rebind(instance& subject, Binding const& binding, void const* self, uint64_t seed)
+std::span<emitted const> Rebind(instance& subject, Binding const& binding, void const* self, uint64_t seed,
+	migration const& out)
 {
 	assert(instance_access::BindingOf(subject) && "a moved-from instance is rebound: caller misuse");
 	// Both bindings live to the end: holding fresh keeps a rebind onto the
@@ -1423,12 +1424,26 @@ std::span<emitted const> Rebind(instance& subject, Binding const& binding, void 
 	std::vector<cell> const history(instance_access::Previous(subject).begin(), instance_access::Previous(subject).end());
 	Leave(subject, self, seed);
 
-	// Migration by name, from the state exit left.
+	// Migration by name, from the state exit left. Which columns were kept is
+	// the migration's own decision, so it is reported from here, never inferred
+	// from values: an exit may write an int column and still have it kept.
+	assert((out.kept.empty() || out.kept.size() == to.state.size()) && "migration::kept is sized as the new state");
+	assert((out.carried.empty() || out.carried.size() == from.state.size()) && "migration::carried is sized as the old state");
+	std::fill(out.carried.begin(), out.carried.end(), uint8_t(0));
 	shared_array<cell> migrated(to.state.size());
 	for (uint32_t s = 0; s < to.state.size(); ++s)
 	{
-		migrated[s] = Migrated(to.state[s], std::span<detail::state_column const>(from.state.begin(), from.state.size()),
+		size_t const kept = MigratedFrom(to.state[s], std::span<detail::state_column const>(from.state.begin(), from.state.size()),
 			std::span<cell const>(current.begin(), current.size()));
+		migrated[s] = kept == SIZE_MAX ? to.state[s].initial : current[kept];
+		if (!out.kept.empty())
+		{
+			out.kept[s] = kept != SIZE_MAX;
+		}
+		if (kept != SIZE_MAX && !out.carried.empty())
+		{
+			out.carried[kept] = 1;
+		}
 	}
 	std::vector<std::optional<cell>> carried;
 	carried.reserve(to.inputs.size());

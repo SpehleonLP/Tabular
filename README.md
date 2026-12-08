@@ -266,7 +266,7 @@ An `instance` is composited into the host object (never `new`ed) and is move-onl
 - `CreateInstance(binding, id, seed, self)` runs `create` then `entry`; its commands are in `Emitted()`.
 - `Step(instance, self, seed)` reads the inputs, runs `step`, then `bridge`, `exit` and `entry` when a hash state column changed, and returns a `span<emitted const>` (exit, bridge, step, entry, each in clause order). A clause that cannot answer holds; `Answer(list, clause)` says what each did (`clause_outcome`).
 - `WouldRepeat` / `SkipIfRepeats` let a host leave out a step that would change and emit nothing.
-- `Rebind(instance, newBinding, self, seed)` is hot reload: old exit, migration by name, new entry. It returns exit's commands then entry's, and holds the old binding until the instance's next run.
+- `Rebind(instance, newBinding, self, seed)` is hot reload: old exit, migration by name, new entry. It returns exit's commands then entry's, and holds the old binding until the instance's next run. An optional `migration` receives which columns were kept; with each command's `clause` and `Machine::EnteredOn(list, clause)` a host tells the commands that leave or enter a state from those of a state that goes on running.
 - `Close(instance, self, seed)` runs the exit list when the host object leaves, and returns its commands.
 - Edges compare against each input's previous value (`Edges` in the spec).
 

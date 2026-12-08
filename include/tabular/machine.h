@@ -151,6 +151,14 @@ public:
 	// was prepared against.
 	bool Stale(relation_store const& store) const;
 
+	// The hash state columns (by place in the machine's state) whose change
+	// runs clause `clause` of the entry or exit list on a step: the ones its
+	// group keys on as state.<col>, or every hash column for a group that keys
+	// on none (docs/definition.md, "Step" item 5). Sorted, distinct; empty for
+	// the other lists. A host that rebinds asks it which of a reload's entry and
+	// exit commands enter or leave a state the migration reset.
+	std::span<uint32_t const> EnteredOn(trigger list, uint32_t clause) const;
+
 	void AddRef() const { _refs.fetch_add(1, std::memory_order_relaxed); }
 	void Release() const;
 

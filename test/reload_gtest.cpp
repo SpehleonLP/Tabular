@@ -514,6 +514,90 @@ TEST(MachineRebind, ATypeChangeResetsIncludingIntToDoubleAndBack)
 	EXPECT_EQ(mover.State(2).i, 7) << "a double that became an int is reset, not truncated";
 }
 
+// The migration says which columns it kept by its own rule (same name, same
+// type, a hash still a member), never by comparing values, so a host knows
+// which states a reload left and entered: the old exit writes level, and level
+// is still kept.
+TEST(MachineRebind, TheMigrationReportsEachColumnKeptByItsRuleNotByItsValue)
+{
+	auto w = Mover();
+	counted_ptr<Binding const> v1 = w->Bound("v1");
+	ASSERT_TRUE(v1);
+	host_object host;
+	instance mover = Created(*v1, 3, 0, &host);
+	Stepped(mover, &host, 1, Message("to_b"));
+	ASSERT_EQ(mover.State(1).i, 2);
+
+	std::string const v2source = Replace(Quiet(kMover), "(state speed double (initial 1.5))", "(state speed int (initial 7))");
+	counted_ptr<Binding const> v2 = w->Bound("v2", v2source);
+	ASSERT_TRUE(v2);
+	std::vector<uint8_t> kept(3, 9);
+	std::vector<uint8_t> carried(3, 9);
+	Rebind(mover, *v2, &host, 2, migration{kept, carried});
+	EXPECT_EQ(mover.State(1).i, 20) << "the old exit wrote level";
+	EXPECT_EQ(kept, (std::vector<uint8_t>{1, 1, 0})) << "mode, level (changed by exit, still kept), speed (retyped)";
+	EXPECT_EQ(carried, (std::vector<uint8_t>{1, 1, 0}));
+}
+
+TEST(MachineRebind, TheMigrationReportsAGoneColumnAndAGoneMemberAsNotCarriedAndANewColumnAsNotKept)
+{
+	auto w = Mover();
+	counted_ptr<Binding const> v1 = w->Bound("v1");
+	ASSERT_TRUE(v1);
+	host_object host;
+	instance mover = Created(*v1, 3, 0, &host);
+	Stepped(mover, &host, 1, Message("to_c"));
+
+	// Old: mode, level, speed. New: speed, mood (added), mode (c is no longer a member).
+	std::string v2source = Replace(Quiet(kMover),
+		"  (state mode hash (members a b c) (initial a))\n"
+		"  (state level int (initial 5))\n"
+		"  (state speed double (initial 1.5))\n",
+		"  (state speed double (initial 9))\n"
+		"  (state mood hash (members calm cross) (initial cross))\n"
+		"  (state mode hash (members a b) (initial a))\n");
+	w->Load(MoverStep, "mode, message, next\na, , a\nb, , b\na, to_b, b\n");
+	counted_ptr<Binding const> v2 = w->Bound("v2", v2source);
+	ASSERT_TRUE(v2);
+	std::vector<uint8_t> kept(3, 9);
+	std::vector<uint8_t> carried(3, 9);
+	Rebind(mover, *v2, &host, 2, migration{kept, carried});
+	EXPECT_EQ(kept, (std::vector<uint8_t>{1, 0, 0})) << "speed kept; mood new; mode's c gone";
+	EXPECT_EQ(carried, (std::vector<uint8_t>{0, 0, 1})) << "mode reset, level dropped, speed kept";
+}
+
+// Each command names its clause's place in its list, and EnteredOn the hash
+// columns whose change runs an entry or exit clause: the ones it keys on as
+// state.<col>, or every hash column for one keyed on none.
+TEST(MachineRebind, EachCommandNamesItsClauseAndEnteredOnNamesItsColumns)
+{
+	auto w = Mover();
+	std::string source = Replace(kMover, "  (state level int (initial 5))\n",
+		"  (state level int (initial 5))\n  (state mood hash (members calm cross) (initial calm))\n");
+	source = Replace(source, "entry,m_enter,mode=state.mode,,level=lv speed=sp,command,\n",
+		"entry,m_enter,mode=state.mode,,level=lv speed=sp,command,\nentry,m_enter,mode=input.message,,,command,\n");
+	counted_ptr<Binding const> v1 = w->Bound("v1", source);
+	ASSERT_TRUE(v1);
+	host_object host;
+	host.event = Hash("b");
+	instance created = CreateInstance(*v1, 3, 0, &host);
+	std::span<emitted const> const results = created.Emitted();
+	ASSERT_EQ(results.size(), 2u);
+	EXPECT_EQ(results[0].clause, 0u);
+	EXPECT_EQ(results[0].command, "((enter a))");
+	EXPECT_EQ(results[1].clause, 1u);
+	EXPECT_EQ(results[1].command, "((enter b))");
+
+	// State: mode 0, level 1, mood 2, speed 3.
+	Machine const& machine = v1->machine();
+	auto const columns = [](std::span<uint32_t const> on) { return std::vector<uint32_t>(on.begin(), on.end()); };
+	EXPECT_EQ(columns(machine.EnteredOn(trigger::Entry, 0)), (std::vector<uint32_t>{0}));
+	EXPECT_EQ(columns(machine.EnteredOn(trigger::Entry, 1)), (std::vector<uint32_t>{0, 2})) << "keyed on no state column";
+	EXPECT_EQ(columns(machine.EnteredOn(trigger::Exit, 0)), (std::vector<uint32_t>{0}));
+	EXPECT_TRUE(machine.EnteredOn(trigger::Step, 0).empty());
+	EXPECT_TRUE(machine.EnteredOn(trigger::Entry, 2).empty()) << "no such clause";
+}
+
 TEST(MachineRebind, AfterRebindOnlyTheNewEntryHasAnswered)
 {
 	auto w = Mover();

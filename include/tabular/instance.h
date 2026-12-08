@@ -60,8 +60,9 @@ struct host_binding
 };
 
 // One command a run emitted: the list the clause is in, its table, its emit
-// column, the picked row (as LoadIndexOf takes it) and the row's command, a view
-// into the version the binding that ran the clause holds. Tabular does not
+// column, the picked row (as LoadIndexOf takes it), the row's command, a view
+// into the version the binding that ran the clause holds, and the clause's
+// place in its list (as Machine::EnteredOn takes it). Tabular does not
 // interpret it.
 struct emitted
 {
@@ -70,6 +71,7 @@ struct emitted
 	uint32_t         column = 0;   // the clause's emit column
 	size_t           row    = 0;   // the picked row of the version, as LoadIndexOf takes it
 	std::string_view command;
+	uint32_t         clause = 0;   // its place in list, of the machine of the binding that ran it
 };
 
 struct binding_access;
@@ -394,12 +396,27 @@ bool WouldRepeat(instance const& subject, void const* self);
 // a Step would have left them. On false changes nothing.
 bool SkipIfRepeats(instance& subject, void const* self);
 
+// What a Rebind's migration did with each state column, for a host that must
+// know which states were left and entered. Either span may be empty, and is then
+// not written; otherwise it is sized as its machine's state. kept[s] is 1 when
+// the new machine's column s kept an old column's value and 0 when it took its
+// initial value; carried[s] is 1 when the old machine's column s was kept by a
+// new column and 0 when it was dropped or reset. Rules: docs/definition.md,
+// "Reload".
+struct migration
+{
+	std::span<uint8_t> kept;      // per new state column
+	std::span<uint8_t> carried;   // per old state column
+};
+
 // Moves subject onto binding (a reload): runs the old exit, migrates state by
 // name, runs the new entry, and returns exit's commands then entry's. Cannot be
 // refused; allocates. The exit commands view the old binding's versions, so
 // subject holds the old binding until its next run (see Emitted()). self and
-// seed are as for Step. Rules: docs/definition.md, "Reload".
-std::span<emitted const> Rebind(instance& subject, Binding const& binding, void const* self, uint64_t seed);
+// seed are as for Step; out, when given, says which columns were kept. Rules:
+// docs/definition.md, "Reload".
+std::span<emitted const> Rebind(instance& subject, Binding const& binding, void const* self, uint64_t seed,
+	migration const& out = {});
 
 // Ends subject's run: runs the exit list under subject's own binding, crossing no
 // edge, and returns its commands (the same span as Emitted()). Cannot be
