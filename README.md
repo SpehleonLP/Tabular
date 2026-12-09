@@ -1,5 +1,7 @@
 # Tabular
 
+Writing a .tabular file: `../../src/TableHost/authoring.md` (from the engine repo: `src/TableHost/authoring.md`)
+
 Tabular is a small relational store plus a compiler for table-driven state machines. Game data and behaviour live in typed tables, usually authored in `.tabular` files: bracket declarations with CSV rows beneath. A *machine* is a fixed query over those tables. It is proved total and conflict-free once, when it is prepared. After that, each instance steps it with no allocation, no name lookups and no generator state.
 
 The core (`relation.cpp`) depends only on the standard library and Spehleon/lib's `Errors` and `Support`. The file reader and the CSV front end add only Tabular's own parsers. Every load (`BuildSchema`, `Load`, `LoadGrid`, `LoadCsv`, `ReadDocument`, `CheckMachine`, `Prepare`, `Bind`) fills the caller's `load_record` and answers success: a refusal is an entry that names the section, line and path segment at fault, and a load reports every fault it can read past. A script's run-time failure (a condition that cannot answer, a getter, a pick's bad input, an `Insert`) is a `tl::expected<T, ErrorContext>` or reaches `host_binding::report`. A caller's wrong call, such as an index out of range, asserts.
