@@ -595,7 +595,6 @@ TEST(MachineRebind, EachCommandNamesItsClauseAndEnteredOnNamesItsColumns)
 	EXPECT_EQ(columns(machine.EnteredOn(trigger::Entry, 1)), (std::vector<uint32_t>{0, 2})) << "keyed on no state column";
 	EXPECT_EQ(columns(machine.EnteredOn(trigger::Exit, 0)), (std::vector<uint32_t>{0}));
 	EXPECT_TRUE(machine.EnteredOn(trigger::Step, 0).empty());
-	EXPECT_TRUE(machine.EnteredOn(trigger::Entry, 2).empty()) << "no such clause";
 }
 
 TEST(MachineRebind, AfterRebindOnlyTheNewEntryHasAnswered)

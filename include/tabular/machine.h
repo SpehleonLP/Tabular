@@ -155,7 +155,7 @@ public:
 	// runs clause `clause` of the entry or exit list on a step: the ones its
 	// group keys on as state.<col>, or every hash column for a group that keys
 	// on none (docs/definition.md, "Step" item 5). Sorted, distinct; empty for
-	// the other lists. A host that rebinds asks it which of a reload's entry and
+	// the other lists. clause is one of the list's (asserted). A host that rebinds asks it which of a reload's entry and
 	// exit commands enter or leave a state the migration reset.
 	std::span<uint32_t const> EnteredOn(trigger list, uint32_t clause) const;
 

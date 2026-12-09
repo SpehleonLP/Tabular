@@ -1736,11 +1736,13 @@ bool Machine::Stale(relation_store const& store) const
 
 std::span<uint32_t const> Machine::EnteredOn(trigger list, uint32_t clause) const
 {
-	auto const& clauses = _data->def.lists[size_t(list)];
-	if ((list != trigger::Entry && list != trigger::Exit) || clause >= clauses.size())
+	if (list != trigger::Entry && list != trigger::Exit)
 	{
 		return {};
 	}
+	// The caller's own emitted piece names the clause, so one out of range is the caller's defect.
+	auto const& clauses = _data->def.lists[size_t(list)];
+	assert(clause < clauses.size());
 	immutable_array<uint32_t> const& columns = clauses[clause].enteredOn;
 	return std::span<uint32_t const>(columns.begin(), columns.size());
 }
