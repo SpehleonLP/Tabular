@@ -1214,7 +1214,7 @@ changed through the table's generation counter (see Generation).
    `>key?` for fall-through, `^edge`, `name: type`, a band or ranking flags column named for its
    input, a last command cell the suffix, see Suffix), and its bracket takes
    `(input name type [lo..hi] [cyclic])`, `(pick none|best|all)`, `(pick or col)`,
-   `(pick weighted col)`, `(order cols.. [unique])`, `(domain key ..)` (see Key domains) and
+   `(pick weighted col)`, `(pick bridge [wait col])`, `(order cols.. [unique])`, `(domain key ..)` (see Key domains) and
    `(pivot headers cells[: type])`; types are hash, flags, int,
    double, condition, command, vec2, string, band. `[grid g (rows r type) (columns c type) (cells type)]`
    is a grid. `[machine ..]` declares state and inputs, and its CSV body is the clauses. A CSV body
