@@ -11,6 +11,7 @@ struct split
 {
 	load_record          record;
 	std::vector<section> sections;
+	std::optional<script_cut> script;
 
 	bool read = false;
 
@@ -23,7 +24,7 @@ struct split
 split Split(std::string_view text)
 {
 	split out;
-	out.read = SplitSections(text, out.record, out.sections);
+	out.read = SplitSections(text, out.record, out.sections, out.script);
 	return out;
 }
 
@@ -214,4 +215,55 @@ TEST(DocumentSections, AFileEndingInsideAQuoteIsRefusedNamingTheQuotesLine)
 	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
 	EXPECT_EQ(sections.record.reading[0].line, 3u) << sections.text();
 	EXPECT_TRUE(sections.sections.empty()) << "the section whose body cannot be read is left out";
+}
+
+TEST(DocumentSections, TheScriptMarkerEndsTheFileFormat)
+{
+	std::string_view const text =
+		"[table a (key k hash)]\n"   // 1
+		"k\n"                        // 2
+		"x\n"                        // 3
+		"--- script --- \t\n"       // 4: blanks may follow
+		"[table b (key k hash)]\n"   // 5: AngelScript now, never a bracket
+		"\"never closed\n"          // 6: nor a CSV quote
+		"int f() { return 1; }\n";   // 7
+	auto sections = Split(text);
+	ASSERT_TRUE(sections.ok()) << sections.text();
+	ASSERT_EQ(sections.size(), 1u);
+	EXPECT_EQ(sections[0].body, "k\nx\n");
+	ASSERT_TRUE(sections.script.has_value());
+	EXPECT_EQ(sections.script->first_line, 5u);
+	EXPECT_EQ(sections.script->text, "[table b (key k hash)]\n\"never closed\nint f() { return 1; }\n");
+}
+
+TEST(DocumentSections, OnlyTheExactLineIsTheMarker)
+{
+	for (std::string_view const notMarker : {" --- script ---", "--- script --- x", "--- scripts ---", "-- script ---"})
+	{
+		std::string const text = std::string("[table a (key k hash)]\nk\n") + std::string(notMarker) + "\n";
+		auto sections = Split(text);
+		EXPECT_FALSE(sections.script.has_value()) << notMarker;
+	}
+	auto atEnd = Split("[table a (key k hash)]\nk\n--- script ---");
+	ASSERT_TRUE(atEnd.script.has_value()) << "no newline after the marker";
+	EXPECT_TRUE(atEnd.script->text.empty());
+	EXPECT_EQ(atEnd.script->first_line, 4u);
+	EXPECT_FALSE(Split("[table a (key k hash)]\nk\n").script.has_value());
+}
+
+TEST(DocumentSections, ASecondScriptMarkerIsAnErrorAtItsLine)
+{
+	auto sections = Split(
+		"[table a (key k hash)]\n"   // 1
+		"--- script ---\n"           // 2
+		"int f() { return 1; }\n"    // 3
+		"--- script ---\n"           // 4
+		"int g() { return 1; }\n");  // 5
+	EXPECT_FALSE(sections.ok());
+	ASSERT_EQ(sections.record.reading.size(), 1u) << sections.text();
+	EXPECT_EQ(sections.record.reading[0].line, 4u) << sections.text();
+	EXPECT_NE(sections.text().find("second '--- script ---'"), std::string::npos) << sections.text();
+	EXPECT_NE(sections.text().find("line 2"), std::string::npos) << sections.text();
+	ASSERT_TRUE(sections.script.has_value());
+	EXPECT_EQ(sections.script->text, "int f() { return 1; }\n") << "the script ends before the second marker";
 }

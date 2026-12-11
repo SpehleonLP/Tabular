@@ -39,6 +39,15 @@ std::span<host_section const> schema_document::host_sections() const
 	return storage->hosts;
 }
 
+std::optional<script_section> schema_document::script() const
+{
+	if (!storage)
+	{
+		return std::nullopt;
+	}
+	return storage->script;
+}
+
 namespace
 {
 
@@ -130,7 +139,12 @@ std::optional<schema_document> ReadDocument(std::string_view text, load_record& 
 	held->text = std::string(text);
 
 	std::vector<detail::section> sections;
-	bool ok = detail::SplitSections(held->text, record, sections);
+	std::optional<detail::script_cut> script;
+	bool ok = detail::SplitSections(held->text, record, sections, script);
+	if (script)
+	{
+		held->script = script_section{script->text, script->first_line};
+	}
 	ok = TakeHostSections(sections, host_heads, *held, record) && ok;
 	detail::table_set tables;
 	ok = detail::ReadTables(sections, *held, record, tables) && ok;
@@ -164,6 +178,11 @@ std::optional<schema> ReadSchema(std::string_view text, load_record& record)
 	{
 		whole = Refuse(record.validation, std::initializer_list<std::string>{},
 			"the file has rows, which a schema alone would drop; read it with ReadDocument");
+	}
+	if (document->script())
+	{
+		whole = Refuse(record.validation, std::initializer_list<std::string>{},
+			"the file has a script section, which a schema alone would drop; read it with ReadDocument");
 	}
 	if (!whole)
 	{

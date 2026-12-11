@@ -56,6 +56,8 @@ struct DocumentStorage
 	// each section's words views.
 	shared_array<host_section>     hosts;
 	shared_array<std::string_view> host_words;
+	// The text after the `--- script ---` line, when the file has one.
+	std::optional<script_section>  script;
 	// Names that had escapes in the file and so are not a view of it; a deque
 	// keeps each where it was put while the count is still unknown.
 	std::deque<std::string>        owned;

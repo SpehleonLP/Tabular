@@ -41,6 +41,15 @@ struct host_section
 	uint32_t                          body_line = 0;
 };
 
+// The text after the file's `--- script ---` line: the host's, never read by Tabular. A line
+// that is exactly `--- script ---` at column 0 (blanks may follow) ends the file's own format;
+// there is at most one, and nothing of the file's own format follows it.
+struct script_section
+{
+	std::string_view text;            // to the end of the file; may be empty
+	uint32_t         first_line = 0;  // the file line text starts on
+};
+
 // Tables, the machines that read them, and the row text of the tables, from one
 // .tabular file. The machine commands and the row text are views into the
 // document, valid while it lives; tables can be moved out into a relation_store
@@ -59,8 +68,10 @@ struct schema_document
 	std::span<section_rows const>   rows() const;
 	// The claimed sections, in file order.
 	std::span<host_section const>   host_sections() const;
+	// The file's script section, if it has one.
+	std::optional<script_section>   script() const;
 
-	std::unique_ptr<DocumentStorage> storage;   // what machines(), rows() and host_sections() view
+	std::unique_ptr<DocumentStorage> storage;   // what machines(), rows(), host_sections() and script() view
 };
 
 // A .tabular file. A line starting with `[` declares a table, a grid or a
@@ -94,8 +105,8 @@ struct schema_document
 std::optional<schema_document> ReadDocument(std::string_view text, load_record& record,
 	std::span<std::string_view const> host_heads = {});
 
-// A file of tables alone; refused when it declares machines or has rows, which a
-// schema would drop, naming ReadDocument. Entries as ReadDocument's.
+// A file of tables alone; refused when it declares machines, has rows or has a script
+// section, which a schema would drop, naming ReadDocument. Entries as ReadDocument's.
 std::optional<schema> ReadSchema(std::string_view text, load_record& record);
 
 // Every table body in the file into store under owner, in file order: LoadCsv

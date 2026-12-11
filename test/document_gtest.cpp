@@ -2093,3 +2093,34 @@ TEST(Document, EveryBlankUnrangedBandOfARowIsAnEntry)
 	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "is blank, and its input", 3)) << bad.text();
 	EXPECT_TRUE(HasErrorAtLine(bad.record, "validation", "is blank, and its input", 3)) << bad.text();
 }
+
+TEST(Document, TheScriptSectionReachesTheHostUnread)
+{
+	std::string buffer =
+		"[class Grazer]\n"            // 1
+		"[table t (order mode)]\n"    // 2
+		">mode, next\n"               // 3
+		"a,b\n"                       // 4
+		"--- script ---\n"            // 5
+		"[table u (order mode)]\n"    // 6
+		"int f() { return 1; }\n";    // 7
+	auto d = ReadDocument(buffer, "s.tabular", kHostHeads);
+	buffer.assign(buffer.size(), 'x');
+	ASSERT_TRUE(d.has_value()) << d.text();
+	auto const script = d->script();
+	ASSERT_TRUE(script.has_value());
+	EXPECT_EQ(script->first_line, 6u);
+	EXPECT_EQ(script->text, "[table u (order mode)]\nint f() { return 1; }\n") << "a view into the document's copy";
+	EXPECT_EQ(d->tables.tables().size(), 1u) << "the bracket after the marker is not a table";
+
+	auto plain = ReadDocument("[table t (order mode)]\n>mode, next\na,b\n", "p.tabular");
+	ASSERT_TRUE(plain.has_value()) << plain.text();
+	EXPECT_FALSE(plain->script().has_value());
+}
+
+TEST(Document, ASchemaRefusesAScriptSection)
+{
+	auto s = ReadSchema("[table t (pick none)]\na: int\n--- script ---\nint f() { return 1; }\n", "t.tabular");
+	ASSERT_FALSE(s.has_value());
+	EXPECT_TRUE(Mentions(FirstText(s.record), "script section")) << s.text();
+}
