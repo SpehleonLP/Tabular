@@ -1,5 +1,6 @@
 #include "document_sections.h"
 
+#include "Support/script_marker.h"
 #include "Support/strings.h"
 
 namespace tabular::detail
@@ -11,48 +12,6 @@ namespace
 bool IsBlank(char c)
 {
 	return c == ' ' || c == '\t' || c == '\r';
-}
-
-bool IsScriptMarker(std::string_view row)
-{
-	constexpr std::string_view kMarker = "--- script ---";
-	if (!row.starts_with(kMarker))
-	{
-		return false;
-	}
-	for (char const c : row.substr(kMarker.size()))
-	{
-		if (!IsBlank(c))
-		{
-			return false;
-		}
-	}
-	return true;
-}
-
-// The offset of the first marker line in text from 'from' on, and its line; npos when none.
-struct marker_at
-{
-	size_t   offset = std::string_view::npos;
-	size_t   next   = std::string_view::npos;   // where the line after it starts
-	uint32_t line   = 0;
-};
-
-marker_at FindScriptMarker(std::string_view text, size_t from, uint32_t line)
-{
-	while (from < text.size())
-	{
-		size_t const eol  = text.find('\n', from);
-		size_t const end  = eol == std::string_view::npos ? text.size() : eol;
-		size_t const next = eol == std::string_view::npos ? text.size() : eol + 1;
-		if (IsScriptMarker(text.substr(from, end - from)))
-		{
-			return {from, next, line};
-		}
-		from = next;
-		++line;
-	}
-	return {};
 }
 
 // Where a bracket line ends: the ']' that closes it, outside strings and '#' comments.
@@ -225,33 +184,23 @@ bool SplitSections(std::string_view text, load_record& record, std::vector<secti
 	bool     bodyOpen = false;
 	bool     skipping = false;
 	std::vector<std::string> openPath;   // the open section's bracket label, for an entry about its body
-	if (text.starts_with("\xEF\xBB\xBF"))
-	{
-		pos      = 3;
-		bodyFrom = 3;
-	}
 
 	// A mode change, not a nested format: the cut is made before any bracket is read, so a
-	// quote or a bracket left open above the marker is a fault of the file's own part.
+	// quote or a bracket left open above the marker is a fault of the file's own part. The
+	// script ends at a second marker, so it is never blamed for it.
+	Support::script_split const split = Support::SplitAtScriptMarker(text);
+	text = split.head;
 	script.reset();
-	if (marker_at const marker = FindScriptMarker(text, pos, line); marker.offset != std::string_view::npos)
+	if (split.script)
 	{
-		script = script_cut{text.substr(marker.next), marker.line + 1};
-		for (marker_at again = FindScriptMarker(text, marker.next, marker.line + 1);
-			again.offset != std::string_view::npos;
-			again = FindScriptMarker(text, again.next, again.line + 1))
-		{
-			// The script ends at the first of them, so it is never blamed for the marker
-			if (ok)
-			{
-				script->text = text.substr(marker.next, again.offset - marker.next);
-			}
-			PushEntry(record.reading, load_severity::Error, {}, int(again.line), 0,
-				cc("a second '--- script ---' line; the first, on line ", marker.line,
-					", began the file's only script section"));
-			ok = false;
-		}
-		text = text.substr(0, marker.offset);
+		script = script_cut{*split.script, split.markerLine + 1};
+	}
+	for (uint32_t const again : split.laterMarkers)
+	{
+		PushEntry(record.reading, load_severity::Error, {}, int(again), 0,
+			cc("a second '--- script ---' line; the first, on line ", split.markerLine,
+				", began the file's only script section"));
+		ok = false;
 	}
 
 	auto closeBody = [&](size_t end)
