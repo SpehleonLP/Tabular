@@ -383,22 +383,33 @@ struct results
 		}                                                                 \
 	} while (false)
 
-// Heap bytes make(count) leaves allocated, per object; it keeps its count
-// objects alive until measured. mallinfo counts a chunk parked in glibc's
-// per-thread cache (up to 7 per size class) as in use, so the first few
-// objects can reuse memory freed just before and look free: measuring many
-// makes that error a few chunks over count objects.
-template<typename Make>
-tl::expected<double, ErrorContext> BytesEach(size_t count, Make const& make)
+// Heap bytes make(count) leaves allocated, per object; make pushes its count
+// objects into kept, which keeps them alive until measured. mallinfo counts a
+// chunk parked in glibc's per-thread cache (up to 7 per size class) as in use,
+// so the first few objects can reuse memory freed just before and look free:
+// measuring many makes that error a few chunks over count objects.
+// mallinfo is a census of the whole process heap, so a free on another thread
+// between the two readings (a gtest shard has many) subtracts from this one:
+// the figure is the median of three rounds, which one disturbed round cannot
+// move. kept holds the last round's objects on return.
+template<typename Kept, typename Make>
+tl::expected<double, ErrorContext> BytesEach(std::vector<Kept>& kept, size_t count, Make const& make)
 {
-	std::optional<size_t> const before = HeapInUse();
-	auto made = make(count);
-	std::optional<size_t> const after = HeapInUse();
-	if (!before || !after)
+	std::array<double, 3> rounds{};
+	for (double& round : rounds)
 	{
-		return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "this platform has no heap counter, so memory is not measured"));
+		kept.clear();
+		std::optional<size_t> const before = HeapInUse();
+		make(count);
+		std::optional<size_t> const after = HeapInUse();
+		if (!before || !after)
+		{
+			return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "this platform has no heap counter, so memory is not measured"));
+		}
+		round = double(*after > *before ? *after - *before : 0) / double(count);
 	}
-	return double(*after > *before ? *after - *before : 0) / double(count);
+	std::sort(rounds.begin(), rounds.end());
+	return rounds[1];
 }
 
 tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& sizes, std::string_view label,
@@ -430,7 +441,7 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 		sizes.repeats, " runs of ", binds)));
 	std::vector<counted_ptr<Binding const>> keptBindings;
 	keptBindings.reserve(100);
-	auto bindingBytes = BytesEach(keptBindings.capacity(), [&](size_t count)
+	auto bindingBytes = BytesEach(keptBindings, keptBindings.capacity(), [&](size_t count)
 	{
 		for (size_t b = 0; b < count; ++b)
 		{
@@ -441,7 +452,6 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 				keptBindings.push_back(std::move(bound));
 			}
 		}
-		return 0;
 	});
 	keptBindings.clear();
 	if (!bindingBytes)
@@ -474,13 +484,12 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 		cc("one CreateInstance of the ", label, " (create and entry lists run), the fastest of ", sizes.repeats,
 			" runs of ", sizes.instances)));
 	instances.clear();
-	auto instanceBytes = BytesEach(sizes.instances, [&](size_t count)
+	auto instanceBytes = BytesEach(instances, sizes.instances, [&](size_t count)
 	{
 		for (size_t i = 0; i < count; ++i)
 		{
 			instances.push_back(CreateInstance(binding, i, i, &hosts[i]));
 		}
-		return 0;
 	});
 	if (!instanceBytes)
 	{
@@ -594,7 +603,7 @@ tl::expected<void, ErrorContext> MeasureBuild(results& r, budget_sizes const& si
 
 	std::vector<counted_ptr<Machine const>> keptMachines;
 	keptMachines.reserve(10);
-	auto machineBytes = BytesEach(keptMachines.capacity(), [&](size_t count)
+	auto machineBytes = BytesEach(keptMachines, keptMachines.capacity(), [&](size_t count)
 	{
 		for (size_t m = 0; m < count; ++m)
 		{
@@ -605,7 +614,6 @@ tl::expected<void, ErrorContext> MeasureBuild(results& r, budget_sizes const& si
 				keptMachines.push_back(std::move(prepared));
 			}
 		}
-		return 0;
 	});
 	keptMachines.clear();
 	if (!machineBytes)
