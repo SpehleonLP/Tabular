@@ -438,25 +438,23 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 	std::string const bindName   = cc("bind: ", label);
 	std::string const createName = cc("create an instance: ", label);
 
-	// Bind: per definition x object type.
-	size_t const binds = 200;
-	double const bindNs = Fastest(sizes.repeats, [&]()
-	{
-		for (size_t b = 0; b < binds; ++b)
-		{
-			load_record record;
-			if (!Bind(w.machine, BenchHost(), record))
-			{
-				return;
-			}
-		}
-	});
+	// Bind: per definition x object type. The probe binds first, so every bind
+	// timed or kept below binds the same machine to the same host and succeeds.
 	load_record probeRecord;
 	auto        probe = Bind(w.machine, BenchHost(), probeRecord);
 	if (!probe)
 	{
 		return tl::make_unexpected(ErrorContext(ErrorCode::InvalidArgument, FormatLoadRecord(probeRecord)));
 	}
+	size_t const binds = 200;
+	double const bindNs = Fastest(sizes.repeats, [&]()
+	{
+		for (size_t b = 0; b < binds; ++b)
+		{
+			load_record record;
+			counted_ptr<Binding const> const bound = Bind(w.machine, BenchHost(), record);
+		}
+	});
 	TABULAR_TRY(r.Add(bindName, bindNs / binds / 1000.0, cc("one Bind of the ", label, ", the fastest of ",
 		sizes.repeats, " runs of ", binds)));
 	std::vector<counted_ptr<Binding const>> keptBindings;
