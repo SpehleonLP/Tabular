@@ -388,17 +388,27 @@ struct results
 // chunk parked in glibc's per-thread cache (up to 7 per size class) as in use,
 // so the first few objects can reuse memory freed just before and look free:
 // measuring many makes that error a few chunks over count objects.
-// mallinfo is a census of the whole process heap, so a free on another thread
-// between the two readings (a gtest shard has many) subtracts from this one:
-// the figure is the median of three rounds, which one disturbed round cannot
-// move. kept holds the last round's objects on return.
+//
+// mallinfo is a census of the whole process heap, so another thread's free
+// between the two readings (a gtest shard has many threads) lowers a round,
+// and its allocation raises one. So three rounds are measured, each round's
+// objects kept alive through the later rounds: freeing them would feed the
+// next round from glibc's per-thread cache and under-read it. A round that
+// read nothing is dropped: count objects that hold heap cannot, so only a
+// free elsewhere put it there. The figure is the upper median of the rest
+// (the median of three, the larger of two), so one disturbed round cannot
+// move it and a budget, an upper bound, is never held to a low reading.
+// kept holds the last round's count objects on return.
 template<typename Kept, typename Make>
 tl::expected<double, ErrorContext> BytesEach(std::vector<Kept>& kept, size_t count, Make const& make)
 {
-	std::array<double, 3> rounds{};
-	for (double& round : rounds)
+	constexpr size_t kRounds = 3;
+	kept.clear();
+	kept.reserve(kRounds * count);
+	std::array<double, kRounds> rounds{};
+	size_t                      measured = 0;
+	for (size_t round = 0; round < kRounds; ++round)
 	{
-		kept.clear();
 		std::optional<size_t> const before = HeapInUse();
 		make(count);
 		std::optional<size_t> const after = HeapInUse();
@@ -406,10 +416,20 @@ tl::expected<double, ErrorContext> BytesEach(std::vector<Kept>& kept, size_t cou
 		{
 			return tl::make_unexpected(ErrorContext(ErrorCode::Unavailable, "this platform has no heap counter, so memory is not measured"));
 		}
-		round = double(*after > *before ? *after - *before : 0) / double(count);
+		if (*after > *before)
+		{
+			rounds[measured++] = double(*after - *before) / double(count);
+		}
 	}
-	std::sort(rounds.begin(), rounds.end());
-	return rounds[1];
+	// Every make binds, creates or prepares the workload the probe already did once.
+	assert(kept.size() == kRounds * count && "make keeps count objects per round");
+	kept.erase(kept.begin(), kept.end() - ptrdiff_t(count));
+	if (measured == 0)
+	{
+		return 0.0;
+	}
+	std::sort(rounds.begin(), rounds.begin() + ptrdiff_t(measured));
+	return rounds[measured / 2];
 }
 
 tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& sizes, std::string_view label,
