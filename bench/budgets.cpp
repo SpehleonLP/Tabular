@@ -466,11 +466,7 @@ tl::expected<void, ErrorContext> MeasureMachine(results& r, budget_sizes const& 
 		for (size_t b = 0; b < count; ++b)
 		{
 			load_record record;
-			auto        bound = Bind(w.machine, BenchHost(), record);
-			if (bound)
-			{
-				keptBindings.push_back(std::move(bound));
-			}
+			keptBindings.push_back(Bind(w.machine, BenchHost(), record));
 		}
 	});
 	keptBindings.clear();
@@ -628,11 +624,7 @@ tl::expected<void, ErrorContext> MeasureBuild(results& r, budget_sizes const& si
 		for (size_t m = 0; m < count; ++m)
 		{
 			load_record record;
-			auto        prepared = Prepare(brain->document.machines()[0], brain->store, nullptr, record);
-			if (prepared)
-			{
-				keptMachines.push_back(std::move(prepared));
-			}
+			keptMachines.push_back(Prepare(brain->document.machines()[0], brain->store, nullptr, record));
 		}
 	});
 	keptMachines.clear();
