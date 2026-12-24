@@ -123,6 +123,10 @@ struct prepared_clause
 	// the input the ranking flags column reads (UINT32_MAX for none).
 	immutable_array<uint32_t>       axisInputs;
 	uint32_t                        rankingInput = UINT32_MAX;
+	// Per tuple, the table inputs its run needs (bit i for input i): a step
+	// reads a lazy input only for a run whose bit is set. Empty when the table
+	// has more inputs than a mask holds, and a step then reads them all.
+	immutable_array<uint64_t>       runNeeds;
 };
 
 // A table whose generation the proof depends on, and the generation it read.

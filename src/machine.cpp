@@ -1300,6 +1300,76 @@ bool ReadsRefused(resolved_clause const& clause, std::span<detail::prepared_clau
 	return false;
 }
 
+// Per tuple of domains, the table inputs its run needs read: bit i when a row
+// of the run gives input i a band narrower than its whole range. A blank band
+// is the whole range (only a ranged input takes one), so a run of blanks
+// answers alike whatever the input holds. An input a use other than a plain
+// band reads (an edge, a ranking flags or bridge column), or an unranged one,
+// is needed by every run. Empty past 64 inputs: a step then reads them all.
+immutable_array<uint64_t> RunNeeds(table_def const& t, TableVersion const& version, detail::key_domains const& domains)
+{
+	if (t.inputs.size() > 64)
+	{
+		return {};
+	}
+	uint64_t always = 0;
+	uint64_t banded = 0;   // the inputs some plain band column reads
+	for (size_t i = 0; i < t.inputs.size(); ++i)
+	{
+		always |= t.inputs[i].ranged ? 0 : uint64_t(1) << i;
+	}
+	for (column_def const& col : t.columns)
+	{
+		if (col.input == UINT32_MAX)
+		{
+			continue;
+		}
+		uint64_t const bit = uint64_t(1) << col.input;
+		if (col.type == column_type::Band && !col.edge)
+		{
+			banded |= bit;
+		}
+		else
+		{
+			always |= bit;
+		}
+	}
+	table_rows const&  rows = version_access::Rows(version);
+	size_t const       keys = domains.overRows.size();
+	std::vector<cell>  key(keys);
+	shared_array<uint64_t> needs(domains.count);
+	for (size_t tuple = 0; tuple < domains.count; ++tuple)
+	{
+		int64_t const* values = domains.tuples.data() + tuple * keys;
+		for (size_t k = 0; k < keys; ++k)
+		{
+			key[k] = cell::Integer(values[k]);
+		}
+		uint64_t        need = always;
+		// A table with no keys is one run, of every row.
+		row_range const run  = keys == 0 ? row_range{0, rows.RowCount()} : version.FindOrdered(key);
+		for (size_t row = run.first; row < run.last; ++row)
+		{
+			for (uint32_t c = 0; c < t.columns.size(); ++c)
+			{
+				column_def const& col = t.columns[c];
+				if (col.input == UINT32_MAX || (banded & (uint64_t(1) << col.input)) == 0 || col.type != column_type::Band)
+				{
+					continue;
+				}
+				input_def const& in   = t.inputs[col.input];
+				cell const       band = rows.cells[row * rows.valueCount + rows.slot[c]];
+				if (band.v[0] > in.lo || band.v[1] < in.hi)
+				{
+					need |= uint64_t(1) << col.input;
+				}
+			}
+		}
+		needs[tuple] = need;
+	}
+	return needs;
+}
+
 // The checks' own entries, one per run that does not hold, at the clause: the clause says where,
 // each entry says which run.
 std::nullopt_t RecordRuns(std::vector<load_entry> const& refused, place const& here)
@@ -1403,6 +1473,7 @@ std::optional<detail::prepared_clause> ProveClause(machine_def const& def, resol
 	}
 	out.tupleCount = domains.count;
 	out.tuples     = immutable_array<int64_t>::FromArray(domains.tuples.data(), domains.tuples.size());
+	out.runNeeds   = RunNeeds(t, *out.version, domains);
 
 	// A hash a set can write must name a member of its state column, since the
 	// next state is always one. Read off the rows the clause can answer from; each set column is

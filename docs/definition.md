@@ -572,8 +572,11 @@ with every state column at its initial value, after running the `create` list an
 
 **Lazy and scoped getters.** An ordinary getter is read for every step, before any clause runs.
 A **lazy** getter (`input_getter::lazy`) is read at most once per step, on the step's thread, the
-first time a running clause uses its input, so a step whose clauses all hold before reaching it
-never pays for it; a lazy failure holds and reports as any getter's does, and an unread lazy
+first time a running clause needs its input, so a step whose clauses all hold before reaching it
+never pays for it. A clause needs a lazy input only once its keys have found their run, and only
+if a row of that run gives the input a band narrower than its whole range, or reads it otherwise
+(an edge, a ranking flags or bridge column; an unranged input is always needed): a run whose rows
+leave the input blank answers alike whatever it holds, so it is not read. A lazy failure holds and reports as any getter's does, and an unread lazy
 input keeps its previous value for edges. An optional `in_scope(data, self)` says whether the
 input has a value for self this step. Out of scope nothing failed: `read` is not called, the
 input's clauses hold, nothing is reported and the report-once budget is not spent, so a real

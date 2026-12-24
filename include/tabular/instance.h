@@ -30,7 +30,7 @@ enum class trigger : uint8_t;
 // error_out and its clauses hold. The answer is cell::i for a hash, flag set or
 // int, cell::d for a double. release frees data once, when the binding is
 // dropped or refused. lazy: read at most once per step, when a clause first
-// uses the input. in_scope (optional): false means the input has no value for
+// needs the input (the run its keys found bands it). in_scope (optional): false means the input has no value for
 // self this step, and nothing is reported. Rules: docs/definition.md, "Lazy
 // and scoped getters" and "Reports".
 struct input_getter

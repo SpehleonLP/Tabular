@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -358,73 +359,92 @@ bool ReadInput(binding_access::Data const& binding, detail::machine_def const& d
 	return answered;
 }
 
-// Reads sources into out; false when one has no value this step (an input
+// Reads one source into out; false when it has no value this step (an input
 // whose getter failed, or an earlier clause that did not answer).
-bool ReadSources(list_run const& run, std::span<resolved_source const> sources, shared_array<cell>& out)
+bool ReadSource(list_run const& run, resolved_source const& from, cell& out)
+{
+	switch (from.kind)
+	{
+	case source_kind::State:
+		out = run.state[from.index];
+		break;
+	case source_kind::Left:
+		out = run.left[from.index];
+		break;
+	case source_kind::Input:
+		// An eager input is already read; a lazy one is read the first time a clause
+		// whose run needs it reaches it, and then answers from its state like any other.
+		if (run.inputRead[from.index] != kInputRead
+			&& !(run.inputRead[from.index] == kInputUnread
+				&& ReadInput(run.binding, run.machine.def, run.inputs, run.inputRead, run.reported, run.id, run.self,
+					from.index)))
+		{
+			return false;
+		}
+		out = run.inputs[from.index];
+		if (from.intToReal)
+		{
+			// A band compares in float (ClampedInput), which holds every integer up to
+			// 2^24: a count past that would land in a band it is not in, so it has no
+			// value rather than a rounded one. Compared without abs, which overflows
+			// at INT64_MIN.
+			constexpr int64_t kExactInFloat = int64_t(1) << 24;
+			int64_t const     whole         = run.inputs[from.index].i;
+			if (whole > kExactInFloat || whole < -kExactInFloat)
+			{
+				if (FirstReport(run.reported, from.index) && run.binding.report)
+				{
+					run.binding.report(run.id, kNoTable, kNoRow, ErrorContext(ErrorCode::InvalidArgument, "machine '", run.machine.def.name, "' input '",
+						run.machine.def.inputs[from.index].name, "' is ", whole,
+						", which a band cannot compare exactly; a band compares in float, exact for |v| <= 16777216"));
+				}
+				return false;
+			}
+			out = cell::Real(double(whole));
+		}
+		break;
+	case source_kind::Clause:
+	{
+		clause_answer const& earlier = run.answers[from.index];
+		if (earlier.outcome != clause_outcome::Answered)
+		{
+			return false;
+		}
+		// The coalesced answer (Part 4): the override's row where it hit.
+		if (from.overrideColumn != UINT32_MAX && run.answers[from.index + 1].outcome == clause_outcome::Answered)
+		{
+			out = AnswerValue(run.machine.lists[run.list][from.index + 1], run.answers[from.index + 1],
+				from.overrideColumn);
+			break;
+		}
+		out = AnswerValue(run.machine.lists[run.list][from.index], earlier, from.column);
+		break;
+	}
+	case source_kind::Literal:
+		out = from.literal;
+		break;
+	}
+	return true;
+}
+
+// Reads sources into out; false when one has no value this step. With defer, a
+// lazy input no clause has read yet is left for the run the keys find: its bit
+// is set in *defer and out[s] is untouched, until the clause reads it or not
+// (only sources below 64 are deferred).
+bool ReadSources(list_run const& run, std::span<resolved_source const> sources, shared_array<cell>& out,
+	uint64_t* defer = nullptr)
 {
 	for (size_t s = 0; s < sources.size(); ++s)
 	{
 		resolved_source const& from = sources[s];
-		switch (from.kind)
+		if (defer && s < 64 && from.kind == source_kind::Input && run.inputRead[from.index] == kInputUnread)
 		{
-		case source_kind::State:
-			out[s] = run.state[from.index];
-			break;
-		case source_kind::Left:
-			out[s] = run.left[from.index];
-			break;
-		case source_kind::Input:
-			// An eager input is already read; a lazy one is read the first time a clause
-			// reaches it, and then answers from its state like any other.
-			if (run.inputRead[from.index] != kInputRead
-				&& !(run.inputRead[from.index] == kInputUnread
-					&& ReadInput(run.binding, run.machine.def, run.inputs, run.inputRead, run.reported, run.id, run.self,
-						from.index)))
-			{
-				return false;
-			}
-			out[s] = run.inputs[from.index];
-			if (from.intToReal)
-			{
-				// A band compares in float (ClampedInput), which holds every integer up to
-				// 2^24: a count past that would land in a band it is not in, so it has no
-				// value rather than a rounded one. Compared without abs, which overflows
-				// at INT64_MIN.
-				constexpr int64_t kExactInFloat = int64_t(1) << 24;
-				int64_t const     whole         = run.inputs[from.index].i;
-				if (whole > kExactInFloat || whole < -kExactInFloat)
-				{
-					if (FirstReport(run.reported, from.index) && run.binding.report)
-					{
-						run.binding.report(run.id, kNoTable, kNoRow, ErrorContext(ErrorCode::InvalidArgument, "machine '", run.machine.def.name, "' input '",
-							run.machine.def.inputs[from.index].name, "' is ", whole,
-							", which a band cannot compare exactly; a band compares in float, exact for |v| <= 16777216"));
-					}
-					return false;
-				}
-				out[s] = cell::Real(double(whole));
-			}
-			break;
-		case source_kind::Clause:
-		{
-			clause_answer const& earlier = run.answers[from.index];
-			if (earlier.outcome != clause_outcome::Answered)
-			{
-				return false;
-			}
-			// The coalesced answer (Part 4): the override's row where it hit.
-			if (from.overrideColumn != UINT32_MAX && run.answers[from.index + 1].outcome == clause_outcome::Answered)
-			{
-				out[s] = AnswerValue(run.machine.lists[run.list][from.index + 1], run.answers[from.index + 1],
-					from.overrideColumn);
-				break;
-			}
-			out[s] = AnswerValue(run.machine.lists[run.list][from.index], earlier, from.column);
-			break;
+			*defer |= uint64_t(1) << s;
+			continue;
 		}
-		case source_kind::Literal:
-			out[s] = from.literal;
-			break;
+		if (!ReadSource(run, from, out[s]))
+		{
+			return false;
 		}
 	}
 	return true;
@@ -633,10 +653,21 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 	ErrorContext           error;
 
 	clause_answer answer;
-	if (!ReadSources(run, rc.keys, run.keys) || !ReadSources(run, rc.inputs, run.given))
+	// A lazy input waits for the run the keys find, which may not need it
+	// (prepared_clause::runNeeds). Until then it holds a value every band
+	// accepts: only a ranged input's run can leave it unread, and its blank
+	// band is the whole range.
+	uint64_t deferred = 0;
+	if (!ReadSources(run, rc.keys, run.keys)
+		|| !ReadSources(run, rc.inputs, run.given, pc.runNeeds.empty() ? nullptr : &deferred))
 	{
 		answer.outcome = clause_outcome::SourceHeld;
 		return answer;
+	}
+	for (uint64_t unread = deferred; unread != 0; unread &= unread - 1)
+	{
+		uint32_t const s = static_cast<uint32_t>(std::countr_zero(unread));
+		run.given[s]     = cell::Real(def.inputs[s].lo);
 	}
 	// Inputs before the run, as a pick checks its query before finding its run.
 	detail::bad_input const bad = detail::FirstBadInput(def, given);
@@ -700,6 +731,23 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 				") has no run; the value is outside the domain Prepare proved the clause over");
 		});
 		return answer;
+	}
+	for (uint64_t wanted = deferred & pc.runNeeds[tuple]; wanted != 0; wanted &= wanted - 1)
+	{
+		uint32_t const s = static_cast<uint32_t>(std::countr_zero(wanted));
+		if (!ReadSource(run, rc.inputs[s], run.given[s]))
+		{
+			answer.outcome = clause_outcome::SourceHeld;
+			return answer;
+		}
+		detail::bad_input const late = detail::BadInputAt(def, given, s);
+		if (late.index != UINT32_MAX)
+		{
+			answer.outcome = clause_outcome::Failed;
+			answer.input   = late.index;
+			ReportHold(run, index, bits + 1 + late.index, kNoRow, [&]() { return detail::BadInputError(def, late, given); });
+			return answer;
+		}
 	}
 
 	switch (def.pick)

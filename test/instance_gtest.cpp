@@ -1568,8 +1568,10 @@ step,watch,open=clause.0.open,slow=input.slow,mode=next,,
 step,tally,open=clause.0.open,slow=input.slow,count=count,,
 )";
 
-constexpr std::string_view kLookRows = "open, slow, next\nyes, 0..1, a\nno, 0..1, a\n";
-constexpr std::string_view kCountRows = "open, slow, count\nyes, 0..1, 1\nno, 0..1, 2\n";
+// The no run bands slow, so a step whose gate answers no reads it; the yes run
+// leaves it whole (0..1, a blank's band), so a step that answers yes does not.
+constexpr std::string_view kLookRows = "open, slow, next\nyes, 0..1, a\nno, 0..0.5, a\nno, 0.5..1, a\n";
+constexpr std::string_view kCountRows = "open, slow, count\nyes, 0..1, 1\nno, 0..0.5, 2\nno, 0.5..1, 3\n";
 
 constexpr std::string_view kRiseSource = R"(
 [table watch
@@ -1615,6 +1617,26 @@ TEST(LazyInput, ReadOnlyWhenAClauseReachesIt)
 	host.broken = false;
 	Step(subject, &host, 2);
 	EXPECT_EQ(probe.reads, 1);
+}
+
+TEST(LazyInput, NotReadForARunWhoseBandsTakeItWhole)
+{
+	input_probe probe;
+	int         reports = 0;
+	machine_fixture f   = TwoReaders(probe, true, reports);
+	ASSERT_TRUE(f.binding);
+	host_object host;
+	host.cornered = true;   // gate answers yes: watch's and tally's yes runs band slow 0..1
+	instance    subject = f.Create(host);
+	Step(subject, &host, 1);
+	EXPECT_EQ(probe.reads, 0) << "no row of either run narrows slow";
+	EXPECT_EQ(subject.State(1).i, 1) << "tally still answered, from its yes row";
+	EXPECT_EQ(subject.Answer(trigger::Step, 1).outcome, clause_outcome::Answered);
+	host.cornered = false;   // gate answers no: both runs band slow
+	probe.value   = 0.7;
+	Step(subject, &host, 2);
+	EXPECT_EQ(probe.reads, 1);
+	EXPECT_EQ(subject.State(1).i, 3) << "tally picked by the value read, 0.7 in 0.5..1";
 }
 
 TEST(LazyInput, ReadOncePerStep)
