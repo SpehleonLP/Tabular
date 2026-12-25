@@ -428,7 +428,8 @@ bool ReadSource(list_run const& run, resolved_source const& from, cell& out)
 }
 
 // Reads sources into out; false when one has no value this step. With defer, a
-// lazy input with no value read yet is left for the run the keys find: its bit
+// lazy input is left for the run the keys find (a read one answers from its
+// state then, a failed one holds only a run that needs it): its bit
 // is set in *defer and out[s] is untouched, until the clause reads it or not
 // (only sources below 64 are deferred).
 bool ReadSources(list_run const& run, std::span<resolved_source const> sources, shared_array<cell>& out,
@@ -437,9 +438,8 @@ bool ReadSources(list_run const& run, std::span<resolved_source const> sources, 
 	for (size_t s = 0; s < sources.size(); ++s)
 	{
 		resolved_source const& from = sources[s];
-		// A failed or out-of-scope one waits too: it holds only a clause whose run needs it.
-		if (defer && s < 64 && from.kind == source_kind::Input && run.binding.getters[from.index].lazy
-			&& run.inputRead[from.index] != kInputRead)
+		// Read or not, failed or not: whether it holds this clause is the run's to say.
+		if (defer && s < 64 && from.kind == source_kind::Input && run.binding.getters[from.index].lazy)
 		{
 			*defer |= uint64_t(1) << s;
 			continue;
@@ -748,6 +748,13 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 		{
 			answer.outcome = clause_outcome::SourceHeld;
 			return answer;
+		}
+		// A non-edge input's before is this step's value, as an eager one's; an
+		// edge's stays the previous value it crosses from.
+		if (def.edges && std::none_of(def.columns.begin(), def.columns.end(),
+				[s](column_def const& col) { return col.edge && col.input == s; }))
+		{
+			run.givenBefore[s] = run.given[s];
 		}
 		detail::bad_input const late = detail::BadInputAt(def, given, s);
 		if (late.index != UINT32_MAX)

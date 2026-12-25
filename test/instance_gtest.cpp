@@ -1659,6 +1659,25 @@ TEST(LazyInput, AFailedReadHoldsOnlyAClauseWhoseRunNeedsIt)
 	EXPECT_EQ(reports, 1);
 }
 
+TEST(LazyInput, ABadValueHoldsOnlyAClauseWhoseRunNeedsIt)
+{
+	// As above, with a read that answers NaN: watch reads it and fails on it; tally,
+	// whose run takes slow whole, answers whatever slow holds.
+	input_probe probe;
+	probe.value = std::numeric_limits<double>::quiet_NaN();
+	int         reports = 0;
+	machine_fixture f(std::string(kOpenTables) + std::string(kReadersSource),
+		{kOpenRows, kLookRows, "open, slow, count\nyes, 0..1, 1\nno, 0..1, 2\n"}, ProbeHost(probe, true, reports));
+	ASSERT_TRUE(f.binding);
+	host_object host;
+	instance    subject = f.Create(host);
+	Step(subject, &host, 1);
+	EXPECT_EQ(subject.Answer(trigger::Step, 1).outcome, clause_outcome::Failed);
+	EXPECT_EQ(subject.Answer(trigger::Step, 2).outcome, clause_outcome::Answered);
+	EXPECT_EQ(subject.State(1).i, 2);
+	EXPECT_EQ(probe.reads, 1);
+}
+
 // A table with more inputs than a run's mask holds reads every lazy input its clause gives.
 TEST(LazyInput, PastSixtyFourInputsEveryInputIsRead)
 {
