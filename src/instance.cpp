@@ -428,7 +428,7 @@ bool ReadSource(list_run const& run, resolved_source const& from, cell& out)
 }
 
 // Reads sources into out; false when one has no value this step. With defer, a
-// lazy input no clause has read yet is left for the run the keys find: its bit
+// lazy input with no value read yet is left for the run the keys find: its bit
 // is set in *defer and out[s] is untouched, until the clause reads it or not
 // (only sources below 64 are deferred).
 bool ReadSources(list_run const& run, std::span<resolved_source const> sources, shared_array<cell>& out,
@@ -437,7 +437,9 @@ bool ReadSources(list_run const& run, std::span<resolved_source const> sources, 
 	for (size_t s = 0; s < sources.size(); ++s)
 	{
 		resolved_source const& from = sources[s];
-		if (defer && s < 64 && from.kind == source_kind::Input && run.inputRead[from.index] == kInputUnread)
+		// A failed or out-of-scope one waits too: it holds only a clause whose run needs it.
+		if (defer && s < 64 && from.kind == source_kind::Input && run.binding.getters[from.index].lazy
+			&& run.inputRead[from.index] != kInputRead)
 		{
 			*defer |= uint64_t(1) << s;
 			continue;
@@ -654,9 +656,8 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 
 	clause_answer answer;
 	// A lazy input waits for the run the keys find, which may not need it
-	// (prepared_clause::runNeeds). Until then it holds a value every band
-	// accepts: only a ranged input's run can leave it unread, and its blank
-	// band is the whole range.
+	// (prepared_clause::runNeeds). Until then, and after when the run does not
+	// need it, it is NaN: no value read, as a trace shows it.
 	uint64_t deferred = 0;
 	if (!ReadSources(run, rc.keys, run.keys)
 		|| !ReadSources(run, rc.inputs, run.given, pc.runNeeds.empty() ? nullptr : &deferred))
@@ -664,13 +665,20 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 		answer.outcome = clause_outcome::SourceHeld;
 		return answer;
 	}
-	for (uint64_t unread = deferred; unread != 0; unread &= unread - 1)
+	for (uint64_t b = deferred; b != 0; b &= b - 1)
 	{
-		uint32_t const s = static_cast<uint32_t>(std::countr_zero(unread));
-		run.given[s]     = cell::Real(def.inputs[s].lo);
+		run.given[std::countr_zero(b)] = cell::Real(std::numeric_limits<double>::quiet_NaN());
 	}
-	// Inputs before the run, as a pick checks its query before finding its run.
-	detail::bad_input const bad = detail::FirstBadInput(def, given);
+	// Inputs before the run, as a pick checks its query before finding its run;
+	// a deferred one is checked if and when the run reads it.
+	detail::bad_input bad;
+	for (uint32_t i = 0; i < def.inputs.size() && bad.index == UINT32_MAX; ++i)
+	{
+		if (i >= 64 || ((deferred >> i) & 1) == 0)
+		{
+			bad = detail::BadInputAt(def, given, i);
+		}
+	}
 	if (bad.index != UINT32_MAX)
 	{
 		answer.outcome = clause_outcome::Failed;
@@ -732,9 +740,10 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 		});
 		return answer;
 	}
-	for (uint64_t wanted = deferred & pc.runNeeds[tuple]; wanted != 0; wanted &= wanted - 1)
+	uint64_t const wanted = deferred == 0 ? 0 : deferred & pc.runNeeds[tuple];
+	for (uint64_t toRead = wanted; toRead != 0; toRead &= toRead - 1)
 	{
-		uint32_t const s = static_cast<uint32_t>(std::countr_zero(wanted));
+		uint32_t const s = static_cast<uint32_t>(std::countr_zero(toRead));
 		if (!ReadSource(run, rc.inputs[s], run.given[s]))
 		{
 			answer.outcome = clause_outcome::SourceHeld;
@@ -749,6 +758,31 @@ clause_answer RunClause(list_run const& run, size_t index, uint32_t& level, uint
 			return answer;
 		}
 	}
+
+	// The pick reads every input; one the run leaves unread holds its range's low
+	// end, which every row of the run takes (a blank band is the whole range),
+	// and is NaN again after, whatever the pick answered.
+	struct unread_for_pick
+	{
+		list_run const&  run;
+		table_def const& def;
+		uint64_t         mask;
+		unread_for_pick(list_run const& r, table_def const& d, uint64_t m) : run(r), def(d), mask(m)
+		{
+			for (uint64_t b = mask; b != 0; b &= b - 1)
+			{
+				uint32_t const s = static_cast<uint32_t>(std::countr_zero(b));
+				run.given[s]     = cell::Real(def.inputs[s].lo);
+			}
+		}
+		~unread_for_pick()
+		{
+			for (uint64_t b = mask; b != 0; b &= b - 1)
+			{
+				run.given[std::countr_zero(b)] = cell::Real(std::numeric_limits<double>::quiet_NaN());
+			}
+		}
+	} const unread(run, def, deferred & ~wanted);
 
 	switch (def.pick)
 	{

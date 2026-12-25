@@ -1639,6 +1639,52 @@ TEST(LazyInput, NotReadForARunWhoseBandsTakeItWhole)
 	EXPECT_EQ(subject.State(1).i, 3) << "tally picked by the value read, 0.7 in 0.5..1";
 }
 
+TEST(LazyInput, AFailedReadHoldsOnlyAClauseWhoseRunNeedsIt)
+{
+	// watch's no run bands slow and runs first; tally's no run takes it whole.
+	input_probe probe;
+	probe.fails = true;
+	int         reports = 0;
+	machine_fixture f(std::string(kOpenTables) + std::string(kReadersSource),
+		{kOpenRows, kLookRows, "open, slow, count\nyes, 0..1, 1\nno, 0..1, 2\n"}, ProbeHost(probe, true, reports));
+	ASSERT_TRUE(f.binding);
+	host_object host;
+	instance    subject = f.Create(host);
+	Step(subject, &host, 1);
+	EXPECT_EQ(subject.Answer(trigger::Step, 1).outcome, clause_outcome::SourceHeld);
+	EXPECT_EQ(subject.Answer(trigger::Step, 2).outcome, clause_outcome::Answered)
+		<< "tally's run does not need slow, so watch's failed read does not hold it";
+	EXPECT_EQ(subject.State(1).i, 2);
+	EXPECT_EQ(probe.reads, 1);
+	EXPECT_EQ(reports, 1);
+}
+
+// A table with more inputs than a run's mask holds reads every lazy input its clause gives.
+TEST(LazyInput, PastSixtyFourInputsEveryInputIsRead)
+{
+	std::string inputs;
+	std::string given;
+	for (int i = 0; i < 65; ++i)
+	{
+		inputs += " (input in" + std::to_string(i) + " double 0..1)";
+		given += std::string(i ? " " : "") + "in" + std::to_string(i) + "=input.slow";
+	}
+	std::string const source = std::string(kOpenTables) + "[table wide" + inputs + "\n  (order open)]\n>open, in0: band, next\n"
+		"[machine lazy\n  (state mode hash (members a b) (initial a))\n  (input slow double 0..1)]\n"
+		"list,from,where,given,set,emit,overrides\nstep,gate,mode=state.mode,,,,\n"
+		"step,wide,open=clause.0.open," + given + ",mode=next,,\n";
+	input_probe probe;
+	int         reports = 0;
+	machine_fixture f(source, {kOpenRows, "open, in0, next\nyes, 0..1, a\nno, 0..1, b\n"}, ProbeHost(probe, true, reports));
+	ASSERT_TRUE(f.binding);
+	host_object host;
+	instance    subject = f.Create(host);
+	Step(subject, &host, 1);
+	EXPECT_EQ(subject.Answer(trigger::Step, 1).outcome, clause_outcome::Answered);
+	EXPECT_EQ(subject.State(0).i, Hash("b"));
+	EXPECT_EQ(probe.reads, 1) << "no mask: read, although the run takes it whole";
+}
+
 TEST(LazyInput, ReadOncePerStep)
 {
 	input_probe probe;
