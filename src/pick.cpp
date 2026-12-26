@@ -648,8 +648,9 @@ bridge_answer PickBridge(TableVersion const& version, pick_query const& query)
 		{
 			return bridge_answer{bridge_outcome::Hit, r, 0};
 		}
-		// The last such row is the one named, and a later hit still wins.
-		answer = bridge_answer{bridge_outcome::Pending, r, static_cast<uint32_t>(valueOf(r, def.wait))};
+		// Any such row's phase ends the wait, so the bits add up; the last row is
+		// the one named, and a later hit still wins.
+		answer = bridge_answer{bridge_outcome::Pending, r, answer.wait_bits | static_cast<uint32_t>(valueOf(r, def.wait))};
 	}
 	return answer;
 }

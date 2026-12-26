@@ -67,7 +67,7 @@ struct bridge_answer
 {
 	bridge_outcome outcome   = bridge_outcome::Miss;
 	size_t         row       = SIZE_MAX;   // Hit: the row; Pending: the last row held but for the wait gate
-	uint32_t       wait_bits = 0;          // Pending: that row's wait-gate bits
+	uint32_t       wait_bits = 0;          // Pending: the wait-gate bits of every row still waiting
 };
 
 // PickBridge: keys = {to}; inputs in declared order (the from input as a hash

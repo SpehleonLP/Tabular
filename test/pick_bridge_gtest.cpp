@@ -387,7 +387,7 @@ TEST(PickBridge, AGateHoldsOnAnySharedBit)
 	EXPECT_EQ(Ask(store, "run", 0b1000, 0, "walk").outcome, bridge_outcome::Miss);
 }
 
-TEST(PickBridge, PendingNamesTheLastRowThatFailedOnlyOnTheWaitGate)
+TEST(PickBridge, PendingNamesTheLastWaitingRowAndWaitsForAnyOfThem)
 {
 	relation_store store = LoadedBridge(
 		"walk,0,1,idle,()\n"
@@ -396,7 +396,7 @@ TEST(PickBridge, PendingNamesTheLastRowThatFailedOnlyOnTheWaitGate)
 	bridge_answer const a = Ask(store, "walk", 0, 0, "idle");
 	EXPECT_EQ(a.outcome, bridge_outcome::Pending);
 	EXPECT_EQ(a.row, 2u);
-	EXPECT_EQ(a.wait_bits, 4u);
+	EXPECT_EQ(a.wait_bits, 7u);
 }
 
 TEST(PickBridge, ARowFailingAnotherGateIsNotPending)
@@ -514,7 +514,7 @@ TEST(PickBridgeLoad, ACoveredRowWithOtherWaitBitsLoadsAndIsPending)
 	bridge_answer const a = Ask(store, "run", 0, 0, "walk");
 	EXPECT_EQ(a.outcome, bridge_outcome::Pending);
 	EXPECT_EQ(a.row, 1u);
-	EXPECT_EQ(a.wait_bits, 1u);
+	EXPECT_EQ(a.wait_bits, 3u);
 }
 
 TEST(PickBridgeLoad, ARowWithTheSameNonBlankWaitBitsAsAnEarlierRowLoads)
@@ -532,7 +532,7 @@ TEST(PickBridgeLoad, ARowBetweenTwoEqualWaitRowsKeepsTheLaterOneAlive)
 	bridge_answer const a = Ask(store, "run", 0, 0, "walk");
 	EXPECT_EQ(a.outcome, bridge_outcome::Pending);
 	EXPECT_EQ(a.row, 2u);
-	EXPECT_EQ(a.wait_bits, 1u);
+	EXPECT_EQ(a.wait_bits, 3u);
 }
 
 TEST(PickBridge, ARowOfALowerOwnerWinsWhereConditionsOverlapWithoutBeingEqual)
