@@ -48,6 +48,8 @@ struct DocumentStorage
 	// Every table's name, by table number, so rows can be refused a store built
 	// from another schema.
 	shared_array<std::string>      table_names;
+	// Per table, the line its bracket opens on.
+	shared_array<uint32_t>         table_lines;
 	shared_array<machine_storage>  machines;
 	shared_array<create_machine>   commands;
 	// Each machine's body, whose cells its clauses' names view.

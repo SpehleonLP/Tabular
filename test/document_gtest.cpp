@@ -1651,6 +1651,18 @@ TEST(Document, APivotDeclaresItsTwoColumnsInTheBracket)
 	EXPECT_EQ(hashes->tables()[0].columns[2].type, column_type::Hash);
 }
 
+TEST(Document, EveryTableKnowsItsBracketsLine)
+{
+	// The second bracket spans two lines, and the third table has no rows: rows() alone could place neither.
+	auto d = ReadDocument("[table a (pick none)]\nx: int\n1\n\n[table b\n  (pick none)]\nx: int\n2\n[table c (pick none)]\nx: int\n",
+		"t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	ASSERT_EQ(d->table_lines().size(), 3u);
+	EXPECT_EQ(d->table_lines()[0], 1u);
+	EXPECT_EQ(d->table_lines()[1], 5u);
+	EXPECT_EQ(d->table_lines()[2], 9u);
+}
+
 TEST(Document, ATableWithoutAHeaderRowIsRefused)
 {
 	load_record const neither = Refused("[table t (pick none)]\n");

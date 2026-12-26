@@ -67,12 +67,14 @@ struct schema_document
 	std::span<create_machine const> machines() const;
 	// Only the tables that have a body, in file order.
 	std::span<section_rows const>   rows() const;
+	// Per table number, the line its bracket opens on.
+	std::span<uint32_t const>       table_lines() const;
 	// The claimed sections, in file order.
 	std::span<host_section const>   host_sections() const;
 	// The file's script section, if it has one.
 	std::optional<script_section>   script() const;
 
-	std::unique_ptr<DocumentStorage> storage;   // what machines(), rows(), host_sections() and script() view
+	std::unique_ptr<DocumentStorage> storage;   // what machines(), rows(), table_lines(), host_sections() and script() view
 };
 
 // A .tabular file. A line starting with `[` declares a table, a grid or a

@@ -1526,6 +1526,9 @@ bool ReadTables(std::span<section const> sections, DocumentStorage& storage, loa
 		ok = CompileBody(build, *build.body, site(record, build.section), compiled) && ok;
 	}
 
+	storage.table_lines = shared_array<uint32_t>(headerLines.size());
+	std::copy(headerLines.begin(), headerLines.end(), storage.table_lines.begin());
+
 	// BuildSchema's entries carry no lines, since it reads no file: each is placed on the line of
 	// its table's bracket, or of the header row when it names one of the table's columns or inputs.
 	// A local record takes them so the lines are set before they join the caller's.

@@ -30,6 +30,15 @@ std::span<section_rows const> schema_document::rows() const
 	return storage->rows;
 }
 
+std::span<uint32_t const> schema_document::table_lines() const
+{
+	if (!storage)
+	{
+		return {};
+	}
+	return storage->table_lines;
+}
+
 std::span<host_section const> schema_document::host_sections() const
 {
 	if (!storage)
