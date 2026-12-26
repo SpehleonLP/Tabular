@@ -237,6 +237,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 	{
 		headerColumns.push_back(column_def{header.name, cells.type});
 	}
+	std::span<flag_name const> const cellFlags = FlagNames(command, def.pivot_cells);
 	std::vector<cell> keys;
 	std::vector<cell> row(valueCount);
 	keys.reserve(def.key_count);
@@ -253,7 +254,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 		for (uint32_t k = 0; k < def.key_count; ++k)
 		{
 			std::string why;
-			auto        key = ReadCell(def, def.order[k], file.cell(k, r), hashed, line, why);
+			auto        key = ReadCell(def, def.order[k], file.cell(k, r), hashed, line, why, FlagNames(command, def.order[k]));
 			if (!key)
 			{
 				keysOk = false;
@@ -274,7 +275,7 @@ bool LoadPivotedCells(relation_store& store, csv_rows const& command, cell_rows 
 			if (cells.type != column_type::String)
 			{
 				std::string why;
-				auto        value = ReadCell(headerColumns[h], cellText, hashed, line, why);
+				auto        value = ReadCell(headerColumns[h], cellText, hashed, line, why, cellFlags);
 				if (!value)
 				{
 					cellsOk = false;

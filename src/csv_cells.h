@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -60,8 +61,13 @@ bool RequirePresent(column_def const& column, std::string_view text, std::string
 
 // A cell of column's type, refusing a blank one through RequirePresent. A command
 // or string column holds no value, so it is refused here too. Nothing, with what
-// is wrong in why, when the text is not a cell of the type.
-std::optional<cell> ReadCell(column_def const& column, std::string_view text, std::string& why);
+// is wrong in why, when the text is not a cell of the type. A flags cell may also be
+// written with flags' names (flag_name).
+std::optional<cell> ReadCell(column_def const& column, std::string_view text, std::string& why,
+	std::span<flag_name const> flags = {});
+
+// The names command gives column's cells; empty when it gives none.
+std::span<flag_name const> FlagNames(csv_rows const& command, uint32_t column);
 
 // Every text one CSV load hashed, in any column, so two names with one hash,
 // or a name hashing to 0, are refused: a script looking either name up would
@@ -78,14 +84,14 @@ private:
 
 // ReadCell, recording a hash cell's text in names.
 std::optional<cell> ReadCell(column_def const& column, std::string_view text, hash_names& names, uint32_t line,
-	std::string& why);
+	std::string& why, std::span<flag_name const> flags = {});
 
 // A cell of def's column as ReadCell reads it, except that a blank cell in a
 // fall-through key is the blank, hash 0: the one blank a value column takes
 // and the one place a hash may be 0. Any text there is a value, and hashing
 // to 0 is refused for it as for every name.
 std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_view text, hash_names& names,
-	uint32_t line, std::string& why);
+	uint32_t line, std::string& why, std::span<flag_name const> flags = {});
 
 // Where a cell's problem sits: under its column's name, or at the table itself for a row or a key.
 inline site InColumn(site const& at, std::string_view column)

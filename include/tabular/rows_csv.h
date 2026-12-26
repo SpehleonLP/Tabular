@@ -13,6 +13,21 @@
 namespace tabular
 {
 
+// The names a flags column's cells may use, and their bits. A cell is one name, or several joined
+// with '|'. A number is still read as one.
+struct flag_name
+{
+	std::string_view name;
+	uint32_t         bits = 0;
+};
+
+struct column_flags
+{
+	uint32_t                   table  = 0;
+	uint32_t                   column = 0;
+	std::span<flag_name const> names;
+};
+
 // CSV text whose header row names the table's columns, in any order; every
 // column appears exactly once. The rows replace the owner's rows in the table,
 // all or none; a refusal names the offending line. The cell syntax (quoting,
@@ -32,6 +47,9 @@ struct csv_rows
 	bool                      pivoted    = false;     // the table's pivot: keys, then flag headers
 	std::vector<std::string>* flag_names = nullptr;   // filled by a pivoted load: index = bit
 	std::vector<run_note>*    report     = nullptr;   // the load's report (see relation_store); empty on a refusal
+	// The names flags cells may use, per column. Entries for other tables are ignored, so one
+	// list serves every table of a document. A pivot's headers name their own bits.
+	std::span<column_flags const> flags = {};
 };
 
 // True when the rows were loaded. Otherwise the table is untouched and record has

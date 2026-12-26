@@ -302,10 +302,10 @@ inline outcome<tabular::schema> ReadSchema(std::string_view text, std::string_vi
 using condition_factory = std::function<std::optional<tabular::closure>(std::string_view text, std::string& why)>;
 
 inline load_outcome LoadDocumentRows(tabular::relation_store& store, tabular::schema_document const& document,
-	uint64_t owner, condition_factory const& condition)
+	uint64_t owner, condition_factory const& condition, std::span<tabular::column_flags const> flags = {})
 {
 	load_outcome out;
-	if (tabular::LoadDocumentRows(store, document, owner, condition, out.record))
+	if (tabular::LoadDocumentRows(store, document, owner, condition, out.record, flags))
 	{
 		out.value = std::monostate{};
 	}

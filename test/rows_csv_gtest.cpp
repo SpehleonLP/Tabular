@@ -585,3 +585,59 @@ TEST(RowsCsv, AnUnclosedQuoteStopsTheReadingAndSaysSo)
 	EXPECT_EQ(loaded.record.reading[0].column, 9u);
 	EXPECT_TRUE(HasError(loaded.record, "reading", "cannot be read in step")) << loaded.text();
 }
+
+namespace
+{
+
+constexpr flag_name kAbc[] = {{"A", 1}, {"B", 2}, {"C", 4}};
+// spawn_points' mask column.
+constexpr column_flags kMaskNames[] = {{0, 2, kAbc}};
+
+load_outcome LoadNamed(relation_store& store, std::string_view rows, std::span<column_flags const> flags = kMaskNames)
+{
+	std::string const text = "package,section,mask,x,on_spawn\n" + std::string(rows);
+	csv_rows command{0, 1, text};
+	command.flags = flags;
+	return LoadCsv(store, command);
+}
+
+}
+
+TEST(RowsCsv, AFlagsCellNamesItsMembers)
+{
+	relation_store store = Store();
+	auto loaded = LoadNamed(store, "p,1,A,0,()\np,2,A | C,0,()\np,3,6,0,()\np,4,A|A,0,()\n");
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
+	EXPECT_EQ(store.Value(0, 0, 2).i, 1);
+	EXPECT_EQ(store.Value(0, 1, 2).i, 5);
+	EXPECT_EQ(store.Value(0, 2, 2).i, 6);
+	EXPECT_EQ(store.Value(0, 3, 2).i, 1) << "a name written twice is one bit, never a sum";
+}
+
+TEST(RowsCsv, AnUnknownFlagNameIsRefusedAtItsCell)
+{
+	relation_store store = Store();
+	auto loaded = LoadNamed(store, "p,1,A,0,()\np,2,A|X,0,()\np,3,B,0,()\np,4,Y,0,()\np,5,A|,0,()\n");
+	ASSERT_FALSE(loaded.has_value());
+	EXPECT_TRUE(HasErrorWithAtLine(loaded.record, "validation", {"'X'", "A, B, C"}, 3, "mask")) << loaded.text();
+	EXPECT_TRUE(HasErrorWithAtLine(loaded.record, "validation", {"'Y'", "A, B, C"}, 5, "mask")) << loaded.text();
+	EXPECT_TRUE(HasErrorWithAtLine(loaded.record, "validation", {"''", "A, B, C"}, 6, "mask")) << loaded.text();
+	EXPECT_EQ(loaded.record.validation.size(), 3u) << loaded.text();
+	EXPECT_EQ(store.RowCount(0), 0u);
+}
+
+TEST(RowsCsv, WithoutNamesAFlagsCellIsANumber)
+{
+	relation_store store = Store();
+	// Names given for another table, or for another column, are not this column's.
+	constexpr column_flags elsewhere[] = {{1, 2, kAbc}, {0, 1, kAbc}};
+	for (std::span<column_flags const> flags : {std::span<column_flags const>(), std::span<column_flags const>(elsewhere)})
+	{
+		auto refused = LoadNamed(store, "p,1,A,0,()\n", flags);
+		EXPECT_TRUE(HasErrorAtLine(refused.record, "validation",
+			"column 'mask' is a flag set, unsigned decimal or 0x hex below 2^32; got 'A'", 2)) << refused.text();
+		auto loaded = LoadNamed(store, "p,1,0x3,0,()\n", flags);
+		ASSERT_TRUE(loaded.has_value()) << loaded.text();
+		EXPECT_EQ(store.Value(0, 0, 2).i, 3);
+	}
+}

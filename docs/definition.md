@@ -1234,7 +1234,9 @@ changed through the table's generation counter (see Generation).
    `host_section`, its words after the head atoms.
 3. **CSV front end** (built: `tabular/rows_csv.h`): rows loaded from CSV text into a read-only
    table. The header names the columns in any order, every non-condition column exactly once.
-   A hash cell is `CityHash32` of its text; flags are unsigned decimal or `0x` hex below 2^32;
+   A hash cell is `CityHash32` of its text; flags are unsigned decimal or `0x` hex below 2^32, or,
+   in a column the caller gave names for (`csv_rows::flags`, each name with its bits), one name or
+   several joined with `|`; a name that is not one of them is refused with the list of those that are;
    an int is signed decimal; a double is read whole and must be finite; a vec2 is `a..b`, both floats finite; a command column's cell, declared or suffix, is read as one list of commands (see Suffix). A cell
    must parse whole, and an empty cell is refused in every column type, except a blank
    condition cell, which is no condition. A condition cell is handed, as text, to a

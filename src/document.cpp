@@ -192,7 +192,8 @@ std::optional<schema> ReadSchema(std::string_view text, load_record& record)
 }
 
 bool LoadDocumentRows(relation_store& store, schema_document const& document, uint64_t owner,
-	std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition, load_record& record)
+	std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition, load_record& record,
+	std::span<column_flags const> flags)
 {
 	if (!document.storage)
 	{
@@ -222,6 +223,7 @@ bool LoadDocumentRows(relation_store& store, schema_document const& document, ui
 		else
 		{
 			csv_rows command{body.table, owner, {}, body.first_line, condition};
+			command.flags   = flags;
 			command.pivoted = def.pivot_headers != UINT32_MAX;
 			read            = LoadCells(store, command, *body.cells, record);
 		}

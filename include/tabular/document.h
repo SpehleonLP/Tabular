@@ -3,6 +3,7 @@
 
 #include "tabular/cell_rows.h"
 #include "tabular/relation.h"
+#include "tabular/rows_csv.h"
 
 #include <cstdint>
 #include <functional>
@@ -114,10 +115,10 @@ std::optional<schema> ReadSchema(std::string_view text, load_record& record);
 // is an entry in record.validation (and reading, for its syntax), lines included; one
 // refused body does not stop the next. False when any was refused, and a caller then
 // treats the file as not loaded and retracts its owner, as any reload does.
-// condition is LoadCsv's (csv_rows::condition).
+// condition and flags are LoadCsv's (csv_rows::condition, csv_rows::flags).
 bool LoadDocumentRows(relation_store& store, schema_document const& document, uint64_t owner,
 	std::function<std::optional<closure>(std::string_view text, std::string& why)> const& condition,
-	load_record& record);
+	load_record& record, std::span<column_flags const> flags = {});
 
 }
 

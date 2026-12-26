@@ -3,8 +3,10 @@
 #include "load_entries.h"
 #include "table_layout.h"
 #include "command_text.h"
+#include "Support/strings.h"
 #include "cityhash/src/city.h"
 
+#include <algorithm>
 #include <cassert>
 #include <optional>
 #include <string>
@@ -59,10 +61,56 @@ std::optional<std::string> SuffixList(cell_rows const& file, size_t row, size_t 
 	return std::move(*list);
 }
 
+// The bits of `A|B` in flags' names. Nothing, with every name that is not one of them in why, when
+// any is not.
+std::optional<uint32_t> ReadFlagNames(column_def const& column, std::string_view text, std::span<flag_name const> flags,
+	std::string& why)
+{
+	uint32_t    bits = 0;
+	std::string unknown;
+	for (size_t begin = 0; begin <= text.size();)
+	{
+		size_t const           end  = std::min(text.find('|', begin), text.size());
+		std::string_view const part = trim(text.substr(begin, end - begin));
+		auto const             at   = std::find_if(flags.begin(), flags.end(), [&](flag_name const& f) { return f.name == part; });
+		if (at != flags.end())
+		{
+			bits |= at->bits;
+		}
+		else
+		{
+			unknown += cc(std::string(unknown.empty() ? "'" : ", '"), part, "'");
+		}
+		begin = end + 1;
+	}
+	if (unknown.empty())
+	{
+		return bits;
+	}
+	why = cc(std::string("column '"), column.name, "' has no flag ", unknown, "; its flags are ");
+	for (size_t i = 0; i < flags.size(); ++i)
+	{
+		why += cc(std::string(i == 0 ? "" : ", "), flags[i].name);
+	}
+	return std::nullopt;
+}
+
 }
 
 namespace detail
 {
+
+std::span<flag_name const> FlagNames(csv_rows const& command, uint32_t column)
+{
+	for (column_flags const& given : command.flags)
+	{
+		if (given.table == command.table && given.column == column)
+		{
+			return given.names;
+		}
+	}
+	return {};
+}
 
 bool ParseRange(std::string_view text, float& start, float& end)
 {
@@ -81,7 +129,8 @@ bool RequirePresent(column_def const& column, std::string_view text, std::string
 	return true;
 }
 
-std::optional<cell> ReadCell(column_def const& column, std::string_view text, std::string& why)
+std::optional<cell> ReadCell(column_def const& column, std::string_view text, std::string& why,
+	std::span<flag_name const> flags)
 {
 	if (!RequirePresent(column, text, why))
 	{
@@ -96,6 +145,12 @@ std::optional<cell> ReadCell(column_def const& column, std::string_view text, st
 		uint64_t v    = 0;
 		bool     hex  = text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
 		bool     read = hex ? ParseWhole(text.substr(2), v, 16) : ParseWhole(text, v);
+		// No name starts with a digit, so a cell that does is a number, well written or not.
+		if (!read && !flags.empty() && !(text[0] >= '0' && text[0] <= '9'))
+		{
+			auto const bits = ReadFlagNames(column, text, flags, why);
+			return bits ? std::optional(cell::Integer(*bits)) : std::nullopt;
+		}
 		if (!read || v > UINT64_C(0xFFFFFFFF))
 		{
 			why = cc(std::string("column '"), column.name, "' is a flag set, unsigned decimal or 0x hex below 2^32; got '", text, "'");
@@ -167,9 +222,9 @@ bool hash_names::Note(std::string_view text, int64_t hash, uint32_t line, std::s
 }
 
 std::optional<cell> ReadCell(column_def const& column, std::string_view text, hash_names& names, uint32_t line,
-	std::string& why)
+	std::string& why, std::span<flag_name const> flags)
 {
-	auto value = ReadCell(column, text, why);
+	auto value = ReadCell(column, text, why, flags);
 	if (value && column.type == column_type::Hash && !names.Note(text, value->i, line, why))
 	{
 		return std::nullopt;
@@ -178,7 +233,7 @@ std::optional<cell> ReadCell(column_def const& column, std::string_view text, ha
 }
 
 std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_view text, hash_names& names,
-	uint32_t line, std::string& why)
+	uint32_t line, std::string& why, std::span<flag_name const> flags)
 {
 	if (text.empty() && IsFallThroughKey(def, column))
 	{
@@ -195,7 +250,7 @@ std::optional<cell> ReadCell(table_def const& def, uint32_t column, std::string_
 	{
 		return NoEdge();
 	}
-	return ReadCell(def.columns[column], text, names, line, why);
+	return ReadCell(def.columns[column], text, names, line, why, flags);
 }
 
 bool RowHasHeaderCells(site const& at, cell_rows const& file, size_t row, size_t header, size_t declared,
@@ -321,6 +376,11 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 	{
 		return false;
 	}
+	std::vector<std::span<flag_name const>> flagsOf(width);
+	for (size_t h = 0; h < width; ++h)
+	{
+		flagsOf[h] = detail::FlagNames(command, columnOf[h]);
+	}
 	// Cells a row has beyond the declared ones: the suffix's, or else padding.
 	size_t const declared = def.suffix ? width - 1 : width;
 
@@ -423,7 +483,7 @@ bool LoadCells(relation_store& store, csv_rows const& command, cell_rows const& 
 				}
 				continue;
 			}
-			auto value = detail::ReadCell(def, columnOf[h], text, names, line, why);
+			auto value = detail::ReadCell(def, columnOf[h], text, names, line, why, flagsOf[h]);
 			if (!value)
 			{
 				bad();

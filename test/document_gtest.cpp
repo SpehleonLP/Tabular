@@ -937,6 +937,67 @@ r,1,2
 	EXPECT_EQ(grid->Columns(), 2u);
 }
 
+TEST(Document, ABridgesGatesReadNamesAndBlankIsZero)
+{
+	auto d = ReadDocument(
+		"[table other (order label)]\n"
+		">label: int, mask: flags\n"
+		"1, 9\n"
+		"[table bridge.action (input from hash) (input mode flags) (input phase flags) (pick bridge phase) (order to)]\n"
+		"from, mode: flags = 0, phase: flags = 0, >to, steps: command\n"
+		"walk, , LFootDown, idle, stop_left\n"
+		"walk, Femn | Eat, , idle,\n"
+		"run, 0x2, , idle,\n", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	relation_store store(std::move(d->tables));
+	flag_name const    modes[]  = {{"Femn", 1}, {"Masc", 2}, {"Eat", 4}};
+	flag_name const    phases[] = {{"LFootDown", 1}, {"RFootDown", 2}};
+	column_flags const flags[]  = {{1, 1, modes}, {1, 2, phases}};
+	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader(), flags);
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
+	EXPECT_EQ(store.Value(0, 0, 1).i, 9) << "the names are the bridge's, not another table's";
+	ASSERT_EQ(store.RowCount(1), 3u);
+	int64_t const want[][2] = {{0, 1}, {5, 0}, {2, 0}};   // mode, phase, in file order
+	for (size_t row = 0; row < 3; ++row)
+	{
+		size_t const index = store.LoadIndexOf(1, row);
+		EXPECT_EQ(store.Value(1, row, 1).i, want[index][0]) << "mode of row " << index;
+		EXPECT_EQ(store.Value(1, row, 2).i, want[index][1]) << "phase of row " << index;
+	}
+}
+
+// A pivot's keys and cells are cells like any other; only its headers name their own bits.
+TEST(Document, APivotsFlagsCellsReadNames)
+{
+	auto d = ReadDocument(
+		"[table lookup (input req flags) (order label) (pivot req out: flags)]\n"
+		">label: flags, None, Crouch\n"
+		"A, B, A|B\n", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	relation_store store(std::move(d->tables));
+	flag_name const    names[] = {{"A", 1}, {"B", 2}};
+	column_flags const flags[] = {{0, 0, names}, {0, 2, names}};
+	auto loaded = LoadDocumentRows(store, *d, 1, condition_reader(), flags);
+	ASSERT_TRUE(loaded.has_value()) << loaded.text();
+	ASSERT_EQ(store.RowCount(0), 2u);
+	EXPECT_EQ(store.Value(0, 0, 0).i, 1);
+	EXPECT_EQ(store.Value(0, 0, 2).i + store.Value(0, 1, 2).i, 5) << "2 under None and 3 under Crouch";
+}
+
+TEST(Document, ATableNameMayHoldADot)
+{
+	auto d = ReadDocument(
+		"[table lookup.action (input req flags) (order label) (pivot req clip: string)]\n"
+		">label, None, Femn\n"
+		"Wave, wave, wave_femn\n", "t.tabular");
+	ASSERT_TRUE(d.has_value()) << d.text();
+	relation_store store(std::move(d->tables));
+	ASSERT_EQ(store.definition().tables().size(), 1u);
+	EXPECT_EQ(store.definition().tables()[0].name, "lookup.action");
+	ASSERT_EQ(Failure(LoadDocumentRows(store, *d, 1, condition_reader())), "");
+	EXPECT_EQ(store.RowCount(0), 2u);
+}
+
 TEST(Document, BodyRefusalNamesFileLine)
 {
 	auto d = ReadDocument(
